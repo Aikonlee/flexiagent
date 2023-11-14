@@ -1163,15 +1163,17 @@ def daemon_rpc(func, ignore_exception=False, **kwargs):
     """
     try:
         agent_daemon = Pyro4.Proxy(fwglobals.g.FWAGENT_DAEMON_URI)
+        agent_daemon._pyroTimeout = 1.5  # seconds - avoid getattr() block if remote instance is stuck
         remote_func = getattr(agent_daemon, func)
         fwglobals.log.debug("invoke remote FwagentDaemon::%s(%s)" % (func, json.dumps(kwargs, cls=fwutils.FwJsonEncoder)), to_terminal=False)
+        agent_daemon._pyroTimeout = 600  # seconds - avoid stuck on infinite loop in remote instance
         return remote_func(**kwargs)
     except Pyro4.errors.CommunicationError as e:
         fwglobals.log.debug("ignore FwagentDaemon::%s(%s)" % (func, str(e)))
         if ignore_exception:
-            fwglobals.log.debug("ignore FwagentDaemon::%s(%s): daemon does not run" % (func, json.dumps(kwargs, cls=fwutils.FwJsonEncoder)))
+            fwglobals.log.debug("ignore FwagentDaemon::%s(%s): daemon does not run/respond" % (func, json.dumps(kwargs, cls=fwutils.FwJsonEncoder)))
             return None
-        raise Exception("daemon does not run")
+        raise Exception("daemon does not run/respond")
     except Exception as e:
         if ignore_exception:
             fwglobals.log.debug("FwagentDaemon::%s(%s) failed: %s" % (func, json.dumps(kwargs, cls=fwutils.FwJsonEncoder), str(e)))
