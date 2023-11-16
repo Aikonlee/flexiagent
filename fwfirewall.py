@@ -229,7 +229,13 @@ class FwFirewall(FwObject):
                     ('nat44_add_del_identity_mapping', is_add=is_add, sw_if_index=sw_if_index,
                     protocol=fwutils.proto_map[proto], port=port)
                 if rv is None:
-                    raise Exception("Firewall Set identity NAT failed")
+                    # Commenting the exception till the conflicting port is detected and avoided
+                    # in the FlexiManage
+                    # raise Exception("Firewall Set identity NAT failed")
+                    error_msg = 'Firewall - setting Identity NAT - Suspecting port conflict: '
+                    error_msg += ' Add: %d sw_if_index: %d proto: %s port: %d' %\
+                        (is_add, sw_if_index, proto, port)
+                    self.log.warning('%s' % error_msg)
 
 
     def setup_interface_acls(self, dev_id=None, if_type=None, sw_if_index=None):

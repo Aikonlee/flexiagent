@@ -109,11 +109,19 @@ class VPP_API_CLIENT(VPPApiClient):
             except:
                 if api_name.endswith("_dump"):
                     retval = 0
+
+            # Commenting the code to return error where VPP API fails.
+            # Reason - Till 6.2.X, the VPP API fail was not treated as error.
+            # The plan is to be conservative in 6.3.X and uncomment the code to
+            # return error after more testing
+            #if retval is None or retval != 0:
+            #    self.log.error('VPP API call failed rv=%s: API: %s)' % (retval, api_name))
+            #    return None
+            #else:
+            #    return rv
             if retval is None or retval != 0:
-                self.log.error('VPP API call failed rv=%s: API: %s)' % (retval, api_name))
-                return None
-            else:
-                return rv
+                self.log.warning('VPP API call failed rv=%s: API: %s)' % (retval, api_name))
+            return rv
 
 
     def connect(self, name):
