@@ -181,6 +181,10 @@ def add_routing_bgp(params):
 
     vtysh_commands += ['exit-address-family']
 
+    custom_commands = params.get('custom', [])
+    for custom_command in custom_commands:
+        vtysh_commands.append(custom_command)
+
     # During above code lines we put None sometimes. Here we are filtering all None out.
     vtysh_commands = list(filter(None, vtysh_commands))
 
