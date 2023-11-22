@@ -1790,9 +1790,11 @@ def add_tunnel(params):
         loop0_ip  = params['peer']['addr']
         routing = params['peer'].get('routing')
         ospf_cost = params['peer'].get('ospf-cost')
+        ospf_area = params['peer'].get('ospf-area', '0.0.0.0')
     else:
         routing                 = params['loopback-iface'].get('routing')
         ospf_cost               = params['loopback-iface'].get('ospf-cost')
+        ospf_area               = params['loopback-iface'].get('ospf-area', '0.0.0.0')
         encryption_mode         = params.get("encryption-mode", "psk")
         loop0_ip                = params['loopback-iface']['addr']
         remote_loop0_ip         = fwutils.build_tunnel_remote_loopback_ip(loop0_ip)       # 10.100.0.4 -> 10.100.0.5 / 10.100.0.5 -> 10.100.0.4
@@ -1880,14 +1882,14 @@ def add_tunnel(params):
         cmd['cmd']['func']   = "frr_vtysh_run"
         cmd['cmd']['module'] = "fwutils"
         cmd['cmd']['params'] = {
-                    'commands': ["router ospf", "network %s area 0.0.0.0" % loop0_ip]
+                    'commands': ["router ospf", f"network {loop0_ip} area {ospf_area}"]
         }
         cmd['cmd']['descr']   = "add loopback interface %s to ospf" % loop0_ip
         cmd['revert'] = {}
         cmd['revert']['func']   = "frr_vtysh_run"
         cmd['revert']['module'] = "fwutils"
         cmd['revert']['params'] = {
-                    'commands': ["router ospf", "no network %s area 0.0.0.0" % loop0_ip],
+                    'commands': ["router ospf", f"no network {loop0_ip} area {ospf_area}"],
 
                     # Use 'wait_after' to ensure that redistributed routes that might be received over tunnel
                     # are removed from kernel and from vpp FIB
