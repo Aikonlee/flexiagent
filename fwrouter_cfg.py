@@ -82,6 +82,7 @@ class FwRouterCfg(FwCfgDatabase):
                 'add-qos-traffic-map',
                 'add-qos-policy',
                 'add-vrrp-group',
+                'add-frr-config',
             ]
 
         return FwCfgDatabase.dump(self, types, escape, full, keys)
@@ -113,6 +114,7 @@ class FwRouterCfg(FwCfgDatabase):
             'add-qos-traffic-map':  "============= QOS TRAFFIC MAP =============",
             'add-qos-policy':       "============= QOS POLICY =============",
             'add-vrrp-group':       "============= VRRP =============",
+            'add-frr-config':       "============= FRR CONFIG =============",
         }
 
         cfg = self.dump(types=types, escape=escape, full=full, keys=True)
