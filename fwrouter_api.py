@@ -1186,10 +1186,10 @@ class FWROUTER_API(FwCfgRequestHandler):
         :returns: 'True' if aggregation was modified by this function, 'False' o/w.
         '''
         add_order = [
-            'add-ospf', 'add-routing-filter', 'add-routing-bgp', 'add-switch',
+            'add-frr-config', 'add-ospf', 'add-routing-filter', 'add-routing-bgp', 'add-switch',
             'add-interface', 'add-vrrp-group', 'add-vxlan-config', 'add-tunnel', 'add-route', 'add-dhcp-config',
             'add-application', 'add-multilink-policy', 'add-firewall-policy', 'add-lan-nat-policy',
-            'add-qos-traffic-map', 'add-qos-policy', 'add-frr-config'
+            'add-qos-traffic-map', 'add-qos-policy'
         ]
         remove_order = [ re.sub('add-','remove-', name) for name in add_order ]
         remove_order.reverse()
@@ -1698,6 +1698,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         # Now fetch configuration items from database and configure them one by one.
         #
         types = [
+            'add-frr-config'        # should be at first
             'add-ospf',
             'add-routing-filter',
             'add-routing-bgp',             # BGP should come after routing filter, as it might use them!
@@ -1714,7 +1715,6 @@ class FWROUTER_API(FwCfgRequestHandler):
             'add-route',            # Routes should come after tunnels and after BGP, as they might use them!
             'add-dhcp-config',
             'add-vrrp-group',
-            'add-frr-config'        # Must be at the end since it may override old configurations
         ]
         last_msg = None
         start_dhcp_server = False
