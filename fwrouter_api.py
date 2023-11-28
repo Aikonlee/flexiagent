@@ -1698,7 +1698,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         # Now fetch configuration items from database and configure them one by one.
         #
         types = [
-            'add-frr-config',       # should be at first
+            'add-frr-config',              # should be at first
             'add-ospf',
             'add-routing-filter',
             'add-routing-bgp',             # BGP should come after routing filter, as it might use them!

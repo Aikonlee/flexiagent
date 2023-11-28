@@ -247,7 +247,7 @@ class FwFrr(FwObject):
         ]
 
         if match_acl_name:
-            commands.append(f'  match ip address {match_acl_name}')
+            commands.append(f'  match ip address prefix-list {match_acl_name}')
 
         if next_hop:
             commands.append(f'  set ip next-hop {next_hop}')
@@ -366,8 +366,8 @@ class FwFrr(FwObject):
 
             access_list_name = f'rm_{name}_group_{idx}'
             for route in routes:
-                add_commands.append(f'access-list {access_list_name} permit {route}')
-            remove_commands.append(f'no access-list {access_list_name}')
+                add_commands.append(f'ip prefix-list {access_list_name} permit {route}')
+            remove_commands.append(f'no ip prefix-list {access_list_name}')
 
             if custom:
                 custom = ast.literal_eval(custom) # convert string to list
