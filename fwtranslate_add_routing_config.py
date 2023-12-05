@@ -23,12 +23,12 @@ import fwglobals
 
 # {
 #   "entity":"agent"
-#   "message":"add-frr-config"
+#   "message":"add-routing-config"
 #   "params":{
 #       "custom": []
 #   }
 # }
-def add_frr_config(params):
+def add_routing_config(params):
     """Generate commands to add VXLAN configuration.
 
     :param params:        Parameters from flexiManage.
@@ -69,11 +69,11 @@ def add_frr_config(params):
     return cmd_list
 
 def get_request_key(params):
-    """Get add-frr-config key.
+    """Get add-routing-config key.
 
     :param params:        Parameters from flexiManage.
 
-    :returns: request key for add-frr-config request.
+    :returns: request key for add-routing-config request.
     """
-    key = 'add-frr-config' # only one request.
+    key = 'add-routing-config' # only one request.
     return key

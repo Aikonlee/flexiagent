@@ -152,8 +152,8 @@ request_handlers = {
     'remove-vrrp-group':            {'name': '_call_router_api', 'sign': True},
     'add-lan-nat-policy':           {'name': '_call_router_api', 'sign': True},
     'remove-lan-nat-policy':        {'name': '_call_router_api', 'sign': True},
-    'add-frr-config':               {'name': '_call_router_api', 'sign': True},
-    'remove-frr-config':            {'name': '_call_router_api', 'sign': True},
+    'add-routing-config':           {'name': '_call_router_api', 'sign': True},
+    'remove-routing-config':        {'name': '_call_router_api', 'sign': True},
 
     # System API
     'add-lte':                      {'name': '_call_system_api', 'sign': True},
