@@ -379,7 +379,7 @@ class FwWanMonitor(FwObject):
         self.log.debug("'%s' update metric: %d -> %d" % \
             (str(route), route.metric, new_metric))
 
-        # Firsly update the route status, so if get_wan_failover_metric() is called
+        # Firstly update the route status, so if get_wan_failover_metric() is called
         # from the other thread it will reflect the actual status.
         #
         prev_ok  = route.ok
@@ -388,9 +388,9 @@ class FwWanMonitor(FwObject):
         # Go and update Linux.
         # Note we do that directly by 'ip route del' command
         # and not relay on 'netplan apply', as in last case VPPSB does not handle
-        # properly kernel NETLINK messsages and does not update VPP FIB.
+        # properly kernel NETLINK messages and does not update VPP FIB.
         #
-        success = fwroutes.update_route_metric(route, new_metric)
+        success = route.update(new_metric)
         if not success:
             route.ok = prev_ok
             self.log.error(f"failed to modify metric in OS for {route.dev}: {route.metric} -> {new_metric}")

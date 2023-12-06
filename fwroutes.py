@@ -18,6 +18,7 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 ################################################################################
 
+import re
 import socket
 import subprocess
 import time
@@ -97,6 +98,23 @@ class FwRoute:
             route += ' on-link'
         return route
 
+    def _install(self):
+        (success, err_str) = add_remove_route(
+                            self.prefix, self.via, self.metric, remove=False,
+                            dev_id=self.dev_id, proto=self.proto, dev=self.dev,
+                            on_link=self.on_link)
+        err_str = None if success else err_str
+        return err_str
+
+    def _uninstall(self):
+        try:
+            with IPRoute() as ipr:
+                ipr.route("del", dst=self.prefix, priority=self.metric)
+            err_str = None
+        except Exception as e:
+            err_str = str(e)
+        return err_str
+
     def _is_installed(self):
         routes_linux = FwLinuxRoutes(prefix=self.prefix, preference=self.metric, proto=self.proto)
         return routes_linux.exist(self.prefix, self.metric, self.via)
@@ -105,28 +123,41 @@ class FwRoute:
         """Installs route into Linux.
         """
         if self._is_installed():
+            self.log.debug(f"install({self}): exists")
             return
-
-        (success, err) = add_remove_route(
-                            self.prefix, self.via, self.metric, remove=False,
-                            dev_id=self.dev_id, proto=self.proto, dev=self.dev,
-                            netplan_apply=False, on_link=self.on_link)
-        if success:
-            self.log.debug(f"install({self}): succeeded")
+        err_str = self._install()
+        if err_str:
+            self.log.error(f"install({self}): {err_str}")
         else:
-            self.log.error(f"uninstall({self}): {err}")
+            self.log.debug(f"install({self}): succeeded")
 
     def uninstall(self):
         """Removes route from Linux.
         """
         if not self._is_installed():
+            self.log.debug(f"uninstall({self}): does not exists")
             return
-        try:
-            with IPRoute() as ipr:
-                ipr.route("del", dst=self.prefix, priority=self.metric)
-            self.log.debug(f"uninstall({self}): prefix={self.prefix}, metric={self.metric}")
-        except Exception as e:
-            self.log.error(f"uninstall({self}): prefix={self.prefix}, metric={self.metric}: {e}: {traceback.format_exc()}")
+        err_str = self._uninstall()
+        if err_str:
+            self.log.error(f"uninstall({self}): {err_str}")
+        else:
+            self.log.debug(f"uninstall({self}): succeeded")
+
+    def update(self, new_metric):
+        """Updates route parameters like metric in Linux.
+        """
+        err_str = self._uninstall()
+        if err_str:
+            fwglobals.log.error(f"update_route_metric({self}): failed to uninstall route with old metric: {err_str}")
+            return False
+
+        old_metric , self.metric = self.metric , new_metric
+        err_str = self._install()
+        if err_str:
+            fwglobals.log.error(f"update_route_metric({self}): failed to install route with new metric: {err_str}")
+            self.metric = old_metric
+            return False
+        return True
 
 class FwConditionalRoute(FwObject, FwRoute):
     """Implements Static Conditional Route (SCR) abstraction.
@@ -488,7 +519,7 @@ class FwLinuxRoutes(dict):
 
         return None
 
-def add_remove_route(addr, via, metric, remove, dev_id=None, proto='static', dev=None, netplan_apply=True, on_link=False):
+def add_remove_route(addr, via, metric, remove, dev_id=None, proto='static', dev=None, on_link=False):
     """Add/Remove route.
 
     :param addr:            Destination network.
@@ -499,7 +530,6 @@ def add_remove_route(addr, via, metric, remove, dev_id=None, proto='static', dev
     :param proto:           Route protocol.
     :param dev:             Name of device in Linux to be used for the route.
                             This parameter has higher priority than the 'dev_id'.
-    :param netplan_apply:   If False, the 'netplan apply' command will be not run at the end of this function.
     :param on_link:         If True, "onlink" option will be set to the route.
                             It pretends that the 'nexthop' is directly attached to this link, even if it does not match any interface prefix
 
@@ -572,7 +602,7 @@ def add_remove_route(addr, via, metric, remove, dev_id=None, proto='static', dev
 
     try:
         fwglobals.log.debug(cmd)
-        output = subprocess.check_output(cmd, shell=True).decode()
+        subprocess.check_call(cmd, shell=True)
     except Exception as e:
         if op == 'del':
             fwglobals.log.debug("'%s' failed: %s, ignore this error" % (cmd, str(e)))
@@ -583,7 +613,7 @@ def add_remove_route(addr, via, metric, remove, dev_id=None, proto='static', dev
     # could be removed in the flow before.
     # This will happen if static default route installed by user is exactly the same like
     # default route generated based on interface configuration inside Netplan file.
-    if remove and netplan_apply:
+    if remove and re.match('0.0.0.0|default', addr):
         fwutils.netplan_apply("add_remove_route")
 
     return (True, None)
@@ -604,25 +634,3 @@ def add_remove_static_routes(via, is_add):
         success, err_str = add_remove_route(addr, via, metric, not is_add, dev_id, 'static', on_link=on_link)
         if not success:
             fwglobals.log.error(f"failed to add/remove static route ({str(route)}): {err_str}")
-
-
-def update_route_metric(route, new_metric, netplan_apply=False):
-    """Updates metric of the specific route in Linux.
-
-    :param route:           The FwRoute object that reflects route rule in kernel
-    :param new_metric:      The new metric to be set for the route.
-    :param netplan_apply:   If True the 'netplan apply' command will be run after
-                            the update. Take a caution: netplan apply might cancel
-                            the metric update by restoring original configuration!
-
-    :returns: True on success, False on failure.
-    """
-    success, err_str = add_remove_route(route.prefix, route.via, route.metric, True, dev_id=route.dev_id, dev=route.dev, proto=route.proto, netplan_apply=netplan_apply)
-    if not success:
-        fwglobals.log.error(f"update_route_metric({str(route)}): failed to remove route: {err_str}")
-        return False
-    success, err_str = add_remove_route(route.prefix, route.via, new_metric, False, dev_id=route.dev_id, dev=route.dev, proto=route.proto, netplan_apply=netplan_apply)
-    if not success:
-        fwglobals.log.error(f"update_route_metric({str(route)}): failed to add route with new metric: {err_str}")
-        return False
-    return True
