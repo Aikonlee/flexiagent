@@ -259,7 +259,7 @@ class FwWanMonitor(FwObject):
         # Remove duplications from the 'routes' object and from kernel
         #
         for key, route in routes_to_remove.items():
-            fwroutes.remove_route(route)
+            route.uninstall()
             del routes[key]
 
 

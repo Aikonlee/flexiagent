@@ -14,6 +14,7 @@
         "hugepages",
         "iommu",
         "fwsqlitedict"
+        "fwtests",
         "fwwebsocket",
         "fwwifi",
         "hugepage",
@@ -24,6 +25,7 @@
         "isolcpus",
         "loadsimulator",
         "mbim",
+        "nexthop",
         "netplan",
         "networkd",
         "nics",

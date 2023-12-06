@@ -452,3 +452,101 @@ class FwFrr(FwObject):
         except Exception as e:
             self.log.error(f"get_bgp_summary_json(): {str(e)}")
             raise e
+
+    def get_routes_json(self, address, dev=None, ignore_default_routes=True):
+        '''Fetches routes to provided destination address from FRR.
+        FRR keeps all available routes, including not optimal ones.
+
+        :param address: either prefix or destination IP for which routes should be retrieved
+        :param dev:     name of device, route through should be retrieved
+        :param ignore_default_routes: if True, default routes will be not fetched
+
+        :return: dictionary where key is destination address, and value is a list of available routes
+        '''
+        try:
+            cmd = f'vtysh -c "show ip route {address} json"'
+            frr_json_output = subprocess.check_output(cmd, shell=True).decode().strip()
+            output_json     = json.loads(frr_json_output)
+            if not dev:
+                return output_json
+
+            # vtysh -c "show ip route 10.77.77.10 json"
+            # {
+            #   "10.77.77.0/24":[
+            #     {
+            #       "prefix":"10.77.77.0/24",
+            #       "prefixLen":24,
+            #       "protocol":"ospf",
+            #       "vrfId":0,
+            #       "vrfName":"default",
+            #       "distance":110,
+            #       "metric":10000,
+            #       "table":254,
+            #       "internalStatus":0,
+            #       "internalFlags":0,
+            #       "internalNextHopNum":1,
+            #       "internalNextHopActiveNum":1,
+            #       "nexthopGroupId":98,
+            #       "uptime":"00:54:18",
+            #       "nexthops":[
+            #         {
+            #           "flags":1,
+            #           "directlyConnected":true,
+            #           "interfaceIndex":11,
+            #           "interfaceName":"vpp2.1",
+            #           "active":true,
+            #           "weight":1
+            #         }
+            #       ]
+            #     },
+            #     {
+            #       "prefix":"10.77.77.0/24",
+            #       "prefixLen":24,
+            #       "protocol":"connected",
+            #       "vrfId":0,
+            #       "vrfName":"default",
+            #       "selected":true,
+            #       "destSelected":true,
+            #       "distance":0,
+            #       "metric":0,
+            #       "installed":true,
+            #       "table":254,
+            #       "internalStatus":16,
+            #       "internalFlags":8,
+            #       "internalNextHopNum":1,
+            #       "internalNextHopActiveNum":1,
+            #       "nexthopGroupId":84,
+            #       "installedNexthopGroupId":84,
+            #       "uptime":"00:54:19",
+            #       "nexthops":[
+            #         {
+            #           "flags":3,
+            #           "fib":true,
+            #           "directlyConnected":true,
+            #           "interfaceIndex":11,
+            #           "interfaceName":"vpp2.1",
+            #           "active":true
+            #         }
+            #       ]
+            #     }
+            #   ]
+            # }
+            output = {}
+            for addr, routes in output_json.items():
+                found_routes = []
+                for route in routes:
+                    if ignore_default_routes and route['prefix'] == "0.0.0.0/0":
+                        continue
+                    found_nexthops = []
+                    for nexthop in route.get('nexthops',[]):
+                        if nexthop['active'] and nexthop.get('interfaceName') == dev:
+                            found_nexthops.append(nexthop)
+                    if found_nexthops:
+                        route.update({'nexthops': found_nexthops})
+                        found_routes.append(route)
+                if found_routes:
+                    output.update({addr: found_routes})
+            return output
+        except Exception as e:
+            self.log.error(f"get_routes_json(): {str(e)}")
+            raise e
