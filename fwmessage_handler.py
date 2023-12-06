@@ -100,6 +100,7 @@ class FwMessageHandler(FwObject):
                             }
 
         """
+        bypass_queue      = False
         outgoing_messages = []
         try:
             if incoming_msg:
@@ -143,20 +144,21 @@ class FwMessageHandler(FwObject):
                         outgoing_messages.append(incoming_msg)
 
             # Fetch ready-to-send replies
-            try:
-                while not fwglobals.g.router_threads.teardown:
-                    msg = self.queue_outgoing_messages.get(block=block)
-                    outgoing_messages.append(msg)
-                    if block:
-                        break   # prevent emptying queue in blocking mode - otherwise we will block indefinitely
-            except queue.Empty:
-                pass
-            except Exception as e:
-                err_str = f"handle_incoming_message: on popping replies: {str(e)}"
-                if incoming_msg:
-                    fwglobals.g.jobs.add_record(incoming_msg.get('jobid'), {'error': err_str})
-                self.log.error(err_str)
-                pass
+            if not bypass_queue:
+                try:
+                    while not fwglobals.g.router_threads.teardown:
+                        msg = self.queue_outgoing_messages.get(block=block)
+                        outgoing_messages.append(msg)
+                        if block:
+                            break   # prevent emptying queue in blocking mode - otherwise we will block indefinitely
+                except queue.Empty:
+                    pass
+                except Exception as e:
+                    err_str = f"handle_incoming_message: on popping replies: {str(e)}"
+                    if incoming_msg:
+                        fwglobals.g.jobs.add_record(incoming_msg.get('jobid'), {'error': err_str})
+                    self.log.error(err_str)
+                    pass
 
             # Log replies and convert them into format expected by flexiManage
             #
