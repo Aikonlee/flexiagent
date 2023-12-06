@@ -204,7 +204,7 @@ class FwFrr(FwObject):
 
         custom_commands = neighbor.get('custom', [])
         for custom_command in custom_commands:
-            commands.append(f'neighbor {ip} {custom_command}')
+            commands.append(custom_command)
 
         return commands
 
