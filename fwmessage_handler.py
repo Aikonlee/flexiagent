@@ -62,7 +62,7 @@ class FwMessageHandler(FwObject):
         self.thread_handle_messages.stop()
         super().finalize()
 
-    def handle_incoming_message(self, incoming_msg=None):
+    def handle_incoming_message(self, incoming_msg=None, block=False):
         """Handles request received from flexiManage.
 
         :param incoming_msg: the received message in following format:
@@ -81,6 +81,9 @@ class FwMessageHandler(FwObject):
                             The 'incoming_msg' might be None. In that case this
                             function just retrieves the asynchronous replies for
                             the messages that were received earlier.
+        :param block: if True, pushing request into incoming queue / popping replies
+                            from outgoing queue will be blocked on no space / no response
+                            until the space / response becomes available.
 
         :returns: list of replies to be sent to flexiManage.
                   This list might include reply to the 'incoming_msg' message,
@@ -117,7 +120,7 @@ class FwMessageHandler(FwObject):
                 bypass_queue = processing.get('synchronous', False) if processing else False
                 lock_system  = processing.get('exclusive', True)    if processing else True
 
-                self.log.debug(incoming_msg['log_prefix'] + f"bypass_queue={bypass_queue}, lock_system={lock_system}")
+                self.log.debug(incoming_msg['log_prefix'] + f"block={block}, bypass_queue={bypass_queue}, lock_system={lock_system}")
 
                 if bypass_queue:
                     fwthread.set_request_processing_thread()
@@ -127,7 +130,7 @@ class FwMessageHandler(FwObject):
                     outgoing_messages.append(incoming_msg)
                 else:
                     try:
-                        self.queue_incoming_messages.put_nowait(incoming_msg)
+                        self.queue_incoming_messages.put(incoming_msg, block=block)
                     except (queue.Full, Exception) as e:
                         if isinstance(e, queue.Full):
                             err_str = 'flexiEdge message queue is full'
@@ -142,8 +145,10 @@ class FwMessageHandler(FwObject):
             # Fetch ready-to-send replies
             try:
                 while not fwglobals.g.router_threads.teardown:
-                    msg = self.queue_outgoing_messages.get_nowait()
+                    msg = self.queue_outgoing_messages.get(block=block)
                     outgoing_messages.append(msg)
+                    if block:
+                        break   # prevent emptying queue in blocking mode - otherwise we will block indefinitely
             except queue.Empty:
                 pass
             except Exception as e:
@@ -177,7 +182,7 @@ class FwMessageHandler(FwObject):
         while not fwglobals.g.router_threads.teardown:
             try:
                 msg = self.queue_incoming_messages.get_nowait()
-                fwglobals.g.jobs.start_recording(msg['jobid'], msg['request'])
+                fwglobals.g.jobs.start_recording(msg.get('jobid'), msg['request'])
                 try:
                     msg['reply'] = self._handle_received_request(msg['request'], msg['msg'])
                 except Exception as e:
@@ -185,7 +190,7 @@ class FwMessageHandler(FwObject):
                     fwglobals.g.jobs.update_job_error(err_str)
                     self.log.error(err_str)
                     msg['reply'] = {'ok':0, 'message': {'errors' : [err_str]}}
-                fwglobals.g.jobs.stop_recording(msg['jobid'], msg['reply'])
+                fwglobals.g.jobs.stop_recording(msg.get('jobid'), msg['reply'])
                 self.queue_outgoing_messages.put(msg)
             except queue.Empty:
                 return
