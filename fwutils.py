@@ -1244,15 +1244,15 @@ def unset_dev_id_to_tap(dev_id):
     cache = fwglobals.g.cache.dev_id_to_vpp_tap_name
     del cache[dev_id_full]
 
-def tunnel_to_vpp_if_name(params):
+def tunnel_to_vpp_if_name(tunnel_id):
     """Finds the name of the tunnel loopback interface in vpp.
     We exploit vpp internals to do it in simple way.
 
-    :param params: parameters of tunnel taken from the router configuration database.
-                   It is 'params' field of the 'add-tunnel' request.
+    :param tunnel_id: string with tunnel ID taken from the router configuration database.
+              It is contained in 'add-tunnel' request in {"params": {"tunnel-id": <val>}}.
     :returns: name of the tunnel loopback interface in vpp.
     """
-    bridge_id = get_bridge_id(object_id=params['tunnel-id'], type='tunnel_bridges')
+    bridge_id = get_bridge_id(object_id=tunnel_id, type='tunnel_bridges')
 
     if bridge_id is not None:
         vpp_if_name = f'loop{bridge_id}'
@@ -1262,12 +1262,12 @@ def tunnel_to_vpp_if_name(params):
     fwglobals.log.error("Unable to determine the name of tunnel loopback interface.")
     return None
 
-def peer_tunnel_to_vpp_if_name(params):
+def peer_tunnel_to_vpp_if_name(tunnel_id):
     """Finds the name of the peer tunnel ipip interface in vpp.
     We exploit vpp internals to do it in simple way.
 
-    :param params: parameters of tunnel taken from the router configuration database.
-                   It is 'params' field of the 'add-tunnel' request.
+    :param tunnel_id: string with tunnel ID taken from the router configuration database.
+              It is contained in 'add-tunnel' request in {"params": {"tunnel-id": <val>}}.
     :returns: name of the tunnel loopback interface in vpp.
     """
     # The peer tunnel uses two vpp interfaces - the loopback interface to
@@ -1275,17 +1275,17 @@ def peer_tunnel_to_vpp_if_name(params):
     # The first one has 'loopX' name, the other one - 'ipipX' name, where
     # X is (tunnel-id * 2).
     #
-    vpp_if_name = 'ipip%d' % (params['tunnel-id']*2)
+    vpp_if_name = 'ipip%d' % (tunnel_id*2)
     return vpp_if_name
 
-def tunnel_to_tap(params):
+def tunnel_to_tap(tunnel_id):
     """Retrieves TAP name of the tunnel loopback interface that is exposed to Linux.
 
-    :param params: parameters of tunnel taken from the router configuration database.
-                   It is 'params' field of the 'add-tunnel' request.
+    :param tunnel_id: string with tunnel ID taken from the router configuration database.
+              It is contained in 'add-tunnel' request in {"params": {"tunnel-id": <val>}}.
     :returns: name of the tunnel loopback interface in Linux.
     """
-    vpp_if_name = tunnel_to_vpp_if_name(params)
+    vpp_if_name = tunnel_to_vpp_if_name(tunnel_id)
     return vpp_if_name_to_tap(vpp_if_name)
 
 def vpp_enable_tap_inject():

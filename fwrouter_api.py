@@ -1616,7 +1616,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         :param sw_if_index: VPP sw_if_index of the tunnel interface
         :param params:      Parameters from Fleximanage.
         """
-        vpp_if_name = fwutils.tunnel_to_vpp_if_name(params)
+        vpp_if_name = fwutils.tunnel_to_vpp_if_name(params['tunnel-id'])
         fwutils.tunnel_change_postprocess(False, vpp_if_name)
 
     def _on_remove_tunnel_before(self, sw_if_index, params):
@@ -1625,7 +1625,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         :param sw_if_index: VPP sw_if_index of the tunnel interface
         :param params:      Parameters from Fleximanage.
         """
-        vpp_if_name = fwutils.tunnel_to_vpp_if_name(params)
+        vpp_if_name = fwutils.tunnel_to_vpp_if_name(params['tunnel-id'])
         fwutils.tunnel_change_postprocess(True, vpp_if_name)
 
         if 'peer' in params:
@@ -1660,9 +1660,9 @@ class FWROUTER_API(FwCfgRequestHandler):
 
         if add:
             if type == 'tunnel':  # For tunnels use shortcut  - exploit vpp internals ;)
-                vpp_if_name = fwutils.tunnel_to_vpp_if_name(params)
+                vpp_if_name = fwutils.tunnel_to_vpp_if_name(params['tunnel-id'])
             elif type == 'peer-tunnel':
-                vpp_if_name = fwutils.peer_tunnel_to_vpp_if_name(params)
+                vpp_if_name = fwutils.peer_tunnel_to_vpp_if_name(params['tunnel-id'])
             else:
                 vpp_if_name = fwutils.vpp_sw_if_index_to_name(sw_if_index)
             cache_by_name[vpp_if_name]  = sw_if_index

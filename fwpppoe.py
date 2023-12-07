@@ -235,9 +235,9 @@ class FwPppoeConnection():
             fwutils.os_system(sys_cmd, 'PPPoE add_linux_ip_route')
 
             address = IPNetwork(self.addr)
-            success, err_str = fwroutes.add_remove_route('0.0.0.0/0', str(address.ip), self.metric, False, self.dev_id, 'static', self.tun_vppsb_if_name, False)
+            success, err_str = fwroutes.add_remove_route('0.0.0.0/0', str(address.ip), self.metric, False, self.dev_id, 'static', self.tun_vppsb_if_name)
         else:
-            success, err_str = fwroutes.add_remove_route('0.0.0.0/0', self.gw, self.metric, False, self.dev_id, 'static', self.ppp_if_name, False)
+            success, err_str = fwroutes.add_remove_route('0.0.0.0/0', self.gw, self.metric, False, self.dev_id, 'static', self.ppp_if_name)
             if not success:
                 fwglobals.log.error(f"FwPppoeConnection: add_linux_ip_route: failed to add route: {err_str}")
 
@@ -252,7 +252,7 @@ class FwPppoeConnection():
         if not self.tun_vppsb_if_name:
             return
 
-        success, err_str = fwroutes.add_remove_route('0.0.0.0/0', None, None, True, self.dev_id, 'static', self.tun_vppsb_if_name, False)
+        success, err_str = fwroutes.add_remove_route('0.0.0.0/0', None, None, True, self.dev_id, 'static', self.tun_vppsb_if_name)
         if not success:
             fwglobals.log.error(f"FwPppoeConnection: remove_linux_ip_route: failed to remove route: {err_str}")
 

@@ -730,6 +730,9 @@ class FwStartupConf(FwStartupConfParsed):
 		self.del_simple_param('buffers.buffers-per-numa')
 		self.del_simple_param('memory.main-heap-size')
 
+		vpp_heap_size = _calc_vpp_heap_size()
+		self.set_simple_param ('memory.main-heap-size', vpp_heap_size)
+
 		if num_workers < 2:
 			return
 
@@ -758,9 +761,6 @@ class FwStartupConf(FwStartupConfParsed):
 		total_ports_per_numa = num_interfaces   # Port = Interface
 		buffers = (rx_queues + tx_queues) * desc_entries * total_ports_per_numa * 2
 		self.set_simple_param('buffers.buffers-per-numa', buffers)
-
-		vpp_heap_size = _calc_vpp_heap_size()
-		self.set_simple_param ('memory.main-heap-size', vpp_heap_size)
 
 	def get_vpp_heap_size_in_GB (self):
 		heap_size_GB_string = self.get_simple_param ('memory.main-heap-size')

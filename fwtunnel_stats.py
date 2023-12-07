@@ -302,10 +302,10 @@ def tunnel_stats_add(params):
     stats_entry['delay'] = 0
 
     if 'peer' in params:
-        stats_entry['vpp_peer_tunnel_name'] = fwutils.peer_tunnel_to_vpp_if_name(params)
-        stats_entry['loopback_tap_name'] = fwutils.tunnel_to_tap(params)
+        stats_entry['vpp_peer_tunnel_name'] = fwutils.peer_tunnel_to_vpp_if_name(params['tunnel-id'])
+        stats_entry['loopback_tap_name'] = fwutils.tunnel_to_tap(params['tunnel-id'])
     else:
-        stats_entry['vpp_if_name'] = fwutils.tunnel_to_vpp_if_name(params)
+        stats_entry['vpp_if_name'] = fwutils.tunnel_to_vpp_if_name(params['tunnel-id'])
 
     if 'peer' in params:
         hosts_to_ping =  copy.deepcopy(params['peer']['ips'])
