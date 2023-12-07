@@ -62,6 +62,7 @@ def add_routing_config(params):
         cmd['revert']['params'] = {
                     'commands'   : remove_commands,
                     'restart_frr': True,
+                    'forgive_errors': True,
         }
         cmd['revert']['descr']   =  "remove global FRR commands"
         cmd_list.append(cmd)
