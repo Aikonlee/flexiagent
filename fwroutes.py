@@ -119,10 +119,10 @@ class FwRoute:
         routes_linux = FwLinuxRoutes(prefix=self.prefix, preference=self.metric, proto=self.proto)
         return routes_linux.exist(self.prefix, self.metric, self.via)
 
-    def install(self):
+    def install(self, check_if_installed=True):
         """Installs route into Linux.
         """
-        if self._is_installed():
+        if check_if_installed and self._is_installed():
             self.log.debug(f"install({self}): exists")
             return
         err_str = self._install()
@@ -131,10 +131,10 @@ class FwRoute:
         else:
             self.log.debug(f"install({self}): succeeded")
 
-    def uninstall(self):
+    def uninstall(self, check_if_installed=True):
         """Removes route from Linux.
         """
-        if not self._is_installed():
+        if check_if_installed and not self._is_installed():
             self.log.debug(f"uninstall({self}): does not exists")
             return
         err_str = self._uninstall()
@@ -263,9 +263,11 @@ class FwConditionalRoute(FwObject, FwRoute):
         '''
         try:
             if self._check_condition() == "satisfied":
-                self.install()
+                if not self._is_installed():
+                    self.install(check_if_installed=False)
             else:
-                self.uninstall()
+                if self._is_installed():
+                    self.uninstall(check_if_installed=False)
         except Exception as e:
             err_str = f"check: {e}: {self}"
             if not 'device not found' in str(e):
