@@ -180,7 +180,7 @@ class FwConditionalRoute(FwObject, FwRoute):
                 }
             }
     In this example route to "172.16.1.0/24" will be installed only if route to "10.0.0.2/24" via loopback interface
-    of the tunnel 3 (e.g. loop4) does not exists. And it will be removed, if route does exists.
+    of the tunnel 3 (e.g. loop4) does not exist. And it will be removed, if route does exist.
     To install/remove route we just run 'ip route add/del 172.16.1.0/24 via 10.65.205.130 dev vpp2' command.
     To check if route in condition exists we check both Linux kernel and FRR database. The FRR should be checked,
     as it holds all available routes, even if they are not optimal and as a result of being not optimal, they are
@@ -229,7 +229,7 @@ class FwConditionalRoute(FwObject, FwRoute):
         route = FwRoute.__str__(self) + f' condition: {self.condition}'
         return route
 
-    def check_route_condition(self):
+    def _check_condition(self):
         if "AND" in self.condition or "OR" in self.condition:
             raise Exception("complex condition is not supported")
 
@@ -247,8 +247,8 @@ class FwConditionalRoute(FwObject, FwRoute):
         if not dev_name:
             raise Exception(f"device not found ({self.condition['via']})")
 
-        routes_linux = FwLinuxRoutes(prefix=prefix, destination=destination)
-        route_exist  = routes_linux.find(dev=dev_name)
+        routes_linux = FwLinuxRoutes(prefix=prefix)
+        route_exist  = routes_linux.find(self.condition['addr'], dev=dev_name)
         if not route_exist:
             # If route was not found in Linux - search in FRR, as FRR keeps all routes, including not optimal ones
             route_exist = fwglobals.g.router_api.frr.get_routes_json(
@@ -257,6 +257,20 @@ class FwConditionalRoute(FwObject, FwRoute):
         route_status = "route-exist" if route_exist else "route-not-exist"
         result = "satisfied" if self.condition['type'] == route_status else "not satisfied"
         return result
+
+    def check(self):
+        '''Checks the route condition and install/uninstall the route in Linux according the check result.
+        '''
+        try:
+            if self._check_condition() == "satisfied":
+                self.install()
+            else:
+                self.uninstall()
+        except Exception as e:
+            err_str = f"check: {e}: {self}"
+            if not 'device not found' in str(e):
+                err_str += f": {traceback.format_exc()}"
+            self.log.error(err_str)
 
 
 def get_default_route():
@@ -355,16 +369,7 @@ class FwRoutes(FwObject):
     def _check_reinstall_conditional_static_routes(self):
         routes = fwglobals.g.router_cfg.get_conditional_routes()
         for route in routes:
-            try:
-                if route.check_route_condition() == "satisfied":
-                    route.install()
-                else:
-                    route.uninstall()
-            except Exception as e:
-                err_str = f"_check_reinstall_conditional_static_routes: {route}: {e}"
-                if not 'device not found' in str(e):
-                    err_str += f": {traceback.format_exc()}"
-                self.log.error(err_str)
+            route.check()
 
     def _check_reconnect_on_default_route_change(self):
 
@@ -410,13 +415,13 @@ class FwRoutes(FwObject):
 class FwLinuxRoutes(dict):
     """The object that represents routing rules found in OS.
     """
-    def __init__(self, prefix=None, preference=None, via=None, proto=None, destination=None):
-        self._linux_get_routes(prefix, preference, via, proto, destination)
+    def __init__(self, prefix=None, preference=None, via=None, proto=None):
+        self._linux_get_routes(prefix, preference, via, proto)
 
     def __getitem__(self, item):
         return self[item]
 
-    def _linux_get_routes(self, prefix=None, preference=None, via=None, proto=None, destination=None):
+    def _linux_get_routes(self, prefix=None, preference=None, via=None, proto=None):
         if not proto:
             proto_id = None
         else:
@@ -430,7 +435,7 @@ class FwLinuxRoutes(dict):
                     # if we set filter by prefix ipr.get_routes() returns corrupted routes info (incorrect protocol type, priority, etc.)
                     # so we pass only proto instead and filter results by other params like prefix, metric, etc.
                     # routes = ipr.get_routes(dst=prefix, family=socket.AF_INET, proto=proto_id) - returns wrong data
-                    routes = ipr.get_routes(family=socket.AF_INET, proto=proto_id, dst=destination)
+                    routes = ipr.get_routes(family=socket.AF_INET, proto=proto_id)
             except NetlinkError:
                 routes = []     # If no matching route exists in kernel, NetlinkError is raised
 
@@ -498,10 +503,10 @@ class FwLinuxRoutes(dict):
         route = self.find(addr, metric, via)
         return True if route else False
 
-    def find(self, addr=None, metric=None, via=None, dev=None):
+    def find(self, addr, metric=None, via=None, dev=None):
         if dev:
             for route in dict.values(self):
-                if route.dev == dev:
+                if dev==route.dev and addr in route.prefix:  # 'in' takes a care of '/32'
                     return route
             return None
 

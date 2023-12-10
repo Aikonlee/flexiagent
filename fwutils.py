@@ -2295,6 +2295,9 @@ def is_interface_without_dev_id(if_name):
     if if_name == 'lo':
         return True
 
+    if 'Null' in if_name or 'null' in if_name:  # device for black hole route rule
+        return True
+
     # tap interface that created for LTE interface has no dev_id
     if if_name.startswith('tap_'):
         return True

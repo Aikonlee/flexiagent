@@ -47,6 +47,7 @@ class FwMessageHandler(FwObject):
 
         self.queue_incoming_messages = queue.Queue(maxsize=100)    # 100 should be more than enough: most requests are sequential on flexiManage
         self.queue_outgoing_messages = queue.Queue()
+        self.queue_incoming_timeout  = 180 # seconds
         self.thread_handle_messages  = fwthread.FwThread(
                                             target=self.thread_handle_messages_func,
                                             name='Message Receiver',
@@ -115,9 +116,7 @@ class FwMessageHandler(FwObject):
                 # and thread suspending mechanism (see self._handle_received_request()).
                 #
                 request, original_request = incoming_msg['request'], incoming_msg['msg']
-                processing = incoming_msg.get('processing')
-                if not processing:
-                    processing = fwglobals.request_handlers.get(request.get('message',''),{}).get('processing')
+                processing   = fwglobals.request_handlers.get(request.get('message',''),{}).get('processing')
                 bypass_queue = processing.get('synchronous', False) if processing else False
                 lock_system  = processing.get('exclusive', True)    if processing else True
 
@@ -131,7 +130,7 @@ class FwMessageHandler(FwObject):
                     outgoing_messages.append(incoming_msg)
                 else:
                     try:
-                        self.queue_incoming_messages.put(incoming_msg, block=block)
+                        self.queue_incoming_messages.put(incoming_msg, block=block, timeout=self.queue_incoming_timeout)
                     except (queue.Full, Exception) as e:
                         if isinstance(e, queue.Full):
                             err_str = 'flexiEdge message queue is full'
@@ -147,11 +146,13 @@ class FwMessageHandler(FwObject):
             if not bypass_queue:
                 try:
                     while not fwglobals.g.router_threads.teardown:
-                        msg = self.queue_outgoing_messages.get(block=block)
+                        msg = self.queue_outgoing_messages.get(block=block, timeout=self.queue_incoming_timeout)
                         outgoing_messages.append(msg)
                         if block:
                             break   # prevent emptying queue in blocking mode - otherwise we will block indefinitely
                 except queue.Empty:
+                    if block and incoming_msg:
+                        self.log.error(f"handle_incoming_message: no response for {incoming_msg['request']} in {self.queue_incoming_timeout} seconds")
                     pass
                 except Exception as e:
                     err_str = f"handle_incoming_message: on popping replies: {str(e)}"
