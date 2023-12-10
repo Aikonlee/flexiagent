@@ -733,6 +733,9 @@ def get_interface_dev_id(if_name):
         return ''
 
     with fwglobals.g.cache.lock:
+        if if_name in fwglobals.g.cache.blacklist_interfaces:
+            return ''
+
         interface = fwglobals.g.cache.linux_interfaces_by_name.get(if_name)
         if not interface:
             fwglobals.g.cache.linux_interfaces_by_name[if_name] = {}
@@ -755,7 +758,14 @@ def get_interface_dev_id(if_name):
         # If not found and vpp is running, try to fetch dev id if interface was created by vppsb, e.g. vpp1
         vpp_if_name = tap_to_vpp_if_name(if_name)
         if not vpp_if_name:
-            # don't update cache
+            # If dev-id was not found, but interface exists in Linux and is not controlled by VPP,
+            # it is probably virtual device created by user. Blacklist it to avoid periodical resolutions
+            # of dev-id for this interface thus wasting CPU cycles and flooding log with errors.
+            try:
+                subprocess.check_call(f"sudo ls -l /sys/class/net/ | grep -E '{if_name} -> .*virtual' > /dev/null 2>&1", shell=True)
+                fwglobals.g.cache.blacklist_interfaces.update({if_name: None})
+            except:
+                pass
             return ''
 
         if re.match(r'^loop', vpp_if_name): # loopback interfaces have no dev id (bus id)
@@ -818,6 +828,7 @@ def build_interface_dev_id(linux_dev_name, sys_class_net=None):
                     dev_id = dev_id_to_full(dev_id)
 
                 return dev_id
+        break
 
     return ""
 
@@ -1244,15 +1255,15 @@ def unset_dev_id_to_tap(dev_id):
     cache = fwglobals.g.cache.dev_id_to_vpp_tap_name
     del cache[dev_id_full]
 
-def tunnel_to_vpp_if_name(params):
+def tunnel_to_vpp_if_name(tunnel_id):
     """Finds the name of the tunnel loopback interface in vpp.
     We exploit vpp internals to do it in simple way.
 
-    :param params: parameters of tunnel taken from the router configuration database.
-                   It is 'params' field of the 'add-tunnel' request.
+    :param tunnel_id: string with tunnel ID taken from the router configuration database.
+              It is contained in 'add-tunnel' request in {"params": {"tunnel-id": <val>}}.
     :returns: name of the tunnel loopback interface in vpp.
     """
-    bridge_id = get_bridge_id(object_id=params['tunnel-id'], type='tunnel_bridges')
+    bridge_id = get_bridge_id(object_id=tunnel_id, type='tunnel_bridges')
 
     if bridge_id is not None:
         vpp_if_name = f'loop{bridge_id}'
@@ -1262,12 +1273,12 @@ def tunnel_to_vpp_if_name(params):
     fwglobals.log.error("Unable to determine the name of tunnel loopback interface.")
     return None
 
-def peer_tunnel_to_vpp_if_name(params):
+def peer_tunnel_to_vpp_if_name(tunnel_id):
     """Finds the name of the peer tunnel ipip interface in vpp.
     We exploit vpp internals to do it in simple way.
 
-    :param params: parameters of tunnel taken from the router configuration database.
-                   It is 'params' field of the 'add-tunnel' request.
+    :param tunnel_id: string with tunnel ID taken from the router configuration database.
+              It is contained in 'add-tunnel' request in {"params": {"tunnel-id": <val>}}.
     :returns: name of the tunnel loopback interface in vpp.
     """
     # The peer tunnel uses two vpp interfaces - the loopback interface to
@@ -1275,17 +1286,17 @@ def peer_tunnel_to_vpp_if_name(params):
     # The first one has 'loopX' name, the other one - 'ipipX' name, where
     # X is (tunnel-id * 2).
     #
-    vpp_if_name = 'ipip%d' % (params['tunnel-id']*2)
+    vpp_if_name = 'ipip%d' % (tunnel_id*2)
     return vpp_if_name
 
-def tunnel_to_tap(params):
+def tunnel_to_tap(tunnel_id):
     """Retrieves TAP name of the tunnel loopback interface that is exposed to Linux.
 
-    :param params: parameters of tunnel taken from the router configuration database.
-                   It is 'params' field of the 'add-tunnel' request.
+    :param tunnel_id: string with tunnel ID taken from the router configuration database.
+              It is contained in 'add-tunnel' request in {"params": {"tunnel-id": <val>}}.
     :returns: name of the tunnel loopback interface in Linux.
     """
-    vpp_if_name = tunnel_to_vpp_if_name(params)
+    vpp_if_name = tunnel_to_vpp_if_name(tunnel_id)
     return vpp_if_name_to_tap(vpp_if_name)
 
 def vpp_enable_tap_inject():
@@ -2293,6 +2304,9 @@ def is_interface_without_dev_id(if_name):
         return True
 
     if if_name == 'lo':
+        return True
+
+    if 'Null' in if_name or 'null' in if_name:  # device for black hole route rule
         return True
 
     # tap interface that created for LTE interface has no dev_id

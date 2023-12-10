@@ -18,10 +18,11 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 ################################################################################
 
-import enum
+import re
 import socket
 import subprocess
 import time
+import traceback
 
 import fwglobals
 import fwpppoe
@@ -77,7 +78,7 @@ class FwRouteNextHop:
 
 class FwRoute:
     """Class used as a route data."""
-    def __init__(self, prefix, via, dev, proto, metric, dev_id=None):
+    def __init__(self, prefix, via, dev, proto, metric, dev_id=None, on_link=False):
         self.key        = FwRouteKey(metric, prefix, via)
         self.prefix     = prefix
         self.via        = via
@@ -85,14 +86,193 @@ class FwRoute:
         self.proto      = proto
         self.metric     = metric
         self.dev_id     = dev_id if dev_id else fwutils.get_interface_dev_id(dev)
+        self.on_link    = on_link
 
     def __str__(self):
-        route = '%s via %s dev %s(%s)' % (self.prefix, self.via, self.dev, self.dev_id)
+        route = '%s via %s dev %s (%s)' % (self.prefix, self.via, self.dev, self.dev_id)
         if self.proto:
             route += (' proto ' + str(self.proto))
         if self.metric:
             route += (' metric ' + str(self.metric))
+        if self.on_link:
+            route += ' on-link'
         return route
+
+    def _install(self):
+        (success, err_str) = add_remove_route(
+                            self.prefix, self.via, self.metric, remove=False,
+                            dev_id=self.dev_id, proto=self.proto, dev=self.dev,
+                            on_link=self.on_link)
+        err_str = None if success else err_str
+        return err_str
+
+    def _uninstall(self):
+        try:
+            with IPRoute() as ipr:
+                ipr.route("del", dst=self.prefix, priority=self.metric)
+            err_str = None
+        except Exception as e:
+            err_str = str(e)
+        return err_str
+
+    def _is_installed(self):
+        routes_linux = FwLinuxRoutes(prefix=self.prefix, preference=self.metric, proto=self.proto)
+        return routes_linux.exist(self.prefix, self.metric, self.via)
+
+    def install(self, check_if_installed=True):
+        """Installs route into Linux.
+        """
+        if check_if_installed and self._is_installed():
+            self.log.debug(f"install({self}): exists")
+            return
+        err_str = self._install()
+        if err_str:
+            self.log.error(f"install({self}): {err_str}")
+        else:
+            self.log.debug(f"install({self}): succeeded")
+
+    def uninstall(self, check_if_installed=True):
+        """Removes route from Linux.
+        """
+        if check_if_installed and not self._is_installed():
+            self.log.debug(f"uninstall({self}): does not exists")
+            return
+        err_str = self._uninstall()
+        if err_str:
+            self.log.error(f"uninstall({self}): {err_str}")
+        else:
+            self.log.debug(f"uninstall({self}): succeeded")
+
+    def update(self, new_metric):
+        """Updates route parameters like metric in Linux.
+        """
+        err_str = self._uninstall()
+        if err_str:
+            fwglobals.log.error(f"update_route_metric({self}): failed to uninstall route with old metric: {err_str}")
+            return False
+
+        old_metric , self.metric = self.metric , new_metric
+        err_str = self._install()
+        if err_str:
+            fwglobals.log.error(f"update_route_metric({self}): failed to install route with new metric: {err_str}")
+            self.metric = old_metric
+            return False
+        return True
+
+class FwConditionalRoute(FwObject, FwRoute):
+    """Implements Static Conditional Route (SCR) abstraction.
+    The SCR object provides a number of API-s that enable user to install route
+    in system if conditions are satisfied, and to remove route from system,
+    if conditions are not satisfied.
+    The SCR reflects the 'add-route' configuration request with 'condition' field, e.g:
+            {
+                "entity": "agent",
+                "message": "add-route",
+                "params": {
+                    "addr":   "172.16.1.0/24",
+                    "via":    "10.65.205.130",
+                    "dev_id": "pci:0000:00:08.0",
+                    "condition": {
+                        "type": "route-not-exist",     // route to 10.0.0.0/24 via tunnel 3 does not exist
+                        "addr": "10.0.0.0/24",         // can be a specific address, e.g. 10.0.0.138
+                        "via":  { "tunnel-id": "3" }   // can be  { "dev_id": "pci:0000:00:03.0" } for LAN/WAN
+                    }
+                }
+            }
+    In this example route to "172.16.1.0/24" will be installed only if route to "10.0.0.2/24" via loopback interface
+    of the tunnel 3 (e.g. loop4) does not exist. And it will be removed, if route does exist.
+    To install/remove route we just run 'ip route add/del 172.16.1.0/24 via 10.65.205.130 dev vpp2' command.
+    To check if route in condition exists we check both Linux kernel and FRR database. The FRR should be checked,
+    as it holds all available routes, even if they are not optimal and as a result of being not optimal, they are
+    not installed in kernel.
+
+    An example of complex condition can be found below:
+        {
+            "entity": "agent",
+            "message": "add-route",
+            "params": {
+                "addr":   "172.16.1.0/24",
+                "via":    "10.65.205.130",
+                "dev_id": "pci:0000:00:08.0",
+                "condition": {
+                    "AND": [
+                    {
+                        "type": "route-not-exist",
+                        "addr": "172.16.1.0/24",
+                        "via":  { "tunnel-id": "3" }
+                    },
+                    {
+                        "OR": [
+                            {
+                                "type": "route-exist",
+                                "addr": "192.168.1.0/24",
+                                "via":  { "dev_id": "pci:0000:00:03.0" }
+                            },
+                            {
+                                "type": "route-not-exist",
+                                "addr": "10.72.100.0/24",
+                                "via":  { "dev_id": "pci:0000:00:08.0" }
+                            },
+                        ]
+                    }
+                    ]
+                }
+            }
+        }
+    """
+    def __init__(self, condition, prefix, via, dev, proto, metric, on_link=False, dev_id=None):
+        FwRoute.__init__(self, prefix, via, dev, proto, metric, dev_id=dev_id, on_link=on_link)
+        FwObject.__init__(self)
+        self.condition  = condition
+
+    def __str__(self):
+        route = FwRoute.__str__(self) + f' condition: {self.condition}'
+        return route
+
+    def _check_condition(self):
+        if "AND" in self.condition or "OR" in self.condition:
+            raise Exception("complex condition is not supported")
+
+        prefix, destination = None, None
+        if '/' in self.condition['addr']:
+            prefix = self.condition['addr']
+        else:
+            destination = self.condition['addr']
+
+        dev_name = None
+        if 'tunnel-id' in self.condition['via']:
+            dev_name = fwutils.tunnel_to_tap(self.condition['via']['tunnel-id'])
+        else:
+            dev_name = fwutils.dev_id_to_tap(self.condition['via']['dev_id'])
+        if not dev_name:
+            raise Exception(f"device not found ({self.condition['via']})")
+
+        routes_linux = FwLinuxRoutes(prefix=prefix)
+        route_exist  = routes_linux.find(self.condition['addr'], dev=dev_name)
+        if not route_exist:
+            # If route was not found in Linux - search in FRR, as FRR keeps all routes, including not optimal ones
+            route_exist = fwglobals.g.router_api.frr.get_routes_json(
+                                self.condition['addr'], dev=dev_name, ignore_default_routes=True)
+
+        route_status = "route-exist" if route_exist else "route-not-exist"
+        result = "satisfied" if self.condition['type'] == route_status else "not satisfied"
+        return result
+
+    def check(self):
+        '''Checks the route condition and install/uninstall the route in Linux according the check result.
+        '''
+        try:
+            if self._check_condition() == "satisfied":
+                if not self._is_installed():
+                    self.install(check_if_installed=False)
+            else:
+                if self._is_installed():
+                    self.uninstall(check_if_installed=False)
+        except Exception as e:
+            err_str = f"check: {e}: {self}"
+            if not 'device not found' in str(e):
+                err_str += f": {traceback.format_exc()}"
+            self.log.error(err_str)
 
 
 def get_default_route():
@@ -144,6 +324,8 @@ class FwRoutes(FwObject):
         if fwglobals.g.router_api and fwglobals.g.router_api.state_is_started():
             if ticks % 5 == 0:  # Check routes every ~5 seconds
                 self._check_reinstall_static_routes()
+            if ticks % 2 == 0:  # Update conditional routes every ~2 seconds
+                self._check_reinstall_conditional_static_routes()
 
         # Check if the default route was modified or if address of the interface
         # used for default route was changed. If it was, reconnect the agent
@@ -161,6 +343,8 @@ class FwRoutes(FwObject):
         tunnel_addresses = fwtunnel_stats.get_tunnel_info()
 
         for route in routes_db:
+            if 'condition' in route:
+                continue      # conditional static routes are monitored by _check_reinstall_conditional_static_routes()
             addr = route['addr']
             via = route['via']
             metric = str(route.get('metric', '0'))
@@ -184,6 +368,10 @@ class FwRoutes(FwObject):
                 else:
                     fwglobals.log.error(f"failed to restore static route ({str(route)}): {err_str}")
 
+    def _check_reinstall_conditional_static_routes(self):
+        routes = fwglobals.g.router_cfg.get_conditional_routes()
+        for route in routes:
+            route.check()
 
     def _check_reconnect_on_default_route_change(self):
 
@@ -317,7 +505,13 @@ class FwLinuxRoutes(dict):
         route = self.find(addr, metric, via)
         return True if route else False
 
-    def find(self, addr, metric, via):
+    def find(self, addr, metric=None, via=None, dev=None):
+        if dev:
+            for route in dict.values(self):
+                if dev==route.dev and addr in route.prefix:  # 'in' takes a care of '/32'
+                    return route
+            return None
+
         metric = int(metric) if metric else 0
         key = FwRouteKey(metric, addr, via)
         if key in self:
@@ -332,7 +526,7 @@ class FwLinuxRoutes(dict):
 
         return None
 
-def add_remove_route(addr, via, metric, remove, dev_id=None, proto='static', dev=None, netplan_apply=True, on_link=False):
+def add_remove_route(addr, via, metric, remove, dev_id=None, proto='static', dev=None, on_link=False):
     """Add/Remove route.
 
     :param addr:            Destination network.
@@ -343,7 +537,6 @@ def add_remove_route(addr, via, metric, remove, dev_id=None, proto='static', dev
     :param proto:           Route protocol.
     :param dev:             Name of device in Linux to be used for the route.
                             This parameter has higher priority than the 'dev_id'.
-    :param netplan_apply:   If False, the 'netplan apply' command will be not run at the end of this function.
     :param on_link:         If True, "onlink" option will be set to the route.
                             It pretends that the 'nexthop' is directly attached to this link, even if it does not match any interface prefix
 
@@ -416,7 +609,7 @@ def add_remove_route(addr, via, metric, remove, dev_id=None, proto='static', dev
 
     try:
         fwglobals.log.debug(cmd)
-        output = subprocess.check_output(cmd, shell=True).decode()
+        subprocess.check_call(cmd, shell=True)
     except Exception as e:
         if op == 'del':
             fwglobals.log.debug("'%s' failed: %s, ignore this error" % (cmd, str(e)))
@@ -427,26 +620,10 @@ def add_remove_route(addr, via, metric, remove, dev_id=None, proto='static', dev
     # could be removed in the flow before.
     # This will happen if static default route installed by user is exactly the same like
     # default route generated based on interface configuration inside Netplan file.
-    if remove and netplan_apply:
+    if remove and re.match('0.0.0.0|default', addr):
         fwutils.netplan_apply("add_remove_route")
 
     return (True, None)
-
-def remove_route(route):
-    """Removes route in format of FwRoute object from Linux.
-
-    :param route: the FwRoute object that represents route to be removed from Linux.
-
-    :returns: <error string> on failure, None on success.
-    """
-    try:
-        with IPRoute() as ipr:
-            fwglobals.log.debug(f"remove_route: {route.prefix}, metric={route.metric}")
-            ipr.route("del", dst=route.prefix, priority=route.metric)
-        return None
-    except Exception as e:
-        fwglobals.log.debug(f"failed to remove_route({route.prefix} metric={route.metric}): {str(e)}, ignore this error")
-        return str(e)
 
 def add_remove_static_routes(via, is_add):
     routes_db = fwglobals.g.router_cfg.get_routes()
@@ -464,25 +641,3 @@ def add_remove_static_routes(via, is_add):
         success, err_str = add_remove_route(addr, via, metric, not is_add, dev_id, 'static', on_link=on_link)
         if not success:
             fwglobals.log.error(f"failed to add/remove static route ({str(route)}): {err_str}")
-
-
-def update_route_metric(route, new_metric, netplan_apply=False):
-    """Updates metric of the specific route in Linux.
-
-    :param route:           The FwRoute object that reflects route rule in kernel
-    :param new_metric:      The new metric to be set for the route.
-    :param netplan_apply:   If True the 'netplan apply' command will be run after
-                            the update. Take a caution: netplan apply might cancel
-                            the metric update by restoring original configuration!
-
-    :returns: True on success, False on failure.
-    """
-    success, err_str = add_remove_route(route.prefix, route.via, route.metric, True, dev_id=route.dev_id, dev=route.dev, proto=route.proto, netplan_apply=netplan_apply)
-    if not success:
-        fwglobals.log.error(f"update_route_metric({str(route)}): failed to remove route: {err_str}")
-        return False
-    success, err_str = add_remove_route(route.prefix, route.via, new_metric, False, dev_id=route.dev_id, dev=route.dev, proto=route.proto, netplan_apply=netplan_apply)
-    if not success:
-        fwglobals.log.error(f"update_route_metric({str(route)}): failed to add route with new metric: {err_str}")
-        return False
-    return True
