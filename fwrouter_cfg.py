@@ -26,6 +26,7 @@ import traceback
 import copy
 
 from fwcfg_database import FwCfgDatabase
+from fwroutes       import FwConditionalRoute
 
 import fwglobals
 import fwrouter_api
@@ -150,6 +151,23 @@ class FwRouterCfg(FwCfgDatabase):
             elif dev_id and 'dev_id' in params and params['dev_id'] != dev_id:
                 continue
             result.append(params)
+        return result
+
+    def get_conditional_routes(self):
+        result = []
+        routes = self.get_requests('add-route')
+        for r in routes:
+            if r.get('condition'):
+                result.append(FwConditionalRoute(
+                                r['condition'],
+                                r['addr'],
+                                r['via'],
+                                r.get('dev'),
+                                proto   = 'static',
+                                metric  = int(r.get('metric', '0')),
+                                on_link = r.get('onLink', False),
+                                dev_id  = r.get('dev_id')
+                                ))
         return result
 
     def get_routing_filters(self):

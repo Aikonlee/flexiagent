@@ -261,7 +261,8 @@ class Fwglobals(FwObject):
                     'enabled_routes':  {},
                     'disabled_routes': {},
                 },
-                'LTE': {}
+                'LTE': {},
+                'BLACKLIST_INTERFACES': {},
             }
             self.lock                       = threading.RLock()
             self.linux_interfaces           = self.db['LINUX_INTERFACES']
@@ -274,6 +275,7 @@ class Fwglobals(FwObject):
             self.linux_interfaces_by_name   = self.db['LINUX_INTERFACES_BY_NAME']
             self.wan_monitor                = self.db['WAN_MONITOR']
             self.lte                        = self.db['LTE']
+            self.blacklist_interfaces       = self.db['BLACKLIST_INTERFACES']
 
 
     def __init__(self, log=None):

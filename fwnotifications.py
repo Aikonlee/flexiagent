@@ -131,7 +131,7 @@ class FwNotifications:
 
         for tunnel_id, stats in tunnel_stats.items():
             tunnel_info = fwglobals.g.router_cfg.get_tunnel(tunnel_id)
-            interface = interface_dict.get(tunnel_info.get('dev_id'))
+            interface = interface_dict.get(tunnel_info.get('dev_id')) if tunnel_info else None
 
             skip = False
             if stats.get('status') == 'down':
