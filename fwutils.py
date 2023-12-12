@@ -733,6 +733,9 @@ def get_interface_dev_id(if_name):
         return ''
 
     with fwglobals.g.cache.lock:
+        if if_name in fwglobals.g.cache.blacklist_interfaces:
+            return ''
+
         interface = fwglobals.g.cache.linux_interfaces_by_name.get(if_name)
         if not interface:
             fwglobals.g.cache.linux_interfaces_by_name[if_name] = {}
@@ -755,7 +758,14 @@ def get_interface_dev_id(if_name):
         # If not found and vpp is running, try to fetch dev id if interface was created by vppsb, e.g. vpp1
         vpp_if_name = tap_to_vpp_if_name(if_name)
         if not vpp_if_name:
-            # don't update cache
+            # If dev-id was not found, but interface exists in Linux and is not controlled by VPP,
+            # it is probably virtual device created by user. Blacklist it to avoid periodical resolutions
+            # of dev-id for this interface thus wasting CPU cycles and flooding log with errors.
+            try:
+                subprocess.check_call(f"sudo ls -l /sys/class/net/ | grep -E '{if_name} -> .*virtual' > /dev/null 2>&1", shell=True)
+                fwglobals.g.cache.blacklist_interfaces.update({if_name: None})
+            except:
+                pass
             return ''
 
         if re.match(r'^loop', vpp_if_name): # loopback interfaces have no dev id (bus id)
@@ -818,6 +828,7 @@ def build_interface_dev_id(linux_dev_name, sys_class_net=None):
                     dev_id = dev_id_to_full(dev_id)
 
                 return dev_id
+        break
 
     return ""
 
@@ -2293,6 +2304,9 @@ def is_interface_without_dev_id(if_name):
         return True
 
     if if_name == 'lo':
+        return True
+
+    if 'Null' in if_name or 'null' in if_name:  # device for black hole route rule
         return True
 
     # tap interface that created for LTE interface has no dev_id

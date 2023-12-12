@@ -170,7 +170,7 @@ def step_04_remove_devices(agent):
 
     time.sleep(5)  # give time to CSR monitoring thread to detect change
 
-    lines = agent.grep_log('_check_reinstall_conditional_static_routes.*device not found', print_findings=False)
+    lines = agent.grep_log('FwConditionalRoute: check: device not found', print_findings=False)
     assert len(lines) >= 6, "log has no mention of 'device not found'"
 
 

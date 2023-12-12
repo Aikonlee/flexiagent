@@ -50,7 +50,7 @@ def add_routing_config(params):
         cmd['cmd'] = {}
         cmd['cmd']['func']   = "frr_vtysh_run"
         cmd['cmd']['module'] = "fwutils"
-        cmd['cmd']['descr']  =  "add global FRR commands"
+        cmd['cmd']['descr']  =  "add global routing commands"
         cmd['cmd']['params'] = {
                     'commands'   : frr_commands,
                     'restart_frr': True,
@@ -64,7 +64,7 @@ def add_routing_config(params):
                     'restart_frr': True,
                     'forgive_errors': True,
         }
-        cmd['revert']['descr']   =  "remove global FRR commands"
+        cmd['revert']['descr']   =  "remove global routing commands"
         cmd_list.append(cmd)
 
     return cmd_list

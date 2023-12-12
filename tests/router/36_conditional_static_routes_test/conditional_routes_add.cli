@@ -23,7 +23,7 @@
     "redistributeViaOSPF": false,
     "condition": {
       "type": "route-exist",
-      "addr": "2.2.2.2",
+      "addr": "2.2.2.0/24",
       "via": { "dev_id": "__INTERFACE_3__dev_id" }
     }
   }
