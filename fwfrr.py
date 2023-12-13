@@ -202,6 +202,7 @@ class FwFrr(FwObject):
         if keepalive_interval and hold_interval:
             commands.append(f'neighbor {ip} timers {keepalive_interval} {hold_interval}')
 
+        # "custom" includes a list of commands for FRR CLI (vtysh) after each neighbor
         custom_commands = neighbor.get('custom', [])
         for custom_command in custom_commands:
             commands.append(custom_command)
@@ -251,7 +252,8 @@ class FwFrr(FwObject):
 
         if next_hop:
             commands.append(f'  set ip next-hop {next_hop}')
-
+        
+        # "custom" includes a list of commands for FRR CLI (vtysh) under the "route-map"
         for custom_command in custom_commands:
             commands.append(f'  {custom_command}')
 

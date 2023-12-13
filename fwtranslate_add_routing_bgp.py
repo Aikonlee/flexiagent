@@ -181,6 +181,7 @@ def add_routing_bgp(params):
 
     vtysh_commands += ['exit-address-family']
 
+    # "custom" includes a list of commands for FRR CLI (vtysh) under "router bgp"
     custom_commands = params.get('custom', [])
     for custom_command in custom_commands:
         vtysh_commands.append(custom_command)

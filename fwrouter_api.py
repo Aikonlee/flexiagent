@@ -98,8 +98,8 @@ fwrouter_translators = {
     'modify-vxlan-config':      {'module': __import__('fwtranslate_add_vxlan_config'), 'api':'modify_vxlan_config',
                                     'supported_params': 'modify_vxlan_config_supported_params'
                                 },
-    'add-routing-config':       {'module': __import__('fwtranslate_add_routing_config'),  'api':'add_routing_config'},
-    'remove-routing-config':    {'module': __import__('fwtranslate_revert'),          'api':'revert'},
+    'add-routing-general':      {'module': __import__('fwtranslate_add_routing_general'), 'api':'add_routing_general'},
+    'remove-routing-general':   {'module': __import__('fwtranslate_revert'),          'api':'revert'},
 
     'add-vrrp-group':           {'module': __import__('fwtranslate_add_vrrp_group'), 'api':'add_vrrp_group'},
     'remove-vrrp-group':        {'module': __import__('fwtranslate_revert'),   'api':'revert'},
@@ -1186,7 +1186,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         :returns: 'True' if aggregation was modified by this function, 'False' o/w.
         '''
         add_order = [
-            'add-routing-config', 'add-ospf', 'add-routing-filter', 'add-routing-bgp', 'add-switch',
+            'add-routing-general', 'add-ospf', 'add-routing-filter', 'add-routing-bgp', 'add-switch',
             'add-interface', 'add-vrrp-group', 'add-vxlan-config', 'add-tunnel', 'add-route', 'add-dhcp-config',
             'add-application', 'add-multilink-policy', 'add-firewall-policy', 'add-lan-nat-policy',
             'add-qos-traffic-map', 'add-qos-policy'
@@ -1698,7 +1698,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         # Now fetch configuration items from database and configure them one by one.
         #
         types = [
-            'add-routing-config',          # should be at the beginning
+            'add-routing-general',         # should be at the beginning
             'add-ospf',
             'add-routing-filter',
             'add-routing-bgp',             # BGP should come after routing filter, as it might use them!

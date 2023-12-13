@@ -72,6 +72,7 @@ def add_ospf(params):
         cmd['revert']['descr']   =  "remove 'redistribute bgp' from OSPF configuration"
         cmd_list.append(cmd)
 
+    # "custom" includes a list of commands for FRR CLI (vtysh) under the "routr ospf"
     custom_commands = params.get('custom', [])
     if custom_commands:
         frr_commands = ["router ospf"]
