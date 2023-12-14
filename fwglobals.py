@@ -504,6 +504,9 @@ class Fwglobals(FwObject):
         # VPPSB need that to handle more netlink events on a heavy load
         fwutils.set_linux_socket_max_receive_buffer_size(2048000)
 
+        # Increase ARP table size to avoid DNS resolution failures on scale
+        fwutils.set_linux_arp_table_size()
+
         if initialize:
             self.initialize_agent()
         return self.fwagent

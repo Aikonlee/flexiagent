@@ -3520,11 +3520,10 @@ def disable_ipv6():
 
     # Ensure that the 'all' and the 'default' are disabled, then load the changes.
     #
-    ret_disable_all     = os.system('sysctl -w net.ipv6.conf.all.disable_ipv6=1 > /dev/null')
-    ret_disable_default = os.system('sysctl -w net.ipv6.conf.default.disable_ipv6=1 > /dev/null')
-    ret_apply           = os.system('sysctl -p > /dev/null')  # load changes
+    ret_disable_all     = os.system('sysctl -wq net.ipv6.conf.all.disable_ipv6=1')
+    ret_disable_default = os.system('sysctl -wq net.ipv6.conf.default.disable_ipv6=1')
 
-    if ret_disable_all or ret_disable_default or ret_apply:
+    if ret_disable_all or ret_disable_default:
         fwglobals.log.error(f"Failed to disable IPv6: all={ret_disable_all} default={ret_disable_default} apply={ret_apply}")
     else:
         fwglobals.log.debug("IPv6 was disabled")
@@ -3570,6 +3569,28 @@ def set_linux_socket_max_receive_buffer_size(value = 1024000):
         fwglobals.log.error("Set maximum socket receive buffer size command failed : %s" % (sys_cmd))
     else:
         fwglobals.log.debug("Set maximum socket receive buffer size command successfully executed: %s" % (sys_cmd))
+
+def set_linux_arp_table_size(gc_thresh1=1024):
+    """Increase ARP table size from the default {128,512,1024} to solve the problem
+    of the failed DNS resolution in scale test with more than 2000 tunnels:
+        root@ubuntu-16gb-hel1-1:~# nslookup google.com
+        socket.c:1731: internal_send: 127.0.0.53#53: Invalid argument
+        socket.c:1731: internal_send: 127.0.0.53#53: Invalid argument
+        socket.c:1731: internal_send: 127.0.0.53#53: Invalid argument
+    At some point the systemd-resolved stub DNS server just stops to receive any DNS requests.
+    It was found that the problem is with exhauset ARP table.
+    """
+    sys_cmds = [
+        f"sysctl -wq net.ipv4.neigh.default.gc_thresh1={gc_thresh1}",
+        f"sysctl -wq net.ipv4.neigh.default.gc_thresh2={gc_thresh1*4}",
+        f"sysctl -wq net.ipv4.neigh.default.gc_thresh3={gc_thresh1*8}",
+    ]
+    for cmd in sys_cmds:
+        rc = os.system(cmd)
+        if rc:
+            fwglobals.log.error(f"{cmd}: failed: {rc}")
+        else:
+            fwglobals.log.debug(f"{cmd}: succeeded")
 
 def remove_linux_default_route(dev):
     """ Invokes 'ip route del' command to remove default route.
