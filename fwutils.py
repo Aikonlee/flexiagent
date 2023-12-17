@@ -3238,7 +3238,7 @@ allowed_vtysh_outputs = [
     'For this router-id change to take effect, save config and restart ospfd\n',
     'For this router-id change to take effect, use "clear ip ospf process" command\n'
 ]
-def frr_vtysh_run(commands, restart_frr=False, wait_after=None, on_error_commands=[]):
+def frr_vtysh_run(commands, restart_frr=False, wait_after=None, on_error_commands=[], forgive_errors=False):
     '''Run vtysh command to configure router
 
     :param commands:          array of frr commands
@@ -3274,7 +3274,10 @@ def frr_vtysh_run(commands, restart_frr=False, wait_after=None, on_error_command
             if out in allowed_vtysh_outputs:
                 fwglobals.log.warning(f"frr_vtysh_run: allowed warning received when executed FRR commands. vtysh_cmd={vtysh_cmd} out={out}.. ignore")
             else:
-                raise Exception(f"(vtysh_cmd failed: vtysh_cmd={vtysh_cmd}, out={out}, err={err})")
+                if forgive_errors:
+                    fwglobals.log.error(f"frr_vtysh_run: forgive output error. vtysh_cmd={vtysh_cmd} out={out}")
+                else:
+                    raise Exception(f"(vtysh_cmd failed: vtysh_cmd={vtysh_cmd}, out={out}, err={err})")
 
         if restart_frr:
             os.system('systemctl restart frr')

@@ -20,6 +20,7 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 ################################################################################
 
+import ast
 import json
 import subprocess
 
@@ -201,6 +202,11 @@ class FwFrr(FwObject):
         if keepalive_interval and hold_interval:
             commands.append(f'neighbor {ip} timers {keepalive_interval} {hold_interval}')
 
+        # "custom" includes a list of commands for FRR CLI (vtysh) after each neighbor
+        custom_commands = neighbor.get('custom', [])
+        for custom_command in custom_commands:
+            commands.append(custom_command)
+
         return commands
 
     def run_ospf_remove(self, address, area, skip_if_not_exists=False):
@@ -234,7 +240,7 @@ class FwFrr(FwObject):
         ret, err_str = fwutils.frr_vtysh_run(["router bgp", 'address-family ipv4 unicast', f"network {address}"])
         return ret, err_str
 
-    def translate_route_map_to_frr_commands(self, name, description, action, seq, match_acl_name=None, next_hop=None):
+    def translate_route_map_to_frr_commands(self, name, description, action, seq, match_acl_name=None, next_hop=None, custom_commands=[]):
         frr_action = 'permit' if action == 'allow' else 'deny'
         commands = [
             f'route-map {name} {frr_action} {seq}',
@@ -242,10 +248,14 @@ class FwFrr(FwObject):
         ]
 
         if match_acl_name:
-            commands.append(f'  match ip address {match_acl_name}')
+            commands.append(f'  match ip address prefix-list {match_acl_name}')
 
         if next_hop:
             commands.append(f'  set ip next-hop {next_hop}')
+        
+        # "custom" includes a list of commands for FRR CLI (vtysh) under the "route-map"
+        for custom_command in custom_commands:
+            commands.append(f'  {custom_command}')
 
         return commands
 
@@ -315,13 +325,13 @@ class FwFrr(FwObject):
         tmp_group_key = None
         tmp_group_routes = []
         for rule in rules:
-            route, action, next_hop = rule.get('route'), rule.get('action'), rule.get('nextHop')
+            route, action, next_hop, custom_list = rule.get('route'), rule.get('action'), rule.get('nextHop'), rule.get('custom', [])
 
             if route == '0.0.0.0/0': # don't create group for default route, we always add it at the end.
-                default_rule = (route, action, next_hop)
+                default_rule = (route, action, next_hop, custom_list)
                 continue
 
-            route_group_key = f'{action}_{next_hop}' # "action" and "next_hop" are the key to check if routes should be groups.
+            route_group_key = f'{action}_{next_hop}_{str(custom_list)}' # "action" and "next_hop" are the key to check if routes should be groups.
 
             # first time, create a candidate group with no check
             if not tmp_group_key:
@@ -349,23 +359,25 @@ class FwFrr(FwObject):
         if not default_rule:
             raise Exception(f'default action for routing filter {name} is missing')
 
-        _, default_rule_action, default_rule_next_hop = default_rule
+        _, default_rule_action, default_rule_next_hop, default_rule_custom = default_rule
 
         route_map_seq = 5  # each route-map should have different order number.
         for idx, group_key in enumerate(groups):
             routes = groups[group_key]
-            _, action, next_hop = group_key.split('_')
+            _, action, next_hop, custom = group_key.split('_')
 
             access_list_name = f'rm_{name}_group_{idx}'
             for route in routes:
-                add_commands.append(f'access-list {access_list_name} permit {route}')
-            remove_commands.append(f'no access-list {access_list_name}')
+                add_commands.append(f'ip prefix-list {access_list_name} permit {route}')
+            remove_commands.append(f'no ip prefix-list {access_list_name}')
 
-            add_commands += self.translate_route_map_to_frr_commands(name, description, action, route_map_seq, access_list_name, next_hop)
+            if custom:
+                custom = ast.literal_eval(custom) # convert string to list
+            add_commands += self.translate_route_map_to_frr_commands(name, description, action, route_map_seq, access_list_name, next_hop, custom)
             route_map_seq += 5
 
         # add default rule route map at the end
-        add_commands += self.translate_route_map_to_frr_commands(name, description, default_rule_action, route_map_seq, None, default_rule_next_hop)
+        add_commands += self.translate_route_map_to_frr_commands(name, description, default_rule_action, route_map_seq, None, default_rule_next_hop, default_rule_custom)
         remove_commands.append(f'no route-map {name}')
 
         return add_commands, remove_commands
