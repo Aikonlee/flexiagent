@@ -205,7 +205,7 @@ def af_to_name(af_type):
 	}
     return af_map.get(af_type, af_type)
 
-def get_default_route(if_name=None):
+def get_default_route(if_name=None, resolve_dev_id=True):
     """Get default route.
 
     :param if_name:  name of the interface to return info for.
@@ -236,7 +236,8 @@ def get_default_route(if_name=None):
             via    = _via
             metric = _metric
             proto  = _proto
-            return (via, dev, get_interface_dev_id(dev), proto, metric)
+            dev_id = get_interface_dev_id(dev) if resolve_dev_id else None
+            return (via, dev, dev_id, proto, metric)
 
         if not metric or _metric < metric:  # The default route among default routes is the one with the lowest metric :)
             dev    = _dev
@@ -251,7 +252,7 @@ def get_default_route(if_name=None):
     if if_name and if_name != dev:
         return ("", "", "", "", None)
 
-    dev_id = get_interface_dev_id(dev)
+    dev_id = get_interface_dev_id(dev) if resolve_dev_id else None
     return (via, dev, dev_id, proto, metric)
 
 def get_gateway_arp_entries(gw):
