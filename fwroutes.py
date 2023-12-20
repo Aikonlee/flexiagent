@@ -76,9 +76,10 @@ class FwRouteNextHop:
         self.dev        = dev
         self.via        = via
 
-class FwRoute:
+class FwRoute(FwObject):
     """Class used as a route data."""
     def __init__(self, prefix, via, dev, proto, metric, dev_id=None, on_link=False):
+        FwObject.__init__(self)
         self.key        = FwRouteKey(metric, prefix, via)
         self.prefix     = prefix
         self.via        = via
@@ -159,7 +160,7 @@ class FwRoute:
             return False
         return True
 
-class FwConditionalRoute(FwObject, FwRoute):
+class FwConditionalRoute(FwRoute):
     """Implements Static Conditional Route (SCR) abstraction.
     The SCR object provides a number of API-s that enable user to install route
     in system if conditions are satisfied, and to remove route from system,
@@ -222,7 +223,6 @@ class FwConditionalRoute(FwObject, FwRoute):
     """
     def __init__(self, condition, prefix, via, dev, proto, metric, on_link=False, dev_id=None):
         FwRoute.__init__(self, prefix, via, dev, proto, metric, dev_id=dev_id, on_link=on_link)
-        FwObject.__init__(self)
         self.condition  = condition
 
     def __str__(self):
@@ -338,35 +338,22 @@ class FwRoutes(FwObject):
             self._check_reconnect_on_default_route_change()
 
     def _check_reinstall_static_routes(self):
-        routes_db = fwglobals.g.router_cfg.get_routes()
+        routes_db = fwglobals.g.router_cfg.get_unconditional_routes()
         routes_linux = FwLinuxRoutes(proto='static')
         tunnel_addresses = fwtunnel_stats.get_tunnel_info()
 
         for route in routes_db:
-            if 'condition' in route:
-                continue      # conditional static routes are monitored by _check_reinstall_conditional_static_routes()
-            addr = route['addr']
-            via = route['via']
-            metric = str(route.get('metric', '0'))
-            dev_id = route.get('dev_id')
-            on_link = route.get('onLink', False)
-            exist_in_linux = routes_linux.exist(addr, metric, via)
+            exist_in_linux = routes_linux.exist(route.prefix, route.metric, route.via)
 
-            if tunnel_addresses.get(via) == 'down':
+            if tunnel_addresses.get(route.via) == 'down':
                 if exist_in_linux:
-                    success, err_str = add_remove_route(addr, via, metric, True, dev_id, 'static', on_link=on_link)
-                    if success:
-                        fwglobals.log.debug(f"remove static route through the broken tunnel: {str(route)}")
-                    else:
-                        fwglobals.log.error(f"failed to remove static route ({str(route)}): {err_str}")
+                    fwglobals.log.debug(f"remove static route through the broken tunnel: {route}")
+                    route.uninstall(check_if_installed=False)
                 continue
 
             if not exist_in_linux:
-                success, err_str = add_remove_route(addr, via, metric, False, dev_id, 'static', on_link=on_link)
-                if success:
-                    fwglobals.log.debug(f"restore static route: {str(route)}")
-                else:
-                    fwglobals.log.error(f"failed to restore static route ({str(route)}): {err_str}")
+                fwglobals.log.debug(f"restore static route: {route}")
+                route.install(check_if_installed=False)
 
     def _check_reinstall_conditional_static_routes(self):
         routes = fwglobals.g.router_cfg.get_conditional_routes()
@@ -526,7 +513,7 @@ class FwLinuxRoutes(dict):
 
         return None
 
-def add_remove_route(addr, via, metric, remove, dev_id=None, proto='static', dev=None, on_link=False):
+def add_remove_route(addr, via, metric, remove, dev_id=None, proto='static', dev=None, on_link=False, condition=None):
     """Add/Remove route.
 
     :param addr:            Destination network.
@@ -561,6 +548,14 @@ def add_remove_route(addr, via, metric, remove, dev_id=None, proto='static', dev
             tunnel_addresses = fwtunnel_stats.get_tunnel_info()
             if via in tunnel_addresses and tunnel_addresses[via] != 'up':
                 return (True, None)
+
+    if condition:
+        route = FwConditionalRoute(condition, addr, via, dev, proto, metric, on_link, dev_id)
+        if remove:
+            route.uninstall()
+        else:
+            route.check()
+        return (True, None)
 
     routes_linux = FwLinuxRoutes(prefix=addr, preference=metric, proto=proto)
     route_in_linux = routes_linux.find(addr, metric, via)
