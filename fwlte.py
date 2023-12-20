@@ -361,18 +361,7 @@ class FwLinuxModem(FwObject):
 
         return self.ip, self.gateway, self.dns_servers
 
-    def reset(self):
-        try:
-            self._mmcli_modem_exec(f'-r', False)
-        except Exception as e:
-            # if it doesn't work with modem manager, do reset with AT command
-            if 'Quectel' in self.vendor:
-                self._run_at_command('AT+QPOWD=0')
-            elif 'Sierra' in self.vendor:
-                self._run_at_command('AT!RESET')
-            else:
-                raise e
-
+    def _on_after_reset(self):
         self.modem_manager_id = None # modem manager gives another id after reset
 
         # In the reset process, the LTE interface (wwan) is deleted from Linux, and then comes back up.
@@ -391,6 +380,22 @@ class FwLinuxModem(FwObject):
         fwutils.exec_with_retrials('mmcli -L | grep -q -v "No modems were found"', retrials=60)
 
         self._initialize()
+
+    def reset(self):
+        try:
+            self._mmcli_modem_exec(f'-r', False)
+        except Exception as e:
+            # if it doesn't work with modem manager, do reset with AT command
+            if 'Quectel' in self.vendor:
+                self._run_at_command('AT+QPOWD=0')
+            elif 'Sierra' in self.vendor:
+                self._run_at_command('AT!RESET')
+            elif 'Telit' in self.vendor:
+                self._run_at_command('AT#ENHRST=1,0') # "1" enables the reset, "0" is to not have delay but reset immediately
+            else:
+                raise e
+
+        self._on_after_reset()
 
     def _get_modem_manager_data(self):
         modem_data = self._mmcli_modem_exec()
@@ -726,6 +731,8 @@ class FwLinuxModem(FwObject):
                 self._run_at_command('AT+QCFG=\\"usbnet\\",2')
             elif 'Sierra Wireless' in self.vendor:
                 self._run_qmicli_command('--dms-swi-set-usb-composition=8')
+            elif 'Telit' in self.vendor:
+                self._run_at_command('AT#USBCFG=2')
             else:
                 log.error("Your card is not officially supported. It might work, But you have to switch manually to the MBIM modem")
                 raise Exception('vendor or model are not supported. (vendor: %s, model: %s)' % (self.vendor, self.model))
@@ -733,8 +740,13 @@ class FwLinuxModem(FwObject):
             log.debug(f'Modem was switched to MBIM. Resetting the modem')
 
             # at this point the modem switched to mbim mode without errors
-            # but we have to reset the modem in order to apply it
-            self.reset()
+            # but we have to reset the modem in order to apply it.
+            #
+            # Note: Telit cards reset automatically after the switch, so we only need to call after-reset functionality
+            if 'Telit' in self.vendor:
+                self._on_after_reset()
+            else:
+                self.reset()
 
             log.debug(f'The reset process was completed successfully')
 
