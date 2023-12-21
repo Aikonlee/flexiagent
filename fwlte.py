@@ -97,7 +97,10 @@ class FwLinuxModem(FwObject):
         modem_state, reason = self._get_modem_state(data)
         if modem_state == 'failed' and reason == 'sim-missing':
             # if modem failed due to another reason, it means that sim is presented
+            self.sim_presented = False
             return reason
+
+        self.sim_presented = True
         return 'present' # to keep backward compatibility, this string indicates in flexiManage that sim is ok
 
     def _mmcli_exec(self, flag, json_format=True):
@@ -184,7 +187,6 @@ class FwLinuxModem(FwObject):
 
         self.imei = generic.get('equipment-identifier')
         self.model = generic.get('model')
-        self.sim_presented = self._get_sim_card_status(info) == 'present'
         self.vendor = generic.get('manufacturer')
 
         ports = generic.get('ports', [])
@@ -194,6 +196,8 @@ class FwLinuxModem(FwObject):
             elif '(at)' in port:
                 at_port = port.split('(at)')[0].strip()
                 self.at_ports.append(at_port)
+
+        self._get_sim_card_status(info)
         return info
 
     def _modem_manager_enable_modem(self):
@@ -1027,12 +1031,12 @@ class FwModem(FwLinuxModem):
 
         data = self._get_modem_manager_data()
 
-        lte_info['sim_status'] = self._get_sim_card_status(data)
+        lte_info['sim_status']           = self._get_sim_card_status(data)
+        lte_info['hardware_info']        = self._get_hardware_info()
         if not self.sim_presented:
             return lte_info
 
         lte_info['packet_service_state'] = self._get_packets_state()
-        lte_info['hardware_info']        = self._get_hardware_info()
         lte_info['default_settings']     = self.get_default_settings(data)
         lte_info['phone_number']         = self._get_phone_number(data)
         lte_info['pin_state']            = self.get_pin_state(data)
