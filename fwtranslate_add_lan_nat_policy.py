@@ -27,6 +27,7 @@ import fwutils
 import fwglobals
 import fw_acl_command_helpers
 import fwroutes
+import fwtranslate_add_tunnel
 
 # -----------------
 # Feature overview:
@@ -85,7 +86,11 @@ def add_lan_nat_policy(params):
         cmd['cmd']['object'] = "fwglobals.g.router_api.vpp_api"
         cmd['cmd']['params'] = {
             'api':  "create_loopback_instance",
-            'args': {'flexiwan_flags': (1) } #no VPPSB
+            'args': {
+                'flexiwan_flags': (2), #TUN Mode
+                'is_specified': 1,
+                'user_instance' : fwglobals.g.LOOPBACK_ID_LAN_NAT,
+            }
         }
         cmd['cmd']['cache_ret_val'] = ('sw_if_index', LAN_NAT_LOOPBACK_CACHE_KEY)
 
@@ -101,80 +106,9 @@ def add_lan_nat_policy(params):
         }
         cmd_list.append(cmd)
 
-        # NAT is processed only on L3 interfaces. So make the loopback work as
-        # L3 interface - Assign a link local address
-        cmd = {}
-        cmd['cmd'] = {}
-        cmd['cmd']['func']      = "call_vpp_api"
-        cmd['cmd']['object']    = "fwglobals.g.router_api.vpp_api"
-        cmd['cmd']['descr']     = "set %s to loopback interface" % LAN_NAT_LOOPBACK_ADDR
-        cmd['cmd']['params']    = {
-            'api':    "sw_interface_add_del_address",
-            'args':   {
-                'is_add': 1,
-                'prefix': LAN_NAT_LOOPBACK_ADDR,
-                'substs': [
-                    {
-                    'add_param':'sw_if_index',
-                    'val_by_key':LAN_NAT_LOOPBACK_CACHE_KEY
-                    }
-                ]
-            },
-        }
-        cmd['revert'] = {}
-        cmd['revert']['func']   = "call_vpp_api"
-        cmd['revert']['object'] = "fwglobals.g.router_api.vpp_api"
-        cmd['revert']['descr']  = "unset %s from loopback interface" % LAN_NAT_LOOPBACK_ADDR
-        cmd['revert']['params'] = {
-            'api':    "sw_interface_add_del_address",
-            'args':   {
-                'is_add': 0,
-                'prefix': LAN_NAT_LOOPBACK_ADDR,
-                'substs': [
-                    {
-                        'add_param':'sw_if_index',
-                        'val_by_key':LAN_NAT_LOOPBACK_CACHE_KEY
-                    }
-                ]
-            },
-        }
-        cmd_list.append(cmd)
-
-        # Set the loopback interface state as UP
-        cmd = {}
-        cmd['cmd'] = {}
-        cmd['cmd']['func']      = "call_vpp_api"
-        cmd['cmd']['object']    = "fwglobals.g.router_api.vpp_api"
-        cmd['cmd']['descr']     = "UP loopback interface %s" % LAN_NAT_LOOPBACK_ADDR
-        cmd['cmd']['params']    = {
-            'api':    "sw_interface_set_flags",
-            'args': {
-                'flags':  1, # VppEnum.vl_api_if_status_flags_t.IF_STATUS_API_FLAG_ADMIN_UP
-                'substs': [
-                    {
-                    'add_param':'sw_if_index',
-                    'val_by_key':LAN_NAT_LOOPBACK_CACHE_KEY
-                    }
-                ]
-            },
-        }
-        cmd['revert'] = {}
-        cmd['revert']['func']   = "call_vpp_api"
-        cmd['revert']['object'] = "fwglobals.g.router_api.vpp_api"
-        cmd['revert']['descr']  = "DOWN loopback interface %s" % LAN_NAT_LOOPBACK_ADDR
-        cmd['revert']['params'] = {
-            'api':  "sw_interface_set_flags",
-            'args': {
-                'flags':  0,
-                'substs': [
-                    {
-                    'add_param':'sw_if_index',
-                    'val_by_key':LAN_NAT_LOOPBACK_CACHE_KEY
-                    }
-                ]
-            },
-        }
-        cmd_list.append(cmd)
+        fwtranslate_add_tunnel.set_loopback_ip_and_bring_up(cmd_list,
+                                                            LAN_NAT_LOOPBACK_ADDR,
+                                                            LAN_NAT_LOOPBACK_CACHE_KEY)
 
 
     def get_lan_nat_match_acl_setup_commands (rules, cmd_list):
@@ -494,6 +428,32 @@ def add_lan_nat_policy(params):
         }
         return cmd
 
+    def get_lan_nat_interface_ip4_setup_command (dev_id):
+        """
+        Generate command to enable ip4-input-redirect on the given LAN interface
+
+        :param dev_id: Interface device identifier
+        :type dev_id: String
+        :return: Command to enable ip4-input-redirect
+        :rtype: dict
+        """
+        vpp_if_name = fwutils.dev_id_to_vpp_if_name(dev_id)
+        vpp_cmd = 'tap-inject enable-ip4-input interface %s' % vpp_if_name
+        vpp_revert_cmd = vpp_cmd + ' del'
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']    = "vpp_cli_execute"
+        cmd['cmd']['module']  = "fwutils"
+        cmd['cmd']['descr']   = "Enable ip4-redirect for LAN NAT interface IP"
+        cmd['cmd']['params']  = { 'cmds':[vpp_cmd] }
+
+        cmd['revert'] = {}
+        cmd['revert']['func']    = "vpp_cli_execute"
+        cmd['revert']['module']  = "fwutils"
+        cmd['revert']['descr']   = "Disable ip4-redirect for LAN NAT interface IP"
+        cmd['revert']['params']  = { 'cmds':[vpp_revert_cmd] }
+        return cmd
+
 
     def get_interface_nat_setup_command(sw_if_index, dev_id, sw_if_index_by_key, flags):
         """
@@ -577,6 +537,10 @@ def add_lan_nat_policy(params):
             cmd = get_nat_acls_attach_detach_command (br_sw_if_index, dev_id, None,
                                                       value['in'], len (value['in']))
             cmd_list.append(cmd)
+
+            cmd = get_lan_nat_interface_ip4_setup_command (dev_id)
+            cmd_list.append(cmd)
+
 
         # Attach ACLs and enable NAT on the NAT-Loopback-interfaces
         cmd = get_interface_nat_setup_command (None, None, LAN_NAT_LOOPBACK_CACHE_KEY,

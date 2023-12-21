@@ -170,7 +170,7 @@ def generate_sa_id():
     fwglobals.g.db['router_api'] = router_api_db
     return sa_id
 
-def _set_loopback_ip_and_bring_up(cmd_list, addr, cache_key, internal=False):
+def set_loopback_ip_and_bring_up(cmd_list, addr, cache_key, internal=False):
     if internal:
         # interface.api.json: sw_interface_add_del_address (..., sw_if_index, is_add, prefix, ...)
         # 'sw_if_index' is returned by the previous command and it is stored in the executor cache.
@@ -461,7 +461,7 @@ def _add_loopback(cmd_list, cache_key, iface_params, tunnel_params, bridge_cache
         cmd_list.append(cmd)
 
     if bring_up:
-        _set_loopback_ip_and_bring_up(cmd_list, addr, cache_key, internal)
+        set_loopback_ip_and_bring_up(cmd_list, addr, cache_key, internal)
 
 def _add_bridge(cmd_list, bridge_cache_key):
     """Add bridge command into the list.
@@ -1691,7 +1691,7 @@ def _add_peer(cmd_list, params, peer_loopback_cache_key, bridge_cache_key):
     # - VPP fib crash on removing routes as a result of manual bringing TUN interface down from Linux
     # - stale unresolved fib entry in VPP after tunnel removal from UI
     #
-    _set_loopback_ip_and_bring_up(cmd_list, addr, peer_loopback_cache_key)
+    set_loopback_ip_and_bring_up(cmd_list, addr, peer_loopback_cache_key)
 
     cmd = {}
     cmd['cmd'] = {}
