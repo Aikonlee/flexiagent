@@ -116,9 +116,10 @@ class FwRoute(FwObject):
             err_str = str(e)
         return err_str
 
-    def _is_installed(self):
-        routes_linux = FwLinuxRoutes(prefix=self.prefix, preference=self.metric, proto=self.proto)
-        return routes_linux.exist(self.prefix, self.metric, self.via)
+    def _is_installed(self, linux_routes=None):
+        if not linux_routes:
+            linux_routes = FwLinuxRoutes(prefix=self.prefix, preference=self.metric, proto=self.proto)
+        return linux_routes.exist(self.prefix, self.metric, self.via)
 
     def install(self, check_if_installed=True):
         """Installs route into Linux.
@@ -149,16 +150,33 @@ class FwRoute(FwObject):
         """
         err_str = self._uninstall()
         if err_str:
-            fwglobals.log.error(f"update_route_metric({self}): failed to uninstall route with old metric: {err_str}")
+            self.log.error(f"update(metric={new_metric}): failed to uninstall route with old metric: {err_str}: {self}")
             return False
 
         old_metric , self.metric = self.metric , new_metric
         err_str = self._install()
         if err_str:
-            fwglobals.log.error(f"update_route_metric({self}): failed to install route with new metric: {err_str}")
+            self.log.error(f"update(metric={new_metric}): failed to install route with new metric: {err_str}: {self}")
             self.metric = old_metric
             return False
         return True
+
+    def verify(self, linux_routes, tunnels):
+        """Verifies that the route is installed in Linux. If it is not, this method installs it.
+        In addition, checks if the route is installed in Linux, and it goes via tunnel that is down,
+        this method uninstall the route from Linux to prevent routing packets into dead tunnel.
+        """
+        exist_in_linux = linux_routes.exist(self.prefix, self.metric, self.via)
+        tunnel_is_down = tunnels.get(self.via) == 'down'
+
+        if exist_in_linux and tunnel_is_down:
+            self.log.debug(f"verify: remove route through the broken tunnel: {self}")
+            self._uninstall()
+
+        if not exist_in_linux and not tunnel_is_down:
+            self.log.debug(f"verify: restore static route: {self}")
+            self._install()
+
 
 class FwConditionalRoute(FwRoute):
     """Implements Static Conditional Route (SCR) abstraction.
@@ -229,15 +247,9 @@ class FwConditionalRoute(FwRoute):
         route = FwRoute.__str__(self) + f' condition: {self.condition}'
         return route
 
-    def _check_condition(self):
+    def _check_condition(self, linux_routes):
         if "AND" in self.condition or "OR" in self.condition:
             raise Exception("complex condition is not supported")
-
-        prefix, destination = None, None
-        if '/' in self.condition['addr']:
-            prefix = self.condition['addr']
-        else:
-            destination = self.condition['addr']
 
         dev_name = None
         if 'tunnel-id' in self.condition['via']:
@@ -247,8 +259,7 @@ class FwConditionalRoute(FwRoute):
         if not dev_name:
             raise Exception(f"device not found ({self.condition['via']})")
 
-        routes_linux = FwLinuxRoutes(prefix=prefix)
-        route_exist  = routes_linux.find(self.condition['addr'], dev=dev_name)
+        route_exist = linux_routes.exist(self.condition['addr'], dev=dev_name)
         if not route_exist:
             # If route was not found in Linux - search in FRR, as FRR keeps all routes, including not optimal ones
             route_exist = fwglobals.g.router_api.frr.get_routes_json(
@@ -258,15 +269,14 @@ class FwConditionalRoute(FwRoute):
         result = "satisfied" if self.condition['type'] == route_status else "not satisfied"
         return result
 
-    def check(self):
+    def verify(self, linux_routes, tunnels):
         '''Checks the route condition and install/uninstall the route in Linux according the check result.
         '''
         try:
-            if self._check_condition() == "satisfied":
-                if not self._is_installed():
-                    self.install(check_if_installed=False)
+            if self._check_condition(linux_routes) == "satisfied":
+                FwRoute.verify(self, linux_routes, tunnels)  # verify() installs route if needed
             else:
-                if self._is_installed():
+                if self._is_installed(linux_routes):
                     self.uninstall(check_if_installed=False)
         except Exception as e:
             err_str = f"check: {e}: {self}"
@@ -324,8 +334,6 @@ class FwRoutes(FwObject):
         if fwglobals.g.router_api and fwglobals.g.router_api.state_is_started():
             if ticks % 5 == 0:  # Check routes every ~5 seconds
                 self._check_reinstall_static_routes()
-            if ticks % 2 == 0:  # Update conditional routes every ~2 seconds
-                self._check_reinstall_conditional_static_routes()
 
         # Check if the default route was modified or if address of the interface
         # used for default route was changed. If it was, reconnect the agent
@@ -338,27 +346,13 @@ class FwRoutes(FwObject):
             self._check_reconnect_on_default_route_change()
 
     def _check_reinstall_static_routes(self):
-        routes_db = fwglobals.g.router_cfg.get_unconditional_routes()
-        routes_linux = FwLinuxRoutes(proto='static')
+        routes           = fwglobals.g.router_cfg.get_conditional_routes() + \
+                           fwglobals.g.router_cfg.get_unconditional_routes()
+        linux_routes     = FwLinuxRoutes()
         tunnel_addresses = fwtunnel_stats.get_tunnel_info()
 
-        for route in routes_db:
-            exist_in_linux = routes_linux.exist(route.prefix, route.metric, route.via)
-
-            if tunnel_addresses.get(route.via) == 'down':
-                if exist_in_linux:
-                    fwglobals.log.debug(f"remove static route through the broken tunnel: {route}")
-                    route.uninstall(check_if_installed=False)
-                continue
-
-            if not exist_in_linux:
-                fwglobals.log.debug(f"restore static route: {route}")
-                route.install(check_if_installed=False)
-
-    def _check_reinstall_conditional_static_routes(self):
-        routes = fwglobals.g.router_cfg.get_conditional_routes()
         for route in routes:
-            route.check()
+            route.verify(linux_routes, tunnel_addresses)
 
     def _check_reconnect_on_default_route_change(self):
 
@@ -488,8 +482,8 @@ class FwLinuxRoutes(dict):
                         continue
                     self[FwRouteKey(metric, addr, nexthop.via)] = FwRoute(addr, nexthop.via, nexthop.dev, rt_proto, metric)
 
-    def exist(self, addr, metric, via):
-        route = self.find(addr, metric, via)
+    def exist(self, addr, metric=None, via=None, dev=None):
+        route = self.find(addr, metric, via, dev)
         return True if route else False
 
     def find(self, addr, metric=None, via=None, dev=None):
