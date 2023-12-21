@@ -596,7 +596,7 @@ def add_remove_route(addr, via, metric, remove, dev_id=None, proto='static', dev
             cmd = "sudo ip route %s %s%s proto %s %s" % (op, addr, metric, proto, next_hops)
     else:
         if via in next_hops:
-            return (False, "via in next_hop")
+            return (False, f"route to {addr} via {via} proto={proto} metric={metric} exists")
         if not dev:
             cmd = "sudo ip route %s %s%s proto %s nexthop via %s %s" % (op, addr, metric, proto, via, next_hops)
         else:
