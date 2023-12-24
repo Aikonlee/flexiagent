@@ -21,9 +21,11 @@
 ################################################################################
 
 # Constants
-AGENT_SERVICE_FILE='/lib/systemd/system/flexiwan-router.service'
-AGENT_SERVICE='flexiwan-router'
-SW_REPOSITORY='deb.flexiwan.com'
+AGENT_SERVICE="flexiwan-router"
+AGENT_SERVICE_FILE="/lib/systemd/system/${AGENT_SERVICE}.service"
+APT_SOURCE_FILES="/etc/apt/sources.list.d/flexiwan*"
+APT_SOURCE_REGEXP="^deb[ \t]+\[[ \t]*arch=(.+)[ \t]*\][ \t]+(http.*)/(.+)[ \t]+(.+)[ \t]+(.+)$"
+SW_REPOSITORY="$(grep -Eoh "$APT_SOURCE_REGEXP" $APT_SOURCE_FILES | head -1 | cut -d '/' -f3 )"
 AGENT_CHECK_TIMEOUT=360
 SCRIPT_NAME="$(basename $BASH_SOURCE)"
 
@@ -127,7 +129,7 @@ update_service_conf_file() {
 }
 
 check_connection_to_sw_repo() {
-    ping -c 1 deb.flexiwan.com >> /dev/null 2>&1
+    ping -c 1 $SW_REPOSITORY >> /dev/null 2>&1
     if [ ${PIPESTATUS[0]} != 0 ]; then
         return 1
     fi
