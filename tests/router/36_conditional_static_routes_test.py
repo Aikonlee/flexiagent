@@ -125,7 +125,7 @@ CSRs_when_triggers_removed = {
 }
 
 def check_routes_in_linux(CSRs):
-    time.sleep(5)  # give time to CSR monitoring thread to detect change
+    time.sleep(8)  # give time to CSR monitoring thread to detect change, it checks condition every 5 seconds
 
     ok, err = True, []
     for route_dst, expected_state in CSRs.items():
