@@ -548,7 +548,7 @@ def add_remove_route(addr, via, metric, remove, dev_id=None, proto='static', dev
         if remove:
             route.uninstall()
         else:
-            route.check()
+            route.verify()
         return (True, None)
 
     routes_linux = FwLinuxRoutes(prefix=addr, preference=metric, proto=proto)
