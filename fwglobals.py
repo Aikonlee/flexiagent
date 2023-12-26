@@ -26,8 +26,10 @@ import json
 import hashlib
 import os
 import Pyro4
+import random
 import re
 import signal
+import string
 import traceback
 import yaml
 from fwqos import FwQoS
@@ -627,6 +629,26 @@ class Fwglobals(FwObject):
 
     def _call_applications_api(self, request):
         return self.applications_api.call(request)
+
+    def inject_request(self, request, activity=""):
+        """Handle injected (not originated from flexiManage) request.
+
+        :param request:          The received request
+        :param activity:         The originating activity (e.g., restore VPP after reboot).
+
+        :returns: Dictionary with error string and status code.
+        """
+
+        system_job_id = ''.join(random.choices(string.ascii_uppercase + string.digits, k=7))
+        system_job_id = 'system_' + system_job_id
+        self.log.debug(f'===={system_job_id}: started===')
+
+        self.jobs.start_recording(system_job_id, request, activity)
+        reply = self.handle_request(request)
+        self.jobs.stop_recording(system_job_id, { 'ok': reply['ok']})
+
+        self.log.debug(f'===={system_job_id}: finished===')
+        return reply
 
     def handle_request(self, request, original_request=None, lock_system=True):
         """Handle request received from flexiManage or injected locally.

@@ -756,7 +756,7 @@ class FwCfgRequestHandler(FwObject):
             requests = self.cfg_db.dump(keys=True, types=types)
             if requests:
                 for req in requests:
-                    reply = fwglobals.g.handle_request(req)
+                    fwglobals.g.inject_request(req, "Restore configuration")
         except Exception as e:
             self.log.excep("restore_configuration failed: %s" % str(e))
 
