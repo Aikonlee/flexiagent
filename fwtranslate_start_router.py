@@ -97,24 +97,14 @@ def start_router(params=None):
     linux_if_name_list       = [] # dpdk and non-dpdk interfaces should be listed here
     vmxnet3_dev_id_list      = []
 
-    # Remove interfaces from Linux.
-    #   sudo ip link set dev enp0s8 down
-    #   sudo ip addr flush dev enp0s8
-    # The interfaces to be removed are stored within 'add-interface' requests
-    # in the configuration database.
     interfaces = fwglobals.g.router_cfg.get_interfaces()
     for params in interfaces:
         linux_if  = fwutils.dev_id_to_linux_if(params['dev_id'])
         if linux_if:
 
-            cmd = {}
-            cmd['cmd'] = {}
-            cmd['cmd']['func']    = "exec"
-            cmd['cmd']['module']  = "fwutils"
-            cmd['cmd']['params']  = { 'cmd': "sudo ip link set dev %s down && sudo ip addr flush dev %s" % (linux_if,linux_if ) }
-            cmd['cmd']['descr']   = "shutdown dev %s in Linux" % linux_if
-            cmd_list.append(cmd)
-
+            # Collect names of interfaces that should be controlled by VPP.
+            # We have to shutdown them before VPP start.
+            #
             linux_if_name_list.append(linux_if)
 
             # Non-dpdk interface should not appear in /etc/vpp/startup.conf because they don't have a pci address.
@@ -199,6 +189,20 @@ def start_router(params=None):
     cmd['revert']['descr'] = "restore linux netplan files"
     cmd_list.append(cmd)
 
+    cmd = {}
+    cmd['cmd'] = {}
+    cmd['cmd']['func']    = "exec"
+    cmd['cmd']['module']  = "fwutils"
+    cmd['cmd']['params']  = { 'cmd': 'sudo modprobe vfio-pci  &&  (echo Y | sudo tee /sys/module/vfio/parameters/enable_unsafe_noiommu_mode)' }
+    cmd['cmd']['descr']   = "enable vfio-pci driver in Linux"
+    cmd_list.append(cmd)
+
+    # Shutdown interfaces, so VPP could capture them on start.
+    # IMPORTANT: do this as close as possible to the 'systemctl start vpp' invocation
+    #            to reduce chances they go up just before VPP start due to some Linux activity,
+    #            like DHCP renegotiation, netplan apply, etc.
+    # To neutralize the 'netplan apply' completely, remove interfaces from netplan yaml-s.
+    #
     if linux_if_name_list:
         cmd = {}
         cmd['cmd'] = {}
@@ -207,18 +211,15 @@ def start_router(params=None):
         cmd['cmd']['descr']   = "Unload interfaces from fwrun netplan files"
         cmd['cmd']['params']  = { 'assigned_linux_interfaces' : linux_if_name_list }
         cmd_list.append(cmd)
+        for linux_if in linux_if_name_list:
+            cmd = {}
+            cmd['cmd'] = {}
+            cmd['cmd']['func']   = "exec"
+            cmd['cmd']['module'] = "fwutils"
+            cmd['cmd']['params'] = { 'cmd': "sudo ip link set dev %s down && sudo ip addr flush dev %s" % (linux_if,linux_if ) }
+            cmd['cmd']['descr']  = "shutdown dev %s in Linux" % linux_if
+            cmd_list.append(cmd)
 
-    #  Create commands that start vpp and configure it with addresses
-    #  sudo systemtctl start vpp
-    #  <connect to python bindings of vpp and than run the rest>
-    #  sudo vppctl enable tap-inject
-    cmd = {}
-    cmd['cmd'] = {}                     # vfio-pci related stuff is needed for vmxnet3 interfaces
-    cmd['cmd']['func']    = "exec"
-    cmd['cmd']['module']  = "fwutils"
-    cmd['cmd']['params']  = { 'cmd': 'sudo modprobe vfio-pci  &&  (echo Y | sudo tee /sys/module/vfio/parameters/enable_unsafe_noiommu_mode)' }
-    cmd['cmd']['descr']   = "enable vfio-pci driver in Linux"
-    cmd_list.append(cmd)
     cmd = {}
     cmd['cmd'] = {}
     cmd['cmd']['func']    = "exec"
