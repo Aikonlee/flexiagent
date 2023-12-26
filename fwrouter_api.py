@@ -555,7 +555,7 @@ class FWROUTER_API(FwCfgRequestHandler):
             self._clear_monitor_interfaces()
             fwpppoe.pppoe_reset()
 
-            fwglobals.g.handle_request({'message': 'start-router'})
+            fwglobals.g.inject_request({'message': 'start-router'}, "Restore VPP")
         except Exception as e:
             self.log.excep("initialize: %s" % str(e))
             self.state_change(FwRouterState.FAILED, "failed to restore vpp configuration")
@@ -566,7 +566,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         """
         self.log.info("start_router")
         if self.router_state == FwRouterState.STOPPED or self.router_state == FwRouterState.STOPPING:
-            fwglobals.g.handle_request({'message': 'start-router'})
+            fwglobals.g.inject_request({'message': 'start-router'}, "Start agent")
         self.log.info("start_router: started")
 
     def stop_router(self):
@@ -574,7 +574,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         """
         self.log.info("stop_router")
         if self.router_state == FwRouterState.STARTED or self.router_state == FwRouterState.STARTING:
-            fwglobals.g.handle_request({'message':'stop-router'})
+            fwglobals.g.inject_request({'message':'stop-router'}, "Stop agent")
         self.log.info("stop_router: stopped")
 
     def state_change(self, new_state, reason=''):
@@ -1762,14 +1762,14 @@ class FWROUTER_API(FwCfgRequestHandler):
         if self.state_is_started():
             self.log.debug("sync_full: : restart_router=True")
             restart_router = True
-            fwglobals.g.handle_request({'message':'stop-router'})
+            fwglobals.g.inject_request({'message':'stop-router'}, "Device full sync")
 
         self.pending_cfg_db.clean()
         fwutils.reset_router_cfg()
         FwCfgRequestHandler.sync_full(self, incoming_requests)
 
         if restart_router:
-            fwglobals.g.handle_request({'message': 'start-router'})
+            fwglobals.g.inject_request({'message': 'start-router'}, "Device full sync")
 
         self.log.debug("sync_full: router full sync succeeded")
 

@@ -158,8 +158,8 @@ class FWAGENT_API(FwObject):
                     os.system('sudo reboot')
                 elif update_vpp and fwglobals.g.router_api.state_is_started():
                     self.log.info("_set_cpu_info: Restart the router to apply changes in VPP configuration.")
-                    fwglobals.g.handle_request({'message':'stop-router'})
-                    fwglobals.g.handle_request({'message': 'start-router'})
+                    fwglobals.g.inject_request({'message':'stop-router'}, "Set CPU info")
+                    fwglobals.g.inject_request({'message': 'start-router'}, "Set CPU info")
         except Exception as e:
             reply = {'ok': 0, 'message': str(e) }
         return reply
@@ -334,7 +334,7 @@ class FWAGENT_API(FwObject):
         :returns: Dictionary with status code.
         """
         if fwglobals.g.router_api.state_is_started():
-            fwglobals.g.handle_request({'message':'stop-router'})   # Stop VPP if it runs
+            fwglobals.g.inject_request({'message':'stop-router'}, "Device soft reset")   # Stop VPP if it runs
         fwutils.reset_device_config()
         return {'ok': 1}
 
