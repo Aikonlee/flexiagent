@@ -161,11 +161,14 @@ class FwRoute(FwObject):
             return False
         return True
 
-    def verify(self, linux_routes, tunnels):
+    def verify(self, linux_routes, tunnels=None):
         """Verifies that the route is installed in Linux. If it is not, this method installs it.
         In addition, checks if the route is installed in Linux, and it goes via tunnel that is down,
         this method uninstall the route from Linux to prevent routing packets into dead tunnel.
         """
+        if not tunnels:
+            tunnels = fwtunnel_stats.get_tunnel_info()
+
         exist_in_linux = linux_routes.exist(self.prefix, self.metric, self.via)
         tunnel_is_down = tunnels.get(self.via) == 'down'
 
@@ -269,10 +272,13 @@ class FwConditionalRoute(FwRoute):
         result = "satisfied" if self.condition['type'] == route_status else "not satisfied"
         return result
 
-    def verify(self, linux_routes, tunnels):
+    def verify(self, linux_routes=None, tunnels=None):
         '''Checks the route condition and install/uninstall the route in Linux according the check result.
         '''
         try:
+            if not linux_routes:
+                linux_routes = FwLinuxRoutes()
+
             if self._check_condition(linux_routes) == "satisfied":
                 FwRoute.verify(self, linux_routes, tunnels)  # verify() installs route if needed
             else:
@@ -548,7 +554,7 @@ def add_remove_route(addr, via, metric, remove, dev_id=None, proto='static', dev
         if remove:
             route.uninstall()
         else:
-            route.check()
+            route.verify()
         return (True, None)
 
     routes_linux = FwLinuxRoutes(prefix=addr, preference=metric, proto=proto)
