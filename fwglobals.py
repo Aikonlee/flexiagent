@@ -334,6 +334,7 @@ class Fwglobals(FwObject):
         self.DHCPD_CONFIG_FILE_BACKUP = '/etc/dhcp/dhcpd.conf.fworig'
         self.ISC_DHCP_CONFIG_FILE = '/etc/default/isc-dhcp-server'
         self.ISC_DHCP_CONFIG_FILE_BACKUP = '/etc/default/isc-dhcp-server.fworig'
+        self.ISC_DHCP_LEASE_FILE = '/var/lib/dhcp/dhcpd.leases'
         self.PPPOE_CONFIG_PATH   = '/etc/ppp/'
         self.PPPOE_CONFIG_PROVIDER_FILE   = 'flexiwan-dsl-provider'
         self.FRR_DB_FILE         = self.DATA_PATH + '.frr.sqlite'

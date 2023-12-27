@@ -36,6 +36,8 @@ import math
 import time
 import os
 import psutil
+import re
+import subprocess
 import sys
 import yaml
 
@@ -83,7 +85,8 @@ class FwStatistics(FwObject):
             'vrrp':                 {},
             'bgp':                  {},
             'alerts':               {},
-            'alerts_hash':          ''
+            'alerts_hash':          '',
+            'dhcp':                 {},
         }
 
     def __enter__(self):
@@ -154,6 +157,20 @@ class FwStatistics(FwObject):
             states[vrid]['adjusted_priority'] = vrrp.runtime.tracking.priority
 
         return states
+    
+    def _get_dhcp_status(self):
+        leases = []
+
+        lines = subprocess.check_output('dhcp-lease-list --parsable --last 2>/dev/null', shell=True).decode().splitlines()
+        # root@vb-edge2:~/flexiagent# dhcp-lease-list --parsable -- last
+        # MAC 08:00:27:91:d5:66 IP 10.51.1.100 HOSTNAME vb-edge1 BEGIN 2023-12-27 07:18:30 END 2023-12-27 19:18:30 MANUFACTURER -NA-
+        for line in lines:
+            # Each line contains text with multiple keys and values separated by space in the format "KEY VALUE KEY VALUE".
+            # The following regular expression captures each key-value pair in two groups: "(MAC) (08:00:27:91:d5:66)".
+            matches = re.findall(r'([A-Z]+)\s(.+?)((?= [A-Z])|$)', line)
+            leases.append({matches[i][0]: matches[i][1] for i in range(len(matches))})
+        
+        return { 'leases': leases }
 
     def _update_stats(self, renew_lte_wifi_stats=True, add_bgp_stats=False):
         """Update statistics dictionary using values retrieved from VPP interfaces.
@@ -223,6 +240,7 @@ class FwStatistics(FwObject):
                     self.stats['period'] = self.stats['time'] - prev_stats['time']
                     self.stats['running'] = True if fw_os_utils.vpp_does_run() else False
                     self.stats['vrrp'] = self._get_vrrp_status()
+                    self.stats['dhcp'] = self._get_dhcp_status()
 
         if renew_lte_wifi_stats:
             self.stats['lte_stats'] = fwglobals.g.modems.get_stats()
@@ -254,7 +272,8 @@ class FwStatistics(FwObject):
                 'vrrp': stats['vrrp'],
                 'bgp': stats['bgp'],
                 'alerts': fwglobals.g.notifications.calculate_alerts(stats['tunnel_stats'], system_health),
-                'alerts_hash': fwglobals.g.notifications.get_alerts_hash()
+                'alerts_hash': fwglobals.g.notifications.get_alerts_hash(),
+                'dhcp': stats['dhcp'],
             })
 
     def _get_system_health(self):
@@ -333,7 +352,8 @@ class FwStatistics(FwObject):
                 'ikev2': ikev2_certificate_expiration,
                 'reconfig': reconfig,
                 'alerts': fwglobals.g.notifications.alerts,
-                'alerts_hash': fwglobals.g.notifications.get_alerts_hash()
+                'alerts_hash': fwglobals.g.notifications.get_alerts_hash(),
+                'dhcp': {},
             }
             res_update_list.append(info)
         else:
