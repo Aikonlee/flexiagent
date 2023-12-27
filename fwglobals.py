@@ -42,6 +42,7 @@ from sqlitedict import SqliteDict
 
 from fwagent import FwAgent
 from fwmessage_handler import FwMessageHandler
+from fwdhcp import FwDhcp
 from fwobject import FwObject
 from fwrouter_api import FWROUTER_API
 from fwsystem_api import FWSYSTEM_API
@@ -311,7 +312,7 @@ class Fwglobals(FwObject):
         self.HOSTAPD_LOG_FILE     = '/var/log/hostapd.log'
         self.HOSTAPD_LOG_FILE_BACKUP = '/var/log/hostapd.log.backup'
         self.SYSLOG_FILE         = '/var/log/syslog'
-        self.DHCP_LOG_FILE       = '/var/log/dhcpd.log'
+        self.DHCP_LOG_FILE       = '/var/log/kea/kea-dhcp4.log'
         self.VPP_LOG_FILE        = '/var/log/vpp/vpp.log'
         self.FRR_LOG_FILE       = '/var/log/frr/ospfd.log'
         self.VPP_CONFIG_FILE     = '/etc/vpp/startup.conf'
@@ -330,10 +331,10 @@ class Fwglobals(FwObject):
         self.FRR_BGP_ROUTE_MAP = 'fw-redist-bgp-rm'
         self.FRR_LAN_NAT_ROUTE_ACL = "fw-redist-lan-nat-acl"
         self.FRR_LAN_NAT_ROUTE_MAP = "fw-redist-lan-nat-rm"
-        self.DHCPD_CONFIG_FILE   = '/etc/dhcp/dhcpd.conf'
-        self.DHCPD_CONFIG_FILE_BACKUP = '/etc/dhcp/dhcpd.conf.fworig'
-        self.ISC_DHCP_CONFIG_FILE = '/etc/default/isc-dhcp-server'
-        self.ISC_DHCP_CONFIG_FILE_BACKUP = '/etc/default/isc-dhcp-server.fworig'
+        self.KEA_DHCP_CONFIG_FILE = '/etc/kea/kea-dhcp4.conf'
+        self.KEA_DHCP_CONFIG_FILE_BACKUP = '/etc/kea/kea-dhcp4.conf.fworig'
+        self.KEA_DHCP_CONFIG_FILE_TMP = '/tmp/kea-dhcp4.tmp'
+        self.KEA_DHCP_LEASE_DB_FILE = '/var/lib/kea/dhcp4.leases'
         self.PPPOE_CONFIG_PATH   = '/etc/ppp/'
         self.PPPOE_CONFIG_PROVIDER_FILE   = 'flexiwan-dsl-provider'
         self.FRR_DB_FILE         = self.DATA_PATH + '.frr.sqlite'
@@ -470,6 +471,7 @@ class Fwglobals(FwObject):
             fwlte.reload_lte_drivers_if_needed()
 
         self.notifications    = FwNotifications()
+        self.dhcp             = FwDhcp()
         self.db               = SqliteDict(self.DATA_DB_FILE, autocommit=True)  # IMPORTANT! Load data at the first place!
         self.fwagent          = FwAgent(handle_signals=False)
         self.router_cfg       = FwRouterCfg(self.ROUTER_CFG_FILE) # IMPORTANT! Initialize database at the first place!
@@ -901,6 +903,8 @@ class Fwglobals(FwObject):
                 func = getattr(self.jobs, func_name)
             elif object_name == 'fwglobals.g.modems':
                 func = getattr(self.modems, func_name)
+            elif object_name == 'fwglobals.g.dhcp':
+                func = getattr(self.dhcp, func_name)
             else:
                 return None
         except Exception as e:

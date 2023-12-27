@@ -272,13 +272,20 @@ def start_router(params=None):
 
     cmd = {}
     cmd['cmd'] = {}
-    cmd['cmd']['func']   = "backup_dhcpd_files"
-    cmd['cmd']['module'] = "fwutils"
+    cmd['cmd']['func']   = "backup_config"
+    cmd['cmd']['object'] = "fwglobals.g.dhcp"
     cmd['cmd']['descr'] = "backup DHCP server files"
     cmd['revert'] = {}
-    cmd['revert']['func']   = "restore_dhcpd_files"
-    cmd['revert']['module'] = "fwutils"
+    cmd['revert']['func']   = "restore_config"
+    cmd['revert']['object'] = "fwglobals.g.dhcp"
     cmd['revert']['descr'] = "restore DHCP server files"
+    cmd_list.append(cmd)
+
+    cmd = {}
+    cmd['cmd'] = {}
+    cmd['cmd']['func']   = "initialize_config"
+    cmd['cmd']['object'] = "fwglobals.g.dhcp"
+    cmd['cmd']['descr'] = "initialize DHCP server config file"
     cmd_list.append(cmd)
 
     cmd = {}

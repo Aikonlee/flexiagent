@@ -329,8 +329,7 @@ class FWROUTER_API(FwCfgRequestHandler):
 
         if restart_dhcpd:
             time.sleep(1)  # give a second to Linux to reconfigure interface
-            cmd = 'systemctl restart isc-dhcp-server'
-            fwutils.os_system(cmd, '_sync_link_status')
+            fwglobals.g.dhcp.restart()
 
         self._check_and_update_vrrp_tracked_interfaces(
             vrrp_tracked_dev_ids_by_router_id,
@@ -672,8 +671,7 @@ class FWROUTER_API(FwCfgRequestHandler):
 
             if restart_dhcp_service:
                 if not restart_router: # on router restart DHCP service is restarted as well
-                    cmd = 'systemctl restart isc-dhcp-server'
-                    fwutils.os_system(cmd, 'call')
+                    fwglobals.g.dhcp.restart()
 
             ########################################################################
             # Workaround for following problem:
@@ -1745,7 +1743,7 @@ class FWROUTER_API(FwCfgRequestHandler):
                 fwglobals.g.fwagent.reconnect()
 
         if start_dhcp_server:
-            fwutils.os_system('systemctl start isc-dhcp-server', '_on_apply_router_config')
+            fwglobals.g.dhcp.start()
 
     def sync(self, incoming_requests, full_sync=False):
         self.pending_cfg_db.clean()
