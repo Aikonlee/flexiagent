@@ -184,10 +184,11 @@ def tunnel_stats_test():
             continue
 
         if rtt > 0:
-            stats['timestamp'] = time.time()
             stats['drops'].add_datapoint(0)
+            stats['subsequent_drops'] = 0
         else:
             stats['drops'].add_datapoint(1)
+            stats['subsequent_drops'] += 1
 
         stats['rtt'] = stats['rtt'] + (rtt - stats['rtt']) / APPROX_FACTOR
         stats['drop_rate'] = 100.0 * stats['drops'].get_average()
@@ -239,7 +240,7 @@ def tunnel_stats_get():
         tunnel_stats[tunnel_id]['status'] = status if status else 'down'
 
         if tunnel_stats[tunnel_id]['rtt'] and tunnel_stats[tunnel_id]['rtt'] > 0:
-            if ((stats['timestamp'] == 0) or (cur_time - stats['timestamp'] > TIMEOUT)):
+            if ((stats['subsequent_drops'] > TIMEOUT)):
                 tunnel_stats[tunnel_id]['status'] = 'down'
             else:
                 tunnel_stats[tunnel_id]['status'] = 'up'
@@ -296,8 +297,8 @@ def tunnel_stats_add(params):
     stats_entry = dict()
     stats_entry['drop_rate'] = 0
     stats_entry['drops'] = fwutils.SlidingWindow(WINDOW_SIZE)
+    stats_entry['subsequent_drops'] = TIMEOUT+1   # Enforce initial status of tunnel as 'down'
     stats_entry['rtt'] = 0
-    stats_entry['timestamp'] = 0
     stats_entry['loss'] = 0
     stats_entry['delay'] = 0
 
