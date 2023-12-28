@@ -165,7 +165,7 @@ class FwAgent(FwObject):
             repo_config = f.readline().strip()
         # format of repo_config is, get all parameters
         # deb [ arch=amd64 ] https://deb.flexiwan.com/flexiWAN bionic main
-        repo_match = re.match(r'^deb[ \t]+\[[ \t]+arch=(.+)[ \t]+\][ \t]+(http.*)/(.+)[ \t]+(.+)[ \t]+(.+)$',
+        repo_match = re.match(r'^deb[ \t]+\[[ \t]*arch=(.+)[ \t]*\][ \t]+(http.*)/(.+)[ \t]+(.+)[ \t]+(.+)$',
             repo_config)
         if not repo_match:
             self.log.error("Registration error: repository configuration can't be parsed. File=%s, Config=%s" %
