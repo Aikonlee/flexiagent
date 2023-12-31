@@ -440,7 +440,7 @@ class FwStunWrap(FwObject):
                 encryption_mode = tunnel.get("encryption-mode", "psk")
                 role = tunnel.get("ikev2", {}).get("role", "")
                 if encryption_mode == "ikev2" and role == "responder":
-                    self.log.debug("ikev2 tunnel %d responder side is down on dev %s"%(tunnel_id, dev_id))
+                    self.log.debug("ikev2 tunnel %d responder side is down on dev %s"%(tunnel_id, tunnel['dev_id']))
                     self.sym_nat_tunnels_cache[tunnel_id] = {
                                 'src'       : tunnel['src'],
                                 'dst'       : tunnel['dst'],
