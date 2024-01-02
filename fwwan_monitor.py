@@ -32,12 +32,32 @@ import fwutils
 from fwobject import FwObject
 
 class FwWanMonitorRoute(fwroutes.FwRoute):
-    def __init__(self, route):
+    def __init__(self, route, servers, probe_timeout):
         fwroutes.FwRoute.__init__(self, route.prefix, route.via, route.dev, route.proto, route.metric, dev_id=route.dev_id)
-        self.probes     = {}        # Ping results per server
-        self.ok         = True      # If True there is connectivity to internet
-        self.stats      = {'ifname': '', 'rtt': 0, 'drop_rate':0}    # Connectivity stats results
-        self.stale      = 0         # Counter of thread iterations where route was not found in OS
+        self.probes         = {}        # Ping results per server
+        self.ok             = True      # If True there is connectivity to internet
+        self.stats          = {'ifname': '', 'rtt': 0, 'drop_rate':0}    # Connectivity stats results
+        self.stale          = 0         # Counter of thread iterations where route was not found in OS
+        self.servers        = servers
+        self.current_server = 0
+        self.probe_timeout  = probe_timeout
+
+    def _get_server(self):
+        if len(self.servers) <= 0:
+            return None
+        self.current_server = (self.current_server + 1) % len(self.servers)
+        return self.servers[self.current_server]
+
+    def _is_connected(self):
+        # Deduce connectivity status for route based on statuses of all servers:
+        # At least one responding server is enough to report positive connectivity.
+        #
+        connected = False
+        for server in self.probes.values():
+            if server['ok']:
+                connected = True
+                break
+        return connected
 
 class FwWanMonitor(FwObject):
     """This object monitors internet connectivity over default WAN interface,
@@ -71,8 +91,6 @@ class FwWanMonitor(FwObject):
         self.HYSTERESIS_LOSS = 1
         self.HYSTERESIS_DELAY = 30
 
-        self.num_servers     = len(self.SERVERS)
-        self.current_server  = self.num_servers - 1  # The first selection will take #0
         self.routes          = fwglobals.g.cache.wan_monitor['enabled_routes']
         self.disabled_routes = fwglobals.g.cache.wan_monitor['disabled_routes']
         self.route_rule_re   = re.compile(r"(\w+) via ([0-9.]+) dev (\w+)(.*)") #  'default via 20.20.20.22 dev enp0s9 proto dhcp metric 100'
@@ -105,24 +123,16 @@ class FwWanMonitor(FwObject):
         super().finalize()
 
     def wan_monitor_thread_func(self, ticks):
-        server = self._get_server()
-        if server:
-            routes = self._get_routes()
-            for r in routes:
-                if r.stale:  # the route does not present in OS currently
-                    continue
-                modem = fwglobals.g.modems.get(r.dev_id, raise_exception_on_not_found=False)
-                if modem and modem.is_resetting():
-                    continue
-                self._check_connectivity(r, server)
+        routes = self._get_routes()
+        for r in routes:
+            if r.stale:  # the route does not present in OS currently
+                continue
+            modem = fwglobals.g.modems.get(r.dev_id, raise_exception_on_not_found=False)
+            if modem and modem.is_resetting():
+                continue
+            self._check_connectivity(r)
 
-    def _get_server(self):
-        if self.num_servers <= 0:
-            return None
-        self.current_server = (self.current_server + 1) % self.num_servers
-        return self.SERVERS[self.current_server]
-
-    def _get_routes(self):
+    def _get_routes(self) -> 'list[FwWanMonitorRoute]':
         '''Fetches routes from Linux and parses them into FwWanRoute objects.
         '''
         os_routes  = {}
@@ -139,13 +149,24 @@ class FwWanMonitor(FwObject):
             if not route.dev_id or route.dev_id == fwroutes.FRR_NULL_INTERFACE:
                 continue
 
-            route = FwWanMonitorRoute(route)
+            servers, probe_timeout = None, None
+
+            interfaces = fwglobals.g.router_cfg.get_interfaces(dev_id=route.dev_id)
+            if interfaces:
+                servers = interfaces[0].get('monitorInternetServers')
+                probe_timeout = interfaces[0].get('monitorInternetProbeTimeout')
+
+            if not servers:
+                servers = self.SERVERS
+            if not probe_timeout:
+                probe_timeout = fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT
+
+            route = FwWanMonitorRoute(route, servers, probe_timeout)
 
             # Filter out routes on interfaces where flexiManage disabled monitoring.
             # Note the 'monitorInternet' flag might not exist (in case of device
             # upgrade). In that case we enable the monitoring.
             #
-            interfaces = fwglobals.g.router_cfg.get_interfaces(dev_id=route.dev_id)
             if interfaces and (interfaces[0].get('monitorInternet', True) == False):
                 if not route.dev_id in self.disabled_routes:
                     self.log.debug("disabled on %s(%s)" % (route.dev, route.dev_id))
@@ -172,10 +193,11 @@ class FwWanMonitor(FwObject):
             #
             if route.dev_id in self.routes:
                 cached = self.routes[route.dev_id]
-                route.probes    = cached.probes
-                route.ok        = cached.ok
-                route.stats     = cached.stats
-                route.stale     = 0
+                route.probes         = cached.probes
+                route.ok             = cached.ok
+                route.current_server = cached.current_server
+                route.stats          = cached.stats
+                route.stale          = 0
             else:
                 self.log.debug("Start WAN Monitoring on '%s'" % (str(route)))
 
@@ -263,9 +285,10 @@ class FwWanMonitor(FwObject):
             del routes[key]
 
 
-    def _check_connectivity(self, route, server_address):
+    def _check_connectivity(self, route: FwWanMonitorRoute):
 
-        cmd = "fping %s -C 1 -q -R -I %s -t %s 2>&1" % (server_address, route.dev, fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT)
+        server_address = route._get_server()
+        cmd = "fping %s -C 1 -q -R -I %s -t %s 2>&1" % (server_address, route.dev, route.probe_timeout)
         (ok, output) = fwutils.exec(cmd)
 
         new_rtt = 0.0
@@ -307,14 +330,7 @@ class FwWanMonitor(FwObject):
         elif not server['ok'] and successes >= self.THRESHOLD:
             server['ok'] = True
 
-        # Deduce connectivity status for route based on statuses of all servers:
-        # At least one responding server is enough to report positive connectivity.
-        #
-        connected = False
-        for server in route.probes.values():
-            if server['ok']:
-                connected = True
-                break
+        connected = self.is_connected(route.dev_id)
 
         # Now go and update metric of route, if connectivity was changed
         #
@@ -368,6 +384,12 @@ class FwWanMonitor(FwObject):
             vppctl_cmd = 'fwabf quality %s loss %s delay %s jitter %s' % (ifname, round(drop_rate), round(rtt), 0)
             fwutils.vpp_cli_execute([vppctl_cmd])
 
+    def is_connected(self, dev_id):
+        route = self.routes.get(dev_id)
+        if not route:
+            return False
+
+        return route._is_connected()
 
     def _update_metric(self, route, new_metric):
         '''Update route in Linux and in vpp with new metric that reflects lost

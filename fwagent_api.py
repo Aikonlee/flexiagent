@@ -55,6 +55,7 @@ fwagent_api = {
     'get-lte-info':                  '_get_lte_info',
     'get-wifi-info':                 '_get_wifi_info',
     'modify-lte-pin':                '_modify_lte_pin',
+    'activate-sim-slot':             '_activate_sim_slot',
     'reset-lte':                     '_reset_lte',
     'reset-device':                  '_reset_device_soft',
     'sync-device':                   '_sync_device',
@@ -416,17 +417,40 @@ class FWAGENT_API(FwObject):
         except Exception as e:
             return {'ok': 0, 'message': str(e)}
 
+    def _activate_sim_slot(self, params):
+        slot = params.get('slot')
+        dev_id = params.get('dev_id')
+
+        modem = fwglobals.g.modems.get(dev_id)
+
+        if modem.active_slot == int(slot):
+            return {'ok': 1, 'message': ''}
+
+        try:
+            modem.set_slot(slot=slot, set_switchover_time=True) # Set 'set_switchover_time' to True to avoid premature automatic switchover
+            reply = {'ok': 1, 'message': ''}
+        except Exception as e:
+            reply = {'ok': 0, 'message': str(e)}
+        return reply
+
+
     def _modify_lte_pin(self, params):
         try:
-            dev_id = params['dev_id']
+            modem = fwglobals.g.modems.get(params['dev_id'])
+
             new_pin = params.get('newPin')
             current_pin = params.get('currentPin')
             enable = params.get('enable', False)
             puk = params.get('puk')
-            fwglobals.g.modems.get(dev_id).handle_pin_modifications(current_pin, new_pin, enable, puk)
-            reply = {'ok': 1, 'message': { 'err_msg': None, 'data': fwglobals.g.modems.get(dev_id).get_pin_state()}}
+            slot = params['slot']
+
+            if slot != modem.active_slot:
+                raise Exception(f'Provided slot {slot} is not active')
+
+            modem.handle_pin_modifications(current_pin, new_pin, enable, puk)
+            reply = {'ok': 1, 'message': { 'err_msg': None, 'data': modem.get_active_sim_pin_state()}}
         except Exception as e:
-            reply = {'ok': 0, 'message': { 'err_msg': str(e), 'data': fwglobals.g.modems.get(dev_id).get_pin_state()}}
+            reply = {'ok': 0, 'message': { 'err_msg': str(e), 'data': modem.get_active_sim_pin_state()}}
         return reply
 
     def _get_device_certificate(self, params):

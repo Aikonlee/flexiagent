@@ -106,6 +106,7 @@ request_handlers = {
     'get-lte-info':                      {'name': '_call_agent_api', 'processing': {'synchronous': True, 'exclusive': False}},
     'reset-lte':                         {'name': '_call_agent_api'},
     'modify-lte-pin':                    {'name': '_call_agent_api', 'processing': {'synchronous': True, 'exclusive': False}},
+    'activate-sim-slot':                 {'name': '_call_agent_api', 'processing': {'synchronous': True, 'exclusive': False}},
     'get-device-certificate':            {'name': '_call_agent_api'},
     'set-cpu-info':                      {'name': '_call_agent_api'},
     'get-bgp-status':                    {'name': '_call_agent_api', 'processing': {'synchronous': True, 'exclusive': False}},

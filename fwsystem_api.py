@@ -146,6 +146,8 @@ class FWSYSTEM_API(FwCfgRequestHandler):
             if check_lte_ip:
                 modem.check_ip_change(metric)
 
+            modem._check_switchover(wan['params'])
+
         if check_lte_connectivity:
             self.lte_reconnect_interval.update(failure=not is_all_lte_interfaces_connected)
 

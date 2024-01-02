@@ -53,6 +53,7 @@ class FwLinuxModem(FwObject):
         self.imei = None
         self.sim_presented = None
         self.mode = None
+        self.active_slot = None
 
         self._initialize_ip_config()
 
@@ -93,7 +94,7 @@ class FwLinuxModem(FwObject):
                 return line.split(':')[-1].strip().replace("'", '')
         return ''
 
-    def _get_sim_card_status(self, data=None):
+    def _get_active_sim_card_status(self, data=None):
         modem_state, reason = self._get_modem_state(data)
         if modem_state == 'failed' and reason == 'sim-missing':
             # if modem failed due to another reason, it means that sim is presented
@@ -181,6 +182,68 @@ class FwLinuxModem(FwObject):
             raise Exception(f"modem {self.usb_device} not found in modem list: {str(modem_list)}")
         return self.modem_manager_id
 
+    def _get_active_slot(self, data):
+        active = None
+
+        # Try to detect with modem manager
+        generic = data.get('generic', {})
+        sim_slots = generic.get('sim-slots', []) # empty if there only one slot is supported
+        for idx, sim_slot in enumerate(sim_slots):
+            if sim_slot == '/' or sim_slot == '':
+                continue
+
+            sim_data = self._mmcli_exec(f'-i {sim_slot}').get('sim', {})
+            if sim_data.get('properties', {}).get('active') == 'yes':
+                active = idx + 1
+
+        # If not detected by modem manager, try with AT command
+        if not active:
+            try:
+                if 'Quectel' in self.vendor:
+                    output = self._run_at_command('AT+QDSIM?')
+                    # '+QDSIM: 0'
+                    active = int(output.split(' ')[-1]) + 1
+                elif 'Sierra' in self.vendor:
+                    output = self._run_at_command('AT!UIMS?')
+                    # '!UIMS: 0'
+                    active = int(output.split(' ')[-1]) + 1
+                elif 'Telit' in self.vendor:
+                    output = self._run_at_command('AT#SIMDET?')
+                    # '#SIMDET: 0,1' - "0" is slot 0/1, "1" is if sim detected or not. In this case - slot number 0 is the primary and sim is detected at this slot.
+                    active = int(output.split(' ')[-1].split(',')[0]) + 1
+            except Exception as e:
+                self.log.warning(f'_get_active_slot(): failed to get active slot by AT command. {str(e)}')
+                active = None
+
+        if not active:
+            active = 1 # 1 is the default in most cases
+
+        self.active_slot = active
+        # self.slots = max(len(self.slots), 1) # 1 by default in case of array length of 0
+
+    # def _get_slots_info(self, data):
+    #     generic = data.get('generic', {})
+    #     slots_count = generic.get('sim-slots', []) # empty if there only one slot is supported
+    #     if slots_count == 0:
+    #         self.slots = len(slots_count)
+    #         # 
+
+    #     self.slots = max(len(slots_count), 1) # 1 by default in case of array length of 0
+
+
+    #     if not data:
+    #         data = self._get_modem_manager_data()
+
+    #     if self.slots == 1:
+    #         self.active_slot = 1
+    #     else:
+    #         generic = data.get('generic', {})
+    #         active_path = generic.get('sim')
+    #         self.active_slot = generic.get('sim-slots', []).index(active_path) + 1
+    #     return self.active_slot
+    
+    #     self.active_slot = self._get_active_slot(data)
+
     def _load_info_from_modem_manager(self):
         info = self._get_modem_manager_data()
         generic = info.get('generic', {})
@@ -188,6 +251,9 @@ class FwLinuxModem(FwObject):
         self.imei = generic.get('equipment-identifier')
         self.model = generic.get('model')
         self.vendor = generic.get('manufacturer')
+
+        self._get_active_slot(info)
+        # self._get_slots_info(info)
 
         ports = generic.get('ports', [])
         for port in ports:
@@ -197,7 +263,7 @@ class FwLinuxModem(FwObject):
                 at_port = port.split('(at)')[0].strip()
                 self.at_ports.append(at_port)
 
-        self._get_sim_card_status(info)
+        self._get_active_sim_card_status(info)
         return info
 
     def _modem_manager_enable_modem(self):
@@ -558,21 +624,14 @@ class FwLinuxModem(FwObject):
                 self._modem_manager_signal_setup()
         return (output, err)
 
-    def _get_modem_manager_sim_data(self, modem_data=None):
-        if not modem_data:
-            modem_data = self._get_modem_manager_data()
-        sim_path = modem_data.get('generic', {}).get('sim')
-        sim_data = self._mmcli_exec(f'-i {sim_path}')
-        return sim_data.get('sim', {})
-
     def _run_pin_command(self, mmcli_pin_flag):
         data = self._get_modem_manager_data()
         sim_path = data.get('generic', {}).get('sim')
         try:
             self._mmcli_exec(f'-i {sim_path} {mmcli_pin_flag}', False)
-            return (self.get_pin_state(), None)
+            return (self.get_active_sim_pin_state(), None)
         except Exception as e:
-            return (self.get_pin_state(), str(e))
+            return (self.get_active_sim_pin_state(), str(e))
 
     def _mbimcli_get_pin_status(self):
         enabled_disabled = None
@@ -601,7 +660,7 @@ class FwLinuxModem(FwObject):
             else:
                 return 'enabled-verified'
 
-    def get_pin_state(self, data=None):
+    def get_active_sim_pin_state(self, data=None):
         res = {
             'pin1_status': self._mbimcli_get_pin_status(),
             'pin1_retries': '',
@@ -796,12 +855,27 @@ class FwLinuxModem(FwObject):
                 break
         return res
 
-    def get_sim_info(self, data=None):
-        sim_data = self._get_modem_manager_sim_data(data)
-        sim_info = {
-            'iccid': sim_data.get('properties', {}).get('iccid'),
-            'imsi': sim_data.get('properties', {}).get('imsi')
-        }
+    def get_sim_cards_info(self, data=None):
+        sim_info = {}
+        if not data:
+            data = self._get_modem_manager_data()
+
+        sim_slots = data.get('generic', {}).get('sim-slots', [])
+        if len(sim_slots) > 0:
+            sim_indexes = sim_slots
+        else:
+            sim_indexes = [data.get('generic', {}).get('sim')]
+
+        for idx, sim_index in enumerate(sim_indexes):
+            sim_data = self._mmcli_exec(f'-i {sim_index}').get('sim', {})
+            sim_info[idx + 1] = {
+                'iccid': sim_data.get('properties', {}).get('iccid'),
+                'imsi': sim_data.get('properties', {}).get('imsi'),
+                'active': sim_data.get('properties', {}).get('active'),
+                'operatorCode': sim_data.get('properties', {}).get('operator-code'),
+                'operatorName': sim_data.get('properties', {}).get('operator-name'),
+            }
+
         return sim_info
 
     def _get_phone_number(self, data=None):
@@ -861,6 +935,11 @@ class FwModem(FwLinuxModem):
 
         self.state = MODEM_STATES.IDLE
         self.dev_id = dev_id
+
+        self.initialization_time = round(time.time())
+
+        self.switchover_interval = 60 * 10 #  10 minutes
+        self.last_switchover_time = None
 
         usb_device = self._dev_id_to_usb_device()
         FwLinuxModem.__init__(self, usb_device)
@@ -971,16 +1050,17 @@ class FwModem(FwLinuxModem):
         except subprocess.CalledProcessError as e:
             return (False, str(e))
 
-    def reset(self):
+    def _handle_operation_with_reset(self, func_with_reset):
         '''
         The function resets the modem while handling the consequences created by the reset in Linux.
         '''
-        recreate_tc_filters = False
-        if fw_os_utils.vpp_does_run() and fwutils.is_interface_assigned_to_vpp(self.dev_id):
-            recreate_tc_filters = True
-
         try:
             self.state = MODEM_STATES.RESETTING
+
+            recreate_tc_filters = False
+            if fw_os_utils.vpp_does_run() and fwutils.is_interface_assigned_to_vpp(self.dev_id):
+                recreate_tc_filters = True
+
             self.log.debug('reset(): reset starting')
 
             if recreate_tc_filters:
@@ -992,7 +1072,7 @@ class FwModem(FwLinuxModem):
                     self.log.error('reset: failed to remove traffic control. Continue to reset...')
 
             # do the reset
-            FwLinuxModem.reset(self)
+            func_with_reset()
 
             # To re-apply set-name for LTE interface we have to call netplan apply here
             fwutils.netplan_apply("reset_modem")
@@ -1006,6 +1086,43 @@ class FwModem(FwLinuxModem):
             self.state = MODEM_STATES.IDLE
             # clear wrong PIN cache on reset
             self._set_db_entry('wrong_pin', None)
+
+    def reset(self):
+        '''
+        The function resets the modem while handling the consequences created by the reset in Linux.
+        '''
+        self._handle_operation_with_reset(lambda: FwLinuxModem.reset(self))
+        # recreate_tc_filters = False
+        # if fw_os_utils.vpp_does_run() and fwutils.is_interface_assigned_to_vpp(self.dev_id):
+        #     recreate_tc_filters = True
+
+        # try:
+        #     self.state = MODEM_STATES.RESETTING
+        #     self.log.debug('reset(): reset starting')
+
+        #     if recreate_tc_filters:
+        #         self.log.debug('reset(): removing TC configuration')
+        #         try:
+        #             self.add_del_traffic_control(is_add=False)
+        #         except Exception as e:
+        #             # Forgive a failure in TC removal here, as it will prevent code to from resetting the modem.
+        #             self.log.error('reset: failed to remove traffic control. Continue to reset...')
+
+        #     # do the reset
+        #     FwLinuxModem.reset(self)
+
+        #     # To re-apply set-name for LTE interface we have to call netplan apply here
+        #     fwutils.netplan_apply("reset_modem")
+
+        #     if recreate_tc_filters:
+        #         self.log.debug('reset(): applying TC configuration')
+        #         self.add_del_traffic_control(is_add=True)
+
+        #     self.log.debug('reset(): reset finished')
+        # finally:
+        #     self.state = MODEM_STATES.IDLE
+        #     # clear wrong PIN cache on reset
+        #     self._set_db_entry('wrong_pin', None)
 
     def get_lte_info(self, data=None):
         lte_info = {
@@ -1022,6 +1139,7 @@ class FwModem(FwLinuxModem):
             'connection_state'    : '',
             'registration_network': {},
             'sim'                 : {},
+            'activeSimSlot'          : self.active_slot,
             'state'               : self.state,
             'mode'                : self.mode,
         }
@@ -1031,7 +1149,7 @@ class FwModem(FwLinuxModem):
 
         data = self._get_modem_manager_data()
 
-        lte_info['sim_status']           = self._get_sim_card_status(data)
+        lte_info['sim_status']           = self._get_active_sim_card_status(data)
         lte_info['hardware_info']        = self._get_hardware_info()
         if not self.sim_presented:
             return lte_info
@@ -1039,10 +1157,10 @@ class FwModem(FwLinuxModem):
         lte_info['packet_service_state'] = self._get_packets_state()
         lte_info['default_settings']     = self.get_default_settings(data)
         lte_info['phone_number']         = self._get_phone_number(data)
-        lte_info['pin_state']            = self.get_pin_state(data)
+        lte_info['pin_state']            = self.get_active_sim_pin_state(data)
         lte_info['connection_state']     = self._get_connection_state()
         lte_info['registration_network'] = self._get_registration_state()
-        lte_info['sim']                  = self.get_sim_info()
+        lte_info['sim']                  = self.get_sim_cards_info()
 
         # to fetch information below, modem cannot be locked
         modem_state, _ = self._get_modem_state(data)
@@ -1323,7 +1441,7 @@ class FwModem(FwLinuxModem):
         self._set_db_entry('wrong_pin', None)
 
     def handle_pin_modifications(self, current_pin, new_pin, enable, puk):
-        current_pin_state = self.get_pin_state()
+        current_pin_state = self.get_active_sim_pin_state()
         is_currently_enabled = current_pin_state.get('pin1_status') != 'disabled'
         retries_left = current_pin_state.get('pin1_retries', '3')
 
@@ -1367,6 +1485,77 @@ class FwModem(FwLinuxModem):
         if not if_name:
             if_name = self.linux_if # -> "wwan0"
         return if_name
+
+    def _do_switchover(self, slot, reason):
+        self.log.debug(f'_do_switchover({self.dev_id}): Switching to slot {slot}. {reason}')
+        self.set_slot(slot=slot, set_switchover_time=True)
+        self.log.debug(f'_do_switchover({self.dev_id}): Switched to slot {slot}. {reason}')
+
+    def _check_switchover(self, params):
+        if self.is_connecting_or_resetting():
+            return
+
+        # Do not execute switchover functionality at least one minute from agent initialization
+        # in order to give all threads to take effect (lte wathcodg, wan monitoring)
+        #
+        if (round(time.time()) - self.initialization_time) <= 60:
+            return
+
+        is_switchover_enabled = params.get('automaticSwitchover')
+        primary_slot          = params.get('primarySlot')
+        try_primary_after     = params.get('tryPrimaryAfter')
+
+        has_internet = fwglobals.g.wan_monitor.is_connected(self.dev_id)
+
+        current_slot_is_primary = str(self.active_slot) == primary_slot
+
+        if not is_switchover_enabled:
+            if str(self.active_slot) == primary_slot:
+                return
+
+            # if user disabled now the switchover and secondary is the active,
+            # switch to primary, regardless of LTE connectivity
+            #
+            self._do_switchover(primary_slot, 'Switchover disabled')
+            return
+
+        # Do not execute switchover functionality if slot was switched less than 10 minute ago.
+        # Wait a little for the full impact of the last switch before proceeding with the next operation.
+        #
+        if self.last_switchover_time and (round(time.time()) - self.last_switchover_time) <= self.switchover_interval:
+            return
+
+        if has_internet:
+            if current_slot_is_primary:
+                return
+
+            # "0" in try_primary_after indicates that we should not try primary if secondary has internet
+            #
+            if try_primary_after == '0':
+                return
+
+            # Now, we need to calculate if we should try the primary again.
+            # If we don't know the last time (might have happened due to agent restart), do the switch now.
+            #
+            if not self.last_switchover_time:
+                self._do_switchover(primary_slot, 'No last switch time')
+                return
+
+            # User prefers the primary slot. Trying to go back to it after designated time.
+            #
+            elapsed_time = round(time.time()) - self.last_switchover_time
+            if elapsed_time >= int(try_primary_after):
+                self._do_switchover(primary_slot, 'Trying primary again')
+                return
+
+        if not has_internet:
+            secondary_slot = '2' if primary_slot == '1' else '1'
+            if current_slot_is_primary:
+                self._do_switchover(secondary_slot, 'Primary has no connectivity')
+                return
+            else:
+                self._do_switchover(primary_slot, 'Secondary has no connectivity')
+                return
 
     def check_connectivity(self):
         if_name = self._get_lte_if_name()
@@ -1441,12 +1630,48 @@ class FwModem(FwLinuxModem):
         if self.mode == 'QMI':
             return (False, "Unsupported modem mode (QMI)")
 
+    def set_slot(self, slot, switchover_overriding=False, set_switchover_time=False):
+        try:
+            self.state = MODEM_STATES.RESETTING
+
+            data = self._get_modem_manager_data()
+            generic = data.get('generic', {})
+
+            if switchover_overriding and self.last_switchover_time:
+                slot = self.active_slot
+
+            if int(slot) == self.active_slot:
+                return
+
+            if len(generic.get('sim-slots', [])) > 0: # modem manager detected dual sim
+                # switching sim slot, triggers reset modem automatically, so we need to run our after-reset related code
+                self._handle_operation_with_reset(lambda: self._mmcli_modem_exec(f'--set-primary-sim-slot={slot}', json_format=False))
+            else:
+                try:
+                    if 'Quectel' in self.vendor:
+                        self._run_at_command(f'AT+QDSIM={int(slot) - 1}') # modem uses 0,1
+                        self.reset()
+                    elif 'Sierra' in self.vendor:
+                        self._run_at_command(f'AT!UIMS={int(slot) - 1}') # modem uses 0,1
+                        self.reset()
+                    elif 'Telit' in self.vendor:
+                        self._run_at_command(f'AT#SIMDET={int(slot) - 1}') # modem uses 0,1
+                        # TODO: Check if need to reset or they are doing reset automatically?
+                except Exception as e:
+                    self.log.error(f'set_slot({slot}) failed: {str(e)}')
+                    raise e
+        finally:
+            self.state = MODEM_STATES.IDLE
+
+        if set_switchover_time:
+            self.last_switchover_time = round(time.time())
+
     def validate_sim(self, pin):
-        pin_state = self.get_pin_state().get('pin1_status', 'disabled')
+        pin_state = self.get_active_sim_pin_state().get('pin1_status', 'disabled')
         # pin state can be: disabled, sim-missing, blocked, enabled-verified, enabled-not-verified.
 
         # check if sim exists
-        if pin_state == 'sim-missing' or self._get_sim_card_status() != "present":
+        if pin_state == 'sim-missing' or self._get_active_sim_card_status() != "present":
             return (False, "SIM not present")
 
         if pin_state == 'disabled':
@@ -1522,7 +1747,7 @@ class FwModemManager(FwObject):
             except Exception as e:
                 fwglobals.log.error(f'failed to load modem. dev_id={dev_id}, err={str(e)}')
 
-    def get(self, dev_id, raise_exception_on_not_found=True):
+    def get(self, dev_id, raise_exception_on_not_found=True) -> FwModem:
         modem = self.modems.get(dev_id)
         if not modem and raise_exception_on_not_found:
             raise Exception(f"No modem found. dev_id={dev_id}. {str(traceback.format_exc())}")

@@ -30,13 +30,21 @@ def add_lte(params):
     cmd_list = []
 
     dev_id = params['dev_id']
-
     metric = params.get('metric')
-    apn = params.get('apn')
-    user = params.get('user')
-    password = params.get('password')
-    auth = params.get('auth')
-    pin = params.get('pin')
+
+    primary_slot = params.get('primarySlot')
+
+    automatic_switchover = params.get('automaticSwitchover')
+    try_primary_after= params.get('tryPrimaryAfter')
+
+    slots = params.get('slots', {})
+
+    primary_slot_conf = slots.get(primary_slot)
+    apn = primary_slot_conf.get('apn')
+    user = primary_slot_conf.get('user')
+    password = primary_slot_conf.get('password')
+    auth = primary_slot_conf.get('auth')
+    pin = primary_slot_conf.get('pin')
 
     cmd = {}
     cmd['cmd'] = {}
@@ -47,6 +55,19 @@ def add_lte(params):
                             'func': 'validate_modem'
     }
     cmd['cmd']['descr']  = f"validate modem for {dev_id}"
+    cmd_list.append(cmd)
+
+    # here we need to validate if the primary sim is selected
+    cmd = {}
+    cmd['cmd'] = {}
+    cmd['cmd']['func']   = "call"
+    cmd['cmd']['object'] = "fwglobals.g.modems"
+    cmd['cmd']['params'] = {
+                            'dev_id': dev_id,
+                            'func': 'set_slot',
+                            'args': { 'slot': primary_slot, 'switchover_overriding': True},
+    }
+    cmd['cmd']['descr']  = f"set {primary_slot} as primary slot for {dev_id}"
     cmd_list.append(cmd)
 
     cmd = {}

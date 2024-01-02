@@ -664,8 +664,10 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
                 modem = fwglobals.g.modems.get(dev_id)
                 interface['dhcp'] = 'yes'
                 interface['deviceParams'] = {
-                    'initial_pin1_state': modem.get_pin_state(),
-                    'default_settings':   modem.get_default_settings()
+                    # 'initial_pin1_state': modem.get_active_sim_pin_state(),
+                    'default_settings':   modem.get_default_settings(),
+                    # 'slotsNum': modem.slots,
+                    'activeSimSlot': modem.active_slot
                 }
 
             elif is_wifi:

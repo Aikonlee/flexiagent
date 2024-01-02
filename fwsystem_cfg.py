@@ -74,3 +74,6 @@ class FwSystemCfg(FwCfgDatabase):
         if not notifications_config_req:
             return None
         return notifications_config_req[0]
+
+    def get_add_lte(self):
+        return self.get_requests('add-lte')
