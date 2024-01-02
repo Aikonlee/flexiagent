@@ -567,13 +567,14 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
     """
     with fwglobals.g.cache.lock:
 
-        interfaces = fwglobals.g.cache.linux_interfaces
+        cached_interfaces = copy.deepcopy(fwglobals.g.cache.linux_interfaces)
 
-        if cached and interfaces:
+        if cached and cached_interfaces:
             if if_dev_id:
-                return copy.deepcopy(interfaces.get(if_dev_id))
-            return copy.deepcopy(interfaces)
+                return cached_interfaces.get(if_dev_id)
+            return cached_interfaces
 
+        interfaces = fwglobals.g.cache.linux_interfaces
         interfaces.clear()
 
         linux_inf = psutil.net_if_addrs()
@@ -661,12 +662,19 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
                         interface[addr_af_name + 'Mask'] = (str(IPAddress(addr.netmask).netmask_bits()))
 
             if is_lte:
-                modem = fwglobals.g.modems.get(dev_id)
                 interface['dhcp'] = 'yes'
-                interface['deviceParams'] = {
-                    'initial_pin1_state': modem.get_pin_state(),
-                    'default_settings':   modem.get_default_settings()
-                }
+
+                modem = fwglobals.g.modems.get(dev_id)
+                if modem.is_connecting_or_resetting():
+                    cached_values = cached_interfaces.get(dev_id, {})
+                    interface['deviceParams'] = cached_values.get('deviceParams')
+                else:
+                    interface['deviceParams'] = {
+                        # 'initial_pin1_state': modem.get_active_sim_pin_state(),
+                        'default_settings': modem.get_default_settings(),
+                        # 'slotsNum': modem.slots,
+                        'activeSimSlot': modem.active_slot
+                    }
 
             elif is_wifi:
                 interface['deviceParams'] = fwwifi.wifi_get_capabilities(dev_id)
