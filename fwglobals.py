@@ -38,7 +38,7 @@ import fw_os_utils
 import fw_vpp_coredump_utils
 import fwlte
 
-from sqlitedict import SqliteDict
+from fwsqlitedict import FwSqliteDict
 
 from fwagent import FwAgent
 from fwmessage_handler import FwMessageHandler
@@ -385,7 +385,7 @@ class Fwglobals(FwObject):
         self.FWAGENT_DAEMON_NAME = 'fwagent.daemon'
         self.FWAGENT_DAEMON_URI  = 'PYRO:%s@%s:%d' % (self.FWAGENT_DAEMON_NAME, self.FWAGENT_DAEMON_HOST, self.FWAGENT_DAEMON_PORT)
 
-        self.db = SqliteDict(self.DATA_DB_FILE, autocommit=True)  # IMPORTANT! set the db variable regardless of agent initialization
+        self.db = FwSqliteDict(self.DATA_DB_FILE)  # IMPORTANT! set the db variable regardless of agent initialization
 
         # Load websocket status codes on which agent should reconnect into a list
         self.ws_reconnect_status_codes = []
@@ -470,7 +470,6 @@ class Fwglobals(FwObject):
             fwlte.reload_lte_drivers_if_needed()
 
         self.notifications    = FwNotifications()
-        self.db               = SqliteDict(self.DATA_DB_FILE, autocommit=True)  # IMPORTANT! Load data at the first place!
         self.fwagent          = FwAgent(handle_signals=False)
         self.router_cfg       = FwRouterCfg(self.ROUTER_CFG_FILE) # IMPORTANT! Initialize database at the first place!
         self.system_cfg       = FwSystemCfg(self.SYSTEM_CFG_FILE)

@@ -228,13 +228,17 @@ class FwWebSocketClient(FwObject):
     def send(self, data):
         """Pushes data into connection.
         """
-        if self.ws:
+        with self.lock:
+            if self.state != self.FwWebSocketState.CONNECTED or not self.ws:
+                self.log.error(f"send: not connected: {self.state}")
+                return False
             try:
                 self.ws.send(data)
             except Exception as e:
                 self.log.error(f"send: exception: {str(e)}")
                 self.close()     # close yourself gracefully on corrupted connection: report the closure to user
-                raise e
+                return False
+        return True
 
     def is_connected(self):
         return self.state == self.FwWebSocketState.CONNECTED

@@ -67,3 +67,73 @@ class FwSqliteDict(FwObject, SqliteDict):
         """
         for req_key in self:
             del self[req_key]
+
+    def fetch(self, path, default_val=None):
+        steps = path.split('/')
+        val   = self
+        for step in steps:
+            if not step in val:
+                return default_val
+            val = val[step]
+        return val
+
+    def put(self, path, val):
+
+        steps = path.split('/')
+        if len(steps) == 1:
+            self[steps[0]] = val
+            return
+
+        # As SqlDict can't handle in-memory modifications, we have to replace whole top level dict.
+        # So we fetch the root tree, modify it and then sent back. If it does not exists, create it.
+        #
+        db = self.get(steps[0], {})
+
+        # Go from the root to the leaf while building internal nodes if needed
+        #
+        sub_dict = db
+        for step in steps[1:-1]:
+            if not step in sub_dict:
+                sub_dict.update({step: {}})
+            sub_dict = sub_dict[step]
+        sub_dict.update({steps[-1]: val})
+
+        self[steps[0]] = db  # replace the top level dict
+
+
+    def delete(self, path):
+
+        steps = path.split('/')
+        if len(steps) == 1:
+            self[steps[0]] = {}
+            return
+
+        # As SqlDict can't handle in-memory modifications, we have to replace whole top level dict.
+        # So we fetch the root tree, modify it and then sent back. If it does not exists, create it.
+        #
+        db = self.get(steps[0], {})
+
+        sub_dict = db
+        for step in steps[1:-1]:
+            if not step in sub_dict:
+                return
+            sub_dict = sub_dict[step]
+        sub_dict.pop(steps[-1], None)    # 'None' prevents exception if key does not exist
+
+        self[steps[0]] = db  # replace the top level dict
+
+
+    def list_insert(self, path, elem, at_head=True):
+        l = self.fetch(path, [])
+        idx = 0 if at_head else len(l)
+        l.insert(idx, elem)
+        self.put(path, l)
+
+    def list_pop(self, path):
+        l = self.fetch(path)
+        if not l:
+            return None
+        elem = l.pop()
+        self.put(path, l)
+        return elem
+
