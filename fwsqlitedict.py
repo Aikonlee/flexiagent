@@ -69,58 +69,62 @@ class FwSqliteDict(FwObject, SqliteDict):
             del self[req_key]
 
     def fetch(self, path, default_val=None):
-        steps = path.split('/')
-        val   = self
-        for step in steps:
-            if not step in val:
+        nodes    = path.split('/')
+        sub_tree = self
+        for node in nodes:
+            if not node in sub_tree:
                 return default_val
-            val = val[step]
-        return val
+            sub_tree = sub_tree[node]
+        return sub_tree   # the last sub_tree is a leaf node that represents the requested value
 
     def put(self, path, val):
 
-        steps = path.split('/')
-        if len(steps) == 1:
-            self[steps[0]] = val
+        nodes = path.split('/')
+        if len(nodes) == 1:
+            self[nodes[0]] = val
             return
 
-        # As SqlDict can't handle in-memory modifications, we have to replace whole top level dict.
+        # sqlitedict cannot know when a mutable SqliteDict-backed entry was modified in RAM.
+        # So, we explicitly assign the mutated object back to SqliteDict.
+        # For details see https://github.com/piskvorky/sqlitedict#more.
         # So we fetch the root tree, modify it and then sent back. If it does not exists, create it.
         #
-        db = self.get(steps[0], {})
+        db = self.get(nodes[0], {})
 
-        # Go from the root to the leaf while building internal nodes if needed
+        # Go from the root to the leaf's parent while building internal nodes if needed
         #
-        sub_dict = db
-        for step in steps[1:-1]:
-            if not step in sub_dict:
-                sub_dict.update({step: {}})
-            sub_dict = sub_dict[step]
-        sub_dict.update({steps[-1]: val})
+        sub_tree = db
+        for node in nodes[1:-1]:
+            if not node in sub_tree:
+                sub_tree.update({node: {}})
+            sub_tree = sub_tree[node]
+        sub_tree.update({nodes[-1]: val})
 
-        self[steps[0]] = db  # replace the top level dict
+        self[nodes[0]] = db  # replace the top level dict
 
 
     def delete(self, path):
 
-        steps = path.split('/')
-        if len(steps) == 1:
-            self[steps[0]] = {}
+        nodes = path.split('/')
+        if len(nodes) == 1:
+            self[nodes[0]] = {}
             return
 
-        # As SqlDict can't handle in-memory modifications, we have to replace whole top level dict.
+        # sqlitedict cannot know when a mutable SqliteDict-backed entry was modified in RAM.
+        # So, we explicitly assign the mutated object back to SqliteDict.
+        # For details see https://github.com/piskvorky/sqlitedict#more.
         # So we fetch the root tree, modify it and then sent back. If it does not exists, create it.
         #
-        db = self.get(steps[0], {})
+        db = self.get(nodes[0], {})
 
-        sub_dict = db
-        for step in steps[1:-1]:
-            if not step in sub_dict:
+        sub_tree = db
+        for node in nodes[1:-1]:
+            if not node in sub_tree:
                 return
-            sub_dict = sub_dict[step]
-        sub_dict.pop(steps[-1], None)    # 'None' prevents exception if key does not exist
+            sub_tree = sub_tree[node]
+        sub_tree.pop(nodes[-1], None)    # 'None' prevents exception if key does not exist
 
-        self[steps[0]] = db  # replace the top level dict
+        self[nodes[0]] = db  # replace the top level dict
 
 
     def list_insert(self, path, elem, at_head=True):
