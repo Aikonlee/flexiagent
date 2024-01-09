@@ -1701,6 +1701,7 @@ def reset_device_config(pppoe=False):
 def reset_agent_cfg():
     if os.path.exists(fwglobals.g.CONN_FAILURE_FILE):
         os.remove(fwglobals.g.CONN_FAILURE_FILE)
+    fwglobals.g.db.delete('agent/pending_replies')
 
 def reset_router_cfg():
     with FwFrr(fwglobals.g.FRR_DB_FILE) as db_frr:
