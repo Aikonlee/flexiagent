@@ -460,6 +460,32 @@ def _add_loopback(cmd_list, cache_key, iface_params, tunnel_params, bridge_cache
         }
         cmd_list.append(cmd)
 
+        if mss:
+            linux_cmd        = f'sudo iptables -A OUTPUT -o DEV-STUB -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss {mss}'
+            linux_revert_cmd = f'sudo iptables -D OUTPUT -o DEV-STUB -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss {mss}'
+        else: # not mss:
+            linux_cmd = None
+
+        if linux_cmd:
+            cmd = {}
+            cmd['cmd'] = {}
+            cmd['cmd']['func']    = "exec"
+            cmd['cmd']['module']  = "fwutils"
+            cmd['cmd']['descr']   = f"create iptable rule to set MSS {str(mss)} on loopback interface {addr}"
+            cmd['cmd']['params']  = {
+                'cmd': linux_cmd,
+                'substs': [ {'replace':'DEV-STUB', 'key':'cmd', 'val_by_func':'vpp_sw_if_index_to_tap', 'arg_by_key':cache_key} ]
+                }
+            cmd['revert'] = {}
+            cmd['revert']['func']    = "exec"
+            cmd['revert']['module']  = "fwutils"
+            cmd['revert']['descr']   = f"delete iptable rule to set MSS {str(mss)} on loopback interface {addr}"
+            cmd['revert']['params']  = {
+                'cmd': linux_revert_cmd,
+                'substs': [ {'replace':'DEV-STUB', 'key':'cmd', 'val_by_func':'vpp_sw_if_index_to_tap', 'arg_by_key':cache_key} ]
+                }
+            cmd_list.append(cmd)
+
     if bring_up:
         set_loopback_ip_and_bring_up(cmd_list, addr, cache_key, internal)
 
