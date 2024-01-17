@@ -4204,7 +4204,8 @@ def shutdown_activate_bgp_peer_if_exists(neighbor_ip, shutdown):
         if not exists:
             return (True, None)
 
-        vtysh_cmd = ['router bgp']
+        local_asn = bgp_config.get('localAsn')
+        vtysh_cmd = [f'router bgp {local_asn}']
         if shutdown:
             vtysh_cmd.append(f'neighbor {neighbor_ip} shutdown')
         else:

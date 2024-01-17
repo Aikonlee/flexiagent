@@ -1946,14 +1946,15 @@ def add_tunnel(params):
             }
             add_frr_cmds = fwglobals.g.router_api.frr.translate_bgp_neighbor_to_frr_commands(neighbor)
 
-            revert_cmds = ['router bgp', f'no neighbor {remote_loop0_ip}']
+            local_asn = fwglobals.g.router_cfg.get_bgp().get('localAsn')
+            revert_cmds = [f'router bgp {local_asn}', f'no neighbor {remote_loop0_ip}']
             cmd = {}
             cmd['cmd'] = {}
             cmd['cmd']['func']      = "frr_vtysh_run"
             cmd['cmd']['module']    = "fwutils"
             cmd['cmd']['descr']     = "add remote ip %s as bgp neighbor" % remote_loop0_ip
             cmd['cmd']['params']    = {
-                'commands': ['router bgp'] + add_frr_cmds,
+                'commands': [f'router bgp {local_asn}'] + add_frr_cmds,
                 'on_error_commands': revert_cmds,
             }
             cmd['revert'] = {}
