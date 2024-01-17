@@ -3324,6 +3324,11 @@ def frr_clean_files():
     if os.path.exists(fwglobals.g.FRR_ZEBRA_FILE + '.sav'): # frr cache file
         os.remove(fwglobals.g.FRR_ZEBRA_FILE + '.sav')
 
+    if os.path.exists(fwglobals.g.FRR_STATICD_FILE):
+        os.remove(fwglobals.g.FRR_STATICD_FILE)
+    if os.path.exists(fwglobals.g.FRR_STATICD_FILE + '.sav'): # frr cache file
+        os.remove(fwglobals.g.FRR_STATICD_FILE + '.sav')
+
     with FwFrr(fwglobals.g.FRR_DB_FILE) as db_frr:
         db_frr.clean()
 
