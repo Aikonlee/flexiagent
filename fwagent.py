@@ -70,6 +70,7 @@ import loadsimulator
 import fwqos
 
 from fwapplications_api import FWAPPLICATIONS_API
+from fwautosense        import FwAutosense
 from fwfrr import FwFrr
 from fwobject import FwObject
 
@@ -632,6 +633,9 @@ def reset(soft=False, quiet=False, pppoe=False):
 
         with FWAPPLICATIONS_API() as applications_api:
             applications_api.reset()
+
+        with FwAutosense() as autosense:
+            autosense.reset()
 
         fwutils.reset_device_config(pppoe)
 

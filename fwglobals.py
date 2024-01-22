@@ -41,6 +41,7 @@ import fwlte
 from fwsqlitedict import FwSqliteDict
 
 from fwagent import FwAgent
+from fwautosense import FwAutosense
 from fwmessage_handler import FwMessageHandler
 from fwobject import FwObject
 from fwrouter_api import FWROUTER_API
@@ -197,6 +198,7 @@ class Fwglobals(FwObject):
             DEFAULT_WAN_MONITOR_SERVERS = ['1.1.1.1','8.8.8.8']
             DEFAULT_WAN_MONITOR_PROBE_TIMEOUT = 1000  # msec
             DEFAULT_DAEMON_SOCKET_NAME  = "127.0.0.1:9090"  # Used for RPC to daemon
+            DEFAULT_AUTOSENSE_ENABLED   = True
             try:
                 with open(filename, 'r') as conf_file:
                     conf = yaml.load(conf_file, Loader=yaml.SafeLoader)
@@ -210,6 +212,8 @@ class Fwglobals(FwObject):
                 self.WAN_MONITOR_SERVERS               = agent_conf.get('monitor_wan',{}).get('servers', DEFAULT_WAN_MONITOR_SERVERS)
                 self.WAN_MONITOR_PROBE_TIMEOUT         = agent_conf.get('monitor_wan',{}).get('probe_timeout', DEFAULT_WAN_MONITOR_PROBE_TIMEOUT)
                 self.DAEMON_SOCKET_NAME  = agent_conf.get('daemon_socket',  DEFAULT_DAEMON_SOCKET_NAME)
+                autosense_conf = conf.get('autosense', {})
+                self.AUTOSENSE_ENABLED                 = autosense_conf.get('enabled', DEFAULT_AUTOSENSE_ENABLED)
             except Exception as e:
                 if log:
                     log.excep("%s, set defaults" % str(e))
@@ -222,6 +226,7 @@ class Fwglobals(FwObject):
                 self.WAN_MONITOR_SERVERS               = DEFAULT_WAN_MONITOR_SERVERS
                 self.WAN_MONITOR_PROBE_TIMEOUT         = DEFAULT_WAN_MONITOR_PROBE_TIMEOUT
                 self.DAEMON_SOCKET_NAME  = DEFAULT_DAEMON_SOCKET_NAME
+                self.AUTOSENSE_ENABLED                 = DEFAULT_AUTOSENSE_ENABLED
             if self.DEBUG and log:
                 log.set_level(FWLOG_LEVEL_DEBUG)
             self.debug = {
@@ -469,6 +474,7 @@ class Fwglobals(FwObject):
         if not fw_os_utils.vpp_does_run():
             fwlte.reload_lte_drivers_if_needed()
 
+        self.autosense        = FwAutosense()
         self.notifications    = FwNotifications()
         self.fwagent          = FwAgent(handle_signals=False)
         self.router_cfg       = FwRouterCfg(self.ROUTER_CFG_FILE) # IMPORTANT! Initialize database at the first place!
@@ -531,6 +537,7 @@ class Fwglobals(FwObject):
         del self.router_api
         del self.agent_api
         del self.applications_api
+        del self.autosense
         del self.logger_add_application
         del self.fwagent
         self.fwagent = None
@@ -543,6 +550,7 @@ class Fwglobals(FwObject):
 
         # IMPORTANT! Some of the features below should be initialized before router_api.initialize()
         #
+        self.autosense.initialize(self.cfg.AUTOSENSE_ENABLED)
         self.fwagent.initialize()
         self.router_cfg.initialize()
         self.pppoe.initialize()
@@ -589,6 +597,8 @@ class Fwglobals(FwObject):
                 self.applications_api.finalize()
             if self.modems.initialized:
                 self.modems.finalize()
+            if self.autosense.initialized:
+                self.autosense.finalize()
             if self.fwagent.initialized:
                 self.fwagent.finalize()
             if self.router_cfg.initialized:
@@ -603,6 +613,7 @@ class Fwglobals(FwObject):
         :returns: String in JSON format.
         """
         return json.dumps({
+            'AUTOSENSE_ENABLED':    self.cfg.AUTOSENSE_ENABLED,
             'MANAGEMENT_URL':       self.cfg.MANAGEMENT_URL,
             'TOKEN_FILE':           self.cfg.TOKEN_FILE,
             'BYPASS_CERT':          self.cfg.BYPASS_CERT,
@@ -900,6 +911,8 @@ class Fwglobals(FwObject):
                 func = getattr(self.jobs, func_name)
             elif object_name == 'fwglobals.g.modems':
                 func = getattr(self.modems, func_name)
+            elif object_name == 'fwglobals.g.autosense':
+                func = getattr(self.autosense, func_name)
             else:
                 return None
         except Exception as e:

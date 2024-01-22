@@ -95,6 +95,7 @@ def start_router(params=None):
 
     vpp_startup_conf_dev_ids = [] # only interfaces that should be in the dpdk section in startup.conf
     linux_if_name_list       = [] # dpdk and non-dpdk interfaces should be listed here
+    dpdk_if_name_list        = [] # dpdk interfaces that should be in the dpdk section in startup.conf
     vmxnet3_dev_id_list      = []
 
     interfaces = fwglobals.g.router_cfg.get_interfaces()
@@ -115,6 +116,8 @@ def start_router(params=None):
                     vpp_startup_conf_dev_ids.append(params['dev_id'])
                 continue
 
+            dpdk_if_name_list.append(linux_if)
+
             # Mark 'vmxnet3' interfaces as they need special care:
             #   They require additional VPP call vmxnet3_create on start
             #      and complement vmxnet3_delete on stop
@@ -124,6 +127,23 @@ def start_router(params=None):
             vpp_startup_conf_dev_ids.append(params['dev_id'])
 
     vpp_filename = fwglobals.g.VPP_CONFIG_FILE
+
+    cmd = {}
+    cmd['cmd'] = {}
+    cmd['cmd']['descr']   = f"Disable autosensing on {' '.join(dpdk_if_name_list)}"
+    cmd['cmd']['object']  = 'fwglobals.g.autosense'
+    cmd['cmd']['func']    = 'disable'
+    cmd['cmd']['params']  = {
+        'devices' : dpdk_if_name_list,
+    }
+    cmd['revert'] = {}
+    cmd['revert']['descr']   = f"Enable autosensing on {' '.join(dpdk_if_name_list)}"
+    cmd['revert']['object']  = 'fwglobals.g.autosense'
+    cmd['revert']['func']    = 'enable'
+    cmd['revert']['params']  = {
+        'devices' : dpdk_if_name_list,
+    }
+    cmd_list.append(cmd)
 
     cmd = {}
     cmd['cmd'] = {}

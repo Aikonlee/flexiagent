@@ -76,6 +76,8 @@ g_dumpers = {
                                                    'systemctl show networkd-dispatcher.service > <temp_folder>/linux_autosense/networkd-dispatcher.service.show.txt 2>/dev/null ; ' +
                                                    'systemctl status networkd-dispatcher.service > <temp_folder>/linux_autosense/networkd-dispatcher.service.status.txt 2>/dev/null ; ' +
                                                    'cp /var/log/flexiwan/autosense.log <temp_folder>/linux_autosense 2>/dev/null ; ' +
+                                                   'mkdir -p <temp_folder>/linux_autosense/usr/share/flexiwan-autosense && ' +
+                                                   'cp -rf /usr/share/flexiwan-autosense/* <temp_folder>/linux_autosense/usr/share/flexiwan-autosense/ ; ' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
     'linux_brctl':                  { 'shell_cmd': 'brctl show > <dumper_out_file>' },
     'linux_cpu':                    { 'shell_cmd': 'cat /proc/cpuinfo > <dumper_out_file>' },
