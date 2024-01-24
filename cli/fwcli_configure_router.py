@@ -105,12 +105,13 @@ def api_interface_create(type, addr, host_if_name, dev_id, no_vppsb, ospf=True, 
                 if not _ret:
                     raise Exception(f'api_interface_create(): Failed to add {addr} network to ospf. err_str={str(err_str)}')
 
-            if bgp and fwglobals.g.router_cfg.get_bgp(): # check if BGP exists
+            bgp_config = fwglobals.g.router_cfg.get_bgp() # check if BGP enabled
+            if bgp and bgp_config:
                 _ret, err_str = handler.exec(
                     func=fwglobals.g.router_api.frr.run_bgp_add_network,
-                    params={ 'address': addr },
+                    params={ 'address': addr, 'local_asn': bgp_config.get('localAsn') },
                     revert_func=fwglobals.g.router_api.frr.run_bgp_remove_network,
-                    revert_params={ 'address': addr },
+                    revert_params={ 'address': addr, 'local_asn': bgp_config.get('localAsn') },
                 )
                 if not _ret:
                     raise Exception(f'api_interface_create(): Failed to add {addr} network to bgp. err_str={str(err_str)}')
@@ -138,10 +139,11 @@ def api_interface_delete(vpp_if_name, type, addr, ospf=True, bgp=True, ignore_er
                     else:
                         raise Exception(err_msg)
 
-            if bgp and fwglobals.g.router_cfg.get_bgp():
+            bgp_config = fwglobals.g.router_cfg.get_bgp()
+            if bgp and bgp_config:
                 ret, err_str = handler.exec(
                     func=fwglobals.g.router_api.frr.run_bgp_remove_network,
-                    params={ 'address': addr },
+                    params={ 'address': addr, 'local_asn': bgp_config.get('localAsn') },
                 )
                 if not ret:
                     err_msg = f'api_interface_delete(): Failed to remove {addr} network from bgp. err_str={str(err_str)}'

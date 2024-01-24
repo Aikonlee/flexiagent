@@ -1709,6 +1709,7 @@ def reset_device_config(pppoe=False):
 def reset_agent_cfg():
     if os.path.exists(fwglobals.g.CONN_FAILURE_FILE):
         os.remove(fwglobals.g.CONN_FAILURE_FILE)
+    fwglobals.g.db.delete('agent/pending_replies')
 
 def reset_router_cfg():
     with FwFrr(fwglobals.g.FRR_DB_FILE) as db_frr:
@@ -3331,6 +3332,11 @@ def frr_clean_files():
     if os.path.exists(fwglobals.g.FRR_ZEBRA_FILE + '.sav'): # frr cache file
         os.remove(fwglobals.g.FRR_ZEBRA_FILE + '.sav')
 
+    if os.path.exists(fwglobals.g.FRR_STATICD_FILE):
+        os.remove(fwglobals.g.FRR_STATICD_FILE)
+    if os.path.exists(fwglobals.g.FRR_STATICD_FILE + '.sav'): # frr cache file
+        os.remove(fwglobals.g.FRR_STATICD_FILE + '.sav')
+
     with FwFrr(fwglobals.g.FRR_DB_FILE) as db_frr:
         db_frr.clean()
 
@@ -4211,7 +4217,8 @@ def shutdown_activate_bgp_peer_if_exists(neighbor_ip, shutdown):
         if not exists:
             return (True, None)
 
-        vtysh_cmd = ['router bgp']
+        local_asn = bgp_config.get('localAsn')
+        vtysh_cmd = [f'router bgp {local_asn}']
         if shutdown:
             vtysh_cmd.append(f'neighbor {neighbor_ip} shutdown')
         else:

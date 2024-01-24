@@ -1087,6 +1087,10 @@ class FwModem(FwLinuxModem):
         Our function removes the settings before executing the passed function and then returns the settings.
         '''
         try:
+            if self.state == MODEM_STATES.RESETTING:
+                self.log.debug('reset(): modem is already in reset process')
+                return
+
             self.state = MODEM_STATES.RESETTING
 
             recreate_tc_filters = False
@@ -1639,8 +1643,6 @@ class FwModem(FwLinuxModem):
 
     def set_slot(self, slot, set_switchover_time=False):
         try:
-            self.state = MODEM_STATES.RESETTING
-
             data = self._get_modem_manager_data()
             generic = data.get('generic', {})
 

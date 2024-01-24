@@ -295,8 +295,13 @@ class FWROUTER_API(FwCfgRequestHandler):
                fwpppoe.is_pppoe_interface(dev_id=dev_id)):
                 continue
             tap_name = fwutils.dev_id_to_tap(dev_id)
-            if fwlte.is_lte_interface_by_dev_id(dev_id):
-                connected = fwglobals.g.modems.get(dev_id).is_connected()
+            is_lte = fwlte.is_lte_interface_by_dev_id(dev_id)
+            if is_lte:
+                modem = fwglobals.g.modems.get(dev_id)
+                if modem.is_connecting_or_resetting():
+                    continue
+
+                connected = modem.is_connected()
                 status_vpp = 'up' if connected else 'down'
             else:
                 status_vpp = fwutils.vpp_get_interface_status(dev_id=dev_id).get('link')
