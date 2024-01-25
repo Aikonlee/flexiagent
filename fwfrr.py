@@ -232,12 +232,12 @@ class FwFrr(FwObject):
         ret, err_str = fwutils.frr_vtysh_run(["router ospf", f"network {address} area {area}"])
         return ret, err_str
 
-    def run_bgp_remove_network(self, address):
-        ret, err_str = fwutils.frr_vtysh_run(["router bgp", 'address-family ipv4 unicast', f"no network {address}"])
+    def run_bgp_remove_network(self, local_asn, address):
+        ret, err_str = fwutils.frr_vtysh_run([f"router bgp {local_asn}", 'address-family ipv4 unicast', f"no network {address}"])
         return ret, err_str
 
-    def run_bgp_add_network(self, address):
-        ret, err_str = fwutils.frr_vtysh_run(["router bgp", 'address-family ipv4 unicast', f"network {address}"])
+    def run_bgp_add_network(self, local_asn, address):
+        ret, err_str = fwutils.frr_vtysh_run([f"router bgp {local_asn}", 'address-family ipv4 unicast', f"network {address}"])
         return ret, err_str
 
     def translate_route_map_to_frr_commands(self, name, description, action, seq, match_acl_name=None, next_hop=None, custom_commands=[]):

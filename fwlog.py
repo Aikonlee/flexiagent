@@ -224,7 +224,7 @@ class FwLogDevNull(Fwlog):
 
 
 class FwLogFile(Fwlog):
-    def __init__(self, filename, max_size=10000000, level=FWLOG_LEVEL_INFO):
+    def __init__(self, filename, max_size=30000000, level=FWLOG_LEVEL_INFO):
         """Constructor method
         """
         Fwlog.__init__(self, level=level, name=filename)

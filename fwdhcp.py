@@ -37,7 +37,7 @@ class FwDhcp(FwObject):
     """
     def __init__(self):
         FwObject.__init__(self)
-    
+
     def start(self):
         cmd = 'systemctl start kea-dhcp4-server'
         self.log.debug(cmd)
@@ -58,7 +58,7 @@ class FwDhcp(FwObject):
         with open(fwglobals.g.KEA_DHCP_CONFIG_FILE, 'r') as json_file:
             config = json.load(json_file)
         return config
-    
+
     def _validate_config(self, config):
         with open(fwglobals.g.KEA_DHCP_CONFIG_FILE_TMP, 'w+') as f:
             json.dump(config, f, indent=2)
@@ -69,7 +69,7 @@ class FwDhcp(FwObject):
             err = str(e.output.decode().strip())
             self.log.error(f"_validate_config(): {err}")
             raise Exception(err)
-        
+
     def _write_config_file(self, config, validate=True):
         if validate:
             self._validate_config(config)
@@ -117,7 +117,7 @@ class FwDhcp(FwObject):
     def _build_options(self, options, ifc_ip, dns):
         options_conf = []
         router_option = None
-        
+
         for option in options:
             name = option['option']
             value = option['value']
@@ -135,7 +135,7 @@ class FwDhcp(FwObject):
                 'name': 'domain-name-servers',
                 'data': ", ".join(dns)
             })
-        
+
         return options_conf, router_option
 
     def _build_reservations(self, static_assign):
@@ -153,7 +153,7 @@ class FwDhcp(FwObject):
                     'name': 'host-name',
                     'data': static.get('host')
                 }]
-            
+
             reservations_conf.append(reservation_conf)
         return reservations_conf
 
@@ -199,9 +199,8 @@ class FwDhcp(FwObject):
         interfaces = fwglobals.g.router_cfg.get_interfaces(dev_id=dev_id)
         if not interfaces:
             return (False, "remove: %s was not found" % (dev_id))
-        
+
         address = IPNetwork(interfaces[0]['addr'])
-        ifc_ip = str(address.ip)
         network = str(address.network)
         prefixlen = str(address.prefixlen)
 
@@ -211,7 +210,7 @@ class FwDhcp(FwObject):
             if subnet['subnet'] == f'{network}/{prefixlen}':
                 config['Dhcp4']['subnet4'].remove(subnet)
                 break
-        
+
         self._write_config_file(config)
 
         router_api_db = fwglobals.g.db['router_api'] # SqlDict can't handle in-memory modifications, so we have to replace whole top level dict
