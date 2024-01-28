@@ -460,6 +460,32 @@ def _add_loopback(cmd_list, cache_key, iface_params, tunnel_params, bridge_cache
         }
         cmd_list.append(cmd)
 
+        if mss:
+            linux_cmd        = f'sudo iptables -A OUTPUT -o DEV-STUB -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss {mss}'
+            linux_revert_cmd = f'sudo iptables -D OUTPUT -o DEV-STUB -p tcp --tcp-flags SYN,RST SYN -j TCPMSS --set-mss {mss}'
+        else: # not mss:
+            linux_cmd = None
+
+        if linux_cmd:
+            cmd = {}
+            cmd['cmd'] = {}
+            cmd['cmd']['func']    = "exec"
+            cmd['cmd']['module']  = "fwutils"
+            cmd['cmd']['descr']   = f"create iptable rule to set MSS {str(mss)} on loopback interface {addr}"
+            cmd['cmd']['params']  = {
+                'cmd': linux_cmd,
+                'substs': [ {'replace':'DEV-STUB', 'key':'cmd', 'val_by_func':'vpp_sw_if_index_to_tap', 'arg_by_key':cache_key} ]
+                }
+            cmd['revert'] = {}
+            cmd['revert']['func']    = "exec"
+            cmd['revert']['module']  = "fwutils"
+            cmd['revert']['descr']   = f"delete iptable rule to set MSS {str(mss)} on loopback interface {addr}"
+            cmd['revert']['params']  = {
+                'cmd': linux_revert_cmd,
+                'substs': [ {'replace':'DEV-STUB', 'key':'cmd', 'val_by_func':'vpp_sw_if_index_to_tap', 'arg_by_key':cache_key} ]
+                }
+            cmd_list.append(cmd)
+
     if bring_up:
         set_loopback_ip_and_bring_up(cmd_list, addr, cache_key, internal)
 
@@ -1920,14 +1946,15 @@ def add_tunnel(params):
             }
             add_frr_cmds = fwglobals.g.router_api.frr.translate_bgp_neighbor_to_frr_commands(neighbor)
 
-            revert_cmds = ['router bgp', f'no neighbor {remote_loop0_ip}']
+            local_asn = fwglobals.g.router_cfg.get_bgp().get('localAsn')
+            revert_cmds = [f'router bgp {local_asn}', f'no neighbor {remote_loop0_ip}']
             cmd = {}
             cmd['cmd'] = {}
             cmd['cmd']['func']      = "frr_vtysh_run"
             cmd['cmd']['module']    = "fwutils"
             cmd['cmd']['descr']     = "add remote ip %s as bgp neighbor" % remote_loop0_ip
             cmd['cmd']['params']    = {
-                'commands': ['router bgp'] + add_frr_cmds,
+                'commands': [f'router bgp {local_asn}'] + add_frr_cmds,
                 'on_error_commands': revert_cmds,
             }
             cmd['revert'] = {}

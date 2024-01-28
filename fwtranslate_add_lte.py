@@ -34,17 +34,7 @@ def add_lte(params):
 
     primary_slot = params.get('primarySlot')
 
-    automatic_switchover = params.get('automaticSwitchover')
-    try_primary_after= params.get('tryPrimaryAfter')
-
-    slots = params.get('slots', {})
-
-    primary_slot_conf = slots.get(primary_slot)
-    apn = primary_slot_conf.get('apn')
-    user = primary_slot_conf.get('user')
-    password = primary_slot_conf.get('password')
-    auth = primary_slot_conf.get('auth')
-    pin = primary_slot_conf.get('pin')
+    is_switchover_enabled = params.get('automaticSwitchover', False)
 
     cmd = {}
     cmd['cmd'] = {}
@@ -76,8 +66,33 @@ def add_lte(params):
     cmd['cmd']['object'] = "fwglobals.g.modems"
     cmd['cmd']['params'] = {
                             'dev_id': dev_id,
-                            'func': 'validate_sim',
-                            'args': { 'pin': pin }
+                            'func': 'set_config',
+                            'args': { 'params': params },
+    }
+    cmd['cmd']['descr']  = f"set slots config in modem object for {dev_id}"
+    cmd_list.append(cmd)
+
+    # Set the requested slot if switchover is disabled
+    if not is_switchover_enabled:
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']   = "call"
+        cmd['cmd']['object'] = "fwglobals.g.modems"
+        cmd['cmd']['params'] = {
+                                'dev_id': dev_id,
+                                'func': 'set_slot',
+                                'args': { 'slot': primary_slot },
+        }
+        cmd['cmd']['descr']  = f"set {primary_slot} as primary slot for {dev_id}"
+        cmd_list.append(cmd)
+
+    cmd = {}
+    cmd['cmd'] = {}
+    cmd['cmd']['func']   = "call"
+    cmd['cmd']['object'] = "fwglobals.g.modems"
+    cmd['cmd']['params'] = {
+                            'dev_id': dev_id,
+                            'func': 'validate_sim'
     }
     cmd['cmd']['descr']  = f"validate SIM card for {dev_id}"
     cmd_list.append(cmd)
@@ -89,13 +104,6 @@ def add_lte(params):
     cmd['cmd']['params'] = {
                             'dev_id': dev_id,
                             'func': 'connect',
-                            'args': {
-                                'apn': apn,
-                                'user': user,
-                                'password': password,
-                                'auth': auth,
-                                'pin': pin,
-                            }
     }
     cmd['cmd']['descr'] = "Connect LTE to the cellular provider"
     cmd['revert'] = {}

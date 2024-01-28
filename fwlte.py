@@ -431,7 +431,7 @@ class FwLinuxModem(FwObject):
 
         return self.ip, self.gateway, self.dns_servers
 
-    def _on_after_reset(self):
+    def _ensure_reset_process(self):
         self.modem_manager_id = None # modem manager gives another id after reset
 
         # In the reset process, the LTE interface (wwan) is deleted from Linux, and then comes back up.
@@ -465,7 +465,7 @@ class FwLinuxModem(FwObject):
             else:
                 raise e
 
-        self._on_after_reset()
+        self._ensure_reset_process()
 
     def _get_modem_manager_data(self):
         modem_data = self._mmcli_modem_exec()
@@ -807,7 +807,7 @@ class FwLinuxModem(FwObject):
             #
             # Note: Telit cards reset automatically after the switch, so we only need to call after-reset functionality
             if 'Telit' in self.vendor:
-                self._on_after_reset()
+                self._ensure_reset_process()
             else:
                 self.reset()
 
@@ -941,8 +941,24 @@ class FwModem(FwLinuxModem):
         self.switchover_interval = 60 * 10 #  10 minutes
         self.last_switchover_time = None
 
+        self.config = {}
+
         usb_device = self._dev_id_to_usb_device()
         FwLinuxModem.__init__(self, usb_device)
+
+    def set_config(self, params):
+        self.config = params
+
+    def _get_active_conf(self):
+        primary_slot = self.config.get('primarySlot')
+        slots = self.config.get('slots')
+
+        if int(primary_slot) != self.active_slot:
+            conf = slots.get(str(self.active_slot))
+        else:
+            conf = slots.get(primary_slot)
+
+        return conf
 
     def _dev_id_to_usb_device(self):
         try:
@@ -981,7 +997,13 @@ class FwModem(FwLinuxModem):
 
             self.add_del_traffic_control(is_add=True)
 
-    def connect(self, apn=None, user=None, password=None, auth=None, pin=None):
+    def connect(self):
+        conf = self._get_active_conf()
+        apn = conf.get('apn')
+        user = conf.get('user')
+        password = conf.get('password')
+        auth = conf.get('auth')
+
         # To avoid wan failover monitor and lte watchdog at this time
         self.state = MODEM_STATES.CONNECTING
 
@@ -1050,11 +1072,25 @@ class FwModem(FwLinuxModem):
         except subprocess.CalledProcessError as e:
             return (False, str(e))
 
-    def _handle_operation_with_reset(self, func_with_reset):
+    def _handle_reset_process(self, reset_func=None, *reset_func_args, **reset_func_kwargs):
         '''
-        The function resets the modem while handling the consequences created by the reset in Linux.
+        When performing a modem reset operation, it is important to remember that the interface will be deleted from Linux.
+        This means that any settings added to the interface by the agent, such as TC, routing, Netplan set-name, and others will also be deleted.
+        To avoid any issues, we must perform the reset in a controlled manner.
+        Firstly, we remove all settings from the interface, then we proceed with the reset,
+        and finally, we return the settings to their original state.
+
+        There are certain commands that can be used to configure the modem, which can cause an automatic reset.
+        For instance, on Telit cards, changing the active slot or mode from QMI to MBIM can trigger an automatic reset.
+        Even in such scenarios, we must take care of removing the interface settings as mentioned earlier.
+        Therefore, you can pass a function that triggers the auto-reset along with its parameters to this function.
+        Our function removes the settings before executing the passed function and then returns the settings.
         '''
         try:
+            if self.state == MODEM_STATES.RESETTING:
+                self.log.debug('reset(): modem is already in reset process')
+                return
+
             self.state = MODEM_STATES.RESETTING
 
             recreate_tc_filters = False
@@ -1072,7 +1108,11 @@ class FwModem(FwLinuxModem):
                     self.log.error('reset: failed to remove traffic control. Continue to reset...')
 
             # do the reset
-            func_with_reset()
+            if reset_func:
+                reset_func(*reset_func_args, **reset_func_kwargs)
+                self._ensure_reset_process() # verify the automatic-reset process.
+            else:
+                FwLinuxModem.reset(self)
 
             # To re-apply set-name for LTE interface we have to call netplan apply here
             fwutils.netplan_apply("reset_modem")
@@ -1091,38 +1131,7 @@ class FwModem(FwLinuxModem):
         '''
         The function resets the modem while handling the consequences created by the reset in Linux.
         '''
-        self._handle_operation_with_reset(lambda: FwLinuxModem.reset(self))
-        # recreate_tc_filters = False
-        # if fw_os_utils.vpp_does_run() and fwutils.is_interface_assigned_to_vpp(self.dev_id):
-        #     recreate_tc_filters = True
-
-        # try:
-        #     self.state = MODEM_STATES.RESETTING
-        #     self.log.debug('reset(): reset starting')
-
-        #     if recreate_tc_filters:
-        #         self.log.debug('reset(): removing TC configuration')
-        #         try:
-        #             self.add_del_traffic_control(is_add=False)
-        #         except Exception as e:
-        #             # Forgive a failure in TC removal here, as it will prevent code to from resetting the modem.
-        #             self.log.error('reset: failed to remove traffic control. Continue to reset...')
-
-        #     # do the reset
-        #     FwLinuxModem.reset(self)
-
-        #     # To re-apply set-name for LTE interface we have to call netplan apply here
-        #     fwutils.netplan_apply("reset_modem")
-
-        #     if recreate_tc_filters:
-        #         self.log.debug('reset(): applying TC configuration')
-        #         self.add_del_traffic_control(is_add=True)
-
-        #     self.log.debug('reset(): reset finished')
-        # finally:
-        #     self.state = MODEM_STATES.IDLE
-        #     # clear wrong PIN cache on reset
-        #     self._set_db_entry('wrong_pin', None)
+        self._handle_reset_process()
 
     def get_lte_info(self, data=None):
         lte_info = {
@@ -1495,13 +1504,10 @@ class FwModem(FwLinuxModem):
         if self.is_connecting_or_resetting():
             return
 
-        # Do not execute switchover functionality at least one minute from agent initialization
-        # in order to give all threads to take effect (lte wathcodg, wan monitoring)
-        #
-        if (round(time.time()) - self.initialization_time) <= 60:
+        is_switchover_enabled = params.get('automaticSwitchover')
+        if not is_switchover_enabled:
             return
 
-        is_switchover_enabled = params.get('automaticSwitchover')
         primary_slot          = params.get('primarySlot')
         try_primary_after     = params.get('tryPrimaryAfter')
 
@@ -1509,20 +1515,25 @@ class FwModem(FwLinuxModem):
 
         current_slot_is_primary = str(self.active_slot) == primary_slot
 
-        if not is_switchover_enabled:
-            if str(self.active_slot) == primary_slot:
+        current_time = round(time.time())
+
+        # Special logic for the first 10 minutes from agent initialization
+        #
+        if (current_time - self.initialization_time) <= self.switchover_interval:
+            # Do not try to switch if current slot has connectivity in order to speed agent startup
+            #
+            if has_internet:
                 return
 
-            # if user disabled now the switchover and secondary is the active,
-            # switch to primary, regardless of LTE connectivity
+            # If no connectivity, do not execute switchover functionality at least 2 minutes from initialization
             #
-            self._do_switchover(primary_slot, 'Switchover disabled')
-            return
+            if (current_time - self.initialization_time) <= 60 * 2:
+                return
 
         # Do not execute switchover functionality if slot was switched less than 10 minute ago.
         # Wait a little for the full impact of the last switch before proceeding with the next operation.
         #
-        if self.last_switchover_time and (round(time.time()) - self.last_switchover_time) <= self.switchover_interval:
+        if self.last_switchover_time and (current_time - self.last_switchover_time) <= self.switchover_interval:
             return
 
         if has_internet:
@@ -1543,7 +1554,7 @@ class FwModem(FwLinuxModem):
 
             # User prefers the primary slot. Trying to go back to it after designated time.
             #
-            elapsed_time = round(time.time()) - self.last_switchover_time
+            elapsed_time = current_time - self.last_switchover_time
             if elapsed_time >= int(try_primary_after):
                 self._do_switchover(primary_slot, 'Trying primary again')
                 return
@@ -1630,43 +1641,41 @@ class FwModem(FwLinuxModem):
         if self.mode == 'QMI':
             return (False, "Unsupported modem mode (QMI)")
 
-    def set_slot(self, slot, switchover_overriding=False, set_switchover_time=False):
+    def set_slot(self, slot, set_switchover_time=False):
         try:
-            self.state = MODEM_STATES.RESETTING
-
             data = self._get_modem_manager_data()
             generic = data.get('generic', {})
-
-            if switchover_overriding and self.last_switchover_time:
-                slot = self.active_slot
 
             if int(slot) == self.active_slot:
                 return
 
-            if len(generic.get('sim-slots', [])) > 0: # modem manager detected dual sim
-                # switching sim slot, triggers reset modem automatically, so we need to run our after-reset related code
-                self._handle_operation_with_reset(lambda: self._mmcli_modem_exec(f'--set-primary-sim-slot={slot}', json_format=False))
-            else:
-                try:
-                    if 'Quectel' in self.vendor:
-                        self._run_at_command(f'AT+QDSIM={int(slot) - 1}') # modem uses 0,1
-                        self.reset()
-                    elif 'Sierra' in self.vendor:
-                        self._run_at_command(f'AT!UIMS={int(slot) - 1}') # modem uses 0,1
-                        self.reset()
-                    elif 'Telit' in self.vendor:
-                        self._run_at_command(f'AT#SIMDET={int(slot) - 1}') # modem uses 0,1
-                        # TODO: Check if need to reset or they are doing reset automatically?
-                except Exception as e:
-                    self.log.error(f'set_slot({slot}) failed: {str(e)}')
-                    raise e
+            try:
+                if 'Quectel' in self.vendor:
+                    self._run_at_command(f'AT+QDSIM={int(slot) - 1}') # modem uses 0,1
+                    self.reset()
+                elif 'Sierra' in self.vendor:
+                    self._run_at_command(f'AT!UIMS={int(slot) - 1}') # modem uses 0,1
+                    self.reset()
+                elif 'Telit' in self.vendor:
+                    self._run_at_command(f'AT#SIMDET={int(slot) - 1}') # modem uses 0,1
+                    self.reset()
+                elif len(generic.get('sim-slots', [])) > 0:
+                    # modem manager detected dual sim
+                    self._handle_reset_process(self._mmcli_modem_exec, '--set-primary-sim-slot={slot}', json_format=False)
+                else:
+                    raise Exception('Dual SIM on this card is not currently supported')
+            except Exception as e:
+                self.log.error(f'set_slot({slot}) failed: {str(e)}')
+                raise e
         finally:
             self.state = MODEM_STATES.IDLE
 
         if set_switchover_time:
             self.last_switchover_time = round(time.time())
 
-    def validate_sim(self, pin):
+    def validate_sim(self):
+        pin = self._get_active_conf().get('pin')
+
         pin_state = self.get_active_sim_pin_state().get('pin1_status', 'disabled')
         # pin state can be: disabled, sim-missing, blocked, enabled-verified, enabled-not-verified.
 
