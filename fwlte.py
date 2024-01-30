@@ -979,8 +979,11 @@ class FwModem(FwLinuxModem):
         need_to_recreate = False
         for device in devices:
             try:
-                output = subprocess.check_output(f'tc -j filter show dev {device} root', shell=True).decode().strip()
-                if not output or output == '[]':
+                output = subprocess.check_output(f'tc filter show dev {device} root | grep -c parent', shell=True).decode().strip()
+                # "tc filter show" output cannot be reliably validated using the -j flag
+                # as the JSON format is invalid.
+                # The only valid value we check for is the existence of the word "parent" three times, checked using "grep".
+                if not output or output != '3':
                     need_to_recreate = True
                     break
             except Exception as e:
@@ -1498,6 +1501,7 @@ class FwModem(FwLinuxModem):
     def _do_switchover(self, slot, reason):
         self.log.debug(f'_do_switchover({self.dev_id}): Switching to slot {slot}. {reason}')
         self.set_slot(slot=slot, set_switchover_time=True)
+        fwglobals.g.system_api.lte_reconnect_interval.reset()
         self.log.debug(f'_do_switchover({self.dev_id}): Switched to slot {slot}. {reason}')
 
     def _check_switchover(self, params):
@@ -1549,7 +1553,7 @@ class FwModem(FwLinuxModem):
             # If we don't know the last time (might have happened due to agent restart), do the switch now.
             #
             if not self.last_switchover_time:
-                self._do_switchover(primary_slot, 'No last switch time')
+                self._do_switchover(primary_slot, 'No last switch time. Trying the primary')
                 return
 
             # User prefers the primary slot. Trying to go back to it after designated time.
@@ -1597,7 +1601,7 @@ class FwModem(FwLinuxModem):
                             arp_entries={str(arp_entries)}. adding now')
                     self.set_arp_entry(is_add=True, gw=gw)
 
-                # ensure traffic control settings are configured
+            # ensure traffic control settings are configured
             self.ensure_tc_config()
 
         return False
@@ -1632,6 +1636,10 @@ class FwModem(FwLinuxModem):
                         dnsDomains=None,
                         mtu=mtu
                     )
+
+            # initialize STUN in order to speed up new STUn detection and tunnel reconstruction
+            ip_no_mask = modem_addr.split('/')[0]
+            fwglobals.g.stun_wrapper.initialize_addr(self.dev_id, addr=ip_no_mask, gateway=new_gw)
         else:
             self.configure_interface(metric)
 

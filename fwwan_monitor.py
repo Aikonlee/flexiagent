@@ -201,6 +201,11 @@ class FwWanMonitor(FwObject):
             else:
                 self.log.debug("Start WAN Monitoring on '%s'" % (str(route)))
 
+            # if user changed the servers, remove results from old servers
+            for server in dict(route.probes):
+                if not server in servers:
+                    del route.probes[server]
+
             # Finally store the route into cache.
             #
             self.routes[route.dev_id] = route

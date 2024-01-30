@@ -47,19 +47,6 @@ def add_lte(params):
     cmd['cmd']['descr']  = f"validate modem for {dev_id}"
     cmd_list.append(cmd)
 
-    # here we need to validate if the primary sim is selected
-    cmd = {}
-    cmd['cmd'] = {}
-    cmd['cmd']['func']   = "call"
-    cmd['cmd']['object'] = "fwglobals.g.modems"
-    cmd['cmd']['params'] = {
-                            'dev_id': dev_id,
-                            'func': 'set_slot',
-                            'args': { 'slot': primary_slot, 'switchover_overriding': True},
-    }
-    cmd['cmd']['descr']  = f"set {primary_slot} as primary slot for {dev_id}"
-    cmd_list.append(cmd)
-
     cmd = {}
     cmd['cmd'] = {}
     cmd['cmd']['func']   = "call"

@@ -4447,6 +4447,10 @@ class DYNAMIC_INTERVAL():
             self.current  = self.default
             self.failures = 0
 
+    def reset(self):
+        self.current  = self.default
+        self.failures = 0
+
 def release_bridge_id(object_id, type):
     router_api_db = fwglobals.g.db['router_api']
     bridges_db = router_api_db[type]
