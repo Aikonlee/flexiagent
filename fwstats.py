@@ -83,7 +83,8 @@ class FwStatistics(FwObject):
             'vrrp':                 {},
             'bgp':                  {},
             'alerts':               {},
-            'alerts_hash':          ''
+            'alerts_hash':          '',
+            'wan_monitoring':       {},
         }
 
     def __enter__(self):
@@ -253,7 +254,8 @@ class FwStatistics(FwObject):
                 'vrrp': stats['vrrp'],
                 'bgp': stats['bgp'],
                 'alerts': fwglobals.g.notifications.calculate_alerts(stats['tunnel_stats'], system_health),
-                'alerts_hash': fwglobals.g.notifications.get_alerts_hash()
+                'alerts_hash': fwglobals.g.notifications.get_alerts_hash(),
+                'wan_monitoring': fwglobals.g.wan_monitor.get_stats(),
             })
 
     def _get_system_health(self):
@@ -332,7 +334,8 @@ class FwStatistics(FwObject):
                 'ikev2': ikev2_certificate_expiration,
                 'reconfig': reconfig,
                 'alerts': fwglobals.g.notifications.alerts,
-                'alerts_hash': fwglobals.g.notifications.get_alerts_hash()
+                'alerts_hash': fwglobals.g.notifications.get_alerts_hash(),
+                'wan_monitoring': fwglobals.g.wan_monitor.get_stats()
             }
             res_update_list.append(info)
         else:
@@ -343,6 +346,7 @@ class FwStatistics(FwObject):
             res_update_list[-1]['application_stats'] = apps_stats
             res_update_list[-1]['health'] = self._get_system_health()
             res_update_list[-1]['ikev2'] = ikev2_certificate_expiration
+            res_update_list[-1]['wan_monitoring'] = fwglobals.g.wan_monitor.get_stats()
         return res_update_list
 
     def get_device_info(self, cached=True, job_ids=None, tunnel_ids=None):

@@ -122,6 +122,14 @@ class FwWanMonitor(FwObject):
             self.thread_wan_monitor = None
         super().finalize()
 
+    def get_stats(self):
+        res = {}
+        for route in self.routes:
+            dev_id = self.routes[route].dev_id
+            stats = self.routes[route].stats
+            res[dev_id] = stats
+        return res
+
     def wan_monitor_thread_func(self, ticks):
         routes = self._get_routes()
         for r in routes:
