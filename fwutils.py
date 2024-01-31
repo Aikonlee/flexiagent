@@ -44,6 +44,7 @@ import yaml
 from netaddr import IPAddress, IPNetwork
 
 import fw_os_utils
+import fwdhcp_server
 import fwglobals
 import fwlte
 import fwnetplan
@@ -1680,6 +1681,8 @@ def stop_vpp():
     if not restored_files:
         netplan_apply('stop_vpp')
 
+    fwdhcp_server.restore_config_safe()
+
     call_applications_hook('on_router_is_stopped')
 
     with FwIKEv2() as ike:
@@ -1734,7 +1737,7 @@ def reset_router_cfg():
     frr_clean_files()
     reset_router_api_db_sa_id() # sa_id-s are used in translations of router configuration, so clean them too.
     reset_router_api_db(enforce=True)
-    fwglobals.g.dhcp.restore_config()
+    fwglobals.g.dhcp_server.restore_config()
     reset_device_config_signature("empty_router_cfg")
 
 def reset_system_cfg(reset_lte_db=True):

@@ -46,7 +46,7 @@ def add_dhcp_config(params):
     cmd = {}
     cmd['cmd'] = {}
     cmd['cmd']['func']      = "add"
-    cmd['cmd']['object']    = "fwglobals.g.dhcp"
+    cmd['cmd']['object']    = "fwglobals.g.dhcp_server"
     cmd['cmd']['descr']     = "add interface to dhcp config file"
     cmd['cmd']['params']    = {
         'dev_id': dev_id,
@@ -60,7 +60,7 @@ def add_dhcp_config(params):
     }
     cmd['revert'] = {}
     cmd['revert']['func']   = "remove"
-    cmd['revert']['object'] = "fwglobals.g.dhcp"
+    cmd['revert']['object'] = "fwglobals.g.dhcp_server"
     cmd['revert']['descr']  = "remove interface from dhcp config file"
     cmd['revert']['filter'] = 'must'   # When 'remove-XXX' commands are generated out of the 'add-XXX' commands, run this command even if vpp doesn't run
     cmd['revert']['params'] = {

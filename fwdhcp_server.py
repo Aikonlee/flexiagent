@@ -4,7 +4,7 @@
 # flexiWAN SD-WAN software - flexiEdge, flexiManage.
 # For more information go to https://flexiwan.com
 #
-# Copyright (C) 2024  flexiWAN Ltd.
+# Copyright (C) 2024 flexiWAN Ltd.
 #
 # This program is free software: you can redistribute it and/or modify it under
 # the terms of the GNU Affero General Public License as published by the Free
@@ -29,14 +29,67 @@ import subprocess
 from netaddr import IPNetwork
 
 import fwglobals
+import fwutils
 
 from fwobject import FwObject
 
-class FwDhcp(FwObject):
+class FwDhcpServer(FwObject):
     """This is object that encapsulates configuration of DHCP Server.
     """
     def __init__(self):
         FwObject.__init__(self)
+        self.config = None
+
+        self.default_config = {
+            'Dhcp4': {
+                'lease-database': {
+                    'type': 'memfile',
+                    'persist': True,
+                    'name': fwglobals.g.KEA_DHCP_LEASE_DB_FILE,
+                    'lfc-interval': 3600
+                },
+                'interfaces-config': {
+                    'interfaces': [ ],
+                    'dhcp-socket-type': 'raw'
+                },
+                'control-socket': {
+                    'socket-type': 'unix',
+                    'socket-name': '/tmp/kea-dhcp4-ctrl.sock'
+                },
+                'subnet4': [],
+                'loggers': [{
+                    "name": "kea-dhcp4",
+                    "output_options": [{
+                        "output": fwglobals.g.DHCP_LOG_FILE,
+                        "maxsize": 10240000,
+                        "maxver": 1
+                    }],
+                    "severity": "DEBUG",
+                    "debuglevel": 0
+                }],
+                'expired-leases-processing': {
+                    'reclaim-timer-wait-time': 10,
+                    'flush-reclaimed-timer-wait-time': 25,
+                    'hold-reclaimed-time': 3600,
+                    'max-reclaim-leases': 100,
+                    'max-reclaim-time': 250,
+                    'unwarned-reclaim-cycles': 5
+                },
+                'renew-timer': 900,
+                'rebind-timer': 1800,
+                'valid-lifetime': 3600,
+            }
+        }
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        # The three arguments to `__exit__` describe the exception
+        # caused the `with` statement execution to fail. If the `with`
+        # statement finishes without an exception being raised, these
+        # arguments will be `None`.
+        return
 
     def start(self):
         cmd = 'systemctl start kea-dhcp4-server'
@@ -53,39 +106,49 @@ class FwDhcp(FwObject):
         self.log.debug(cmd)
         subprocess.check_call(cmd, shell=True)
 
-    def _read_config_file(self):
-        config = {}
-        with open(fwglobals.g.KEA_DHCP_CONFIG_FILE, 'r') as json_file:
-            config = json.load(json_file)
-        return config
-
-    def _validate_config(self, config):
+    def _validate_config(self):
         with open(fwglobals.g.KEA_DHCP_CONFIG_FILE_TMP, 'w+') as f:
-            json.dump(config, f, indent=2)
+            json.dump(self.config, f, indent=2)
 
         try:
             subprocess.check_output(f'kea-dhcp4 -t {fwglobals.g.KEA_DHCP_CONFIG_FILE_TMP}',  stderr=subprocess.STDOUT, shell=True)
-        except Exception as e:
+        except subprocess.CalledProcessError as e:
             err = str(e.output.decode().strip())
             self.log.error(f"_validate_config(): {err}")
             raise Exception(err)
+        except Exception as e:
+            self.log.error(f"_validate_config(): {str(e)}")
+            raise e
 
-    def _write_config_file(self, config, validate=True):
+    def _write_config_file(self, validate=True):
         if validate:
-            self._validate_config(config)
+            self._validate_config()
 
         with open(fwglobals.g.KEA_DHCP_CONFIG_FILE, 'w') as f:
-            json.dump(config, f, indent=2)
+            json.dump(self.config, f, indent=2)
 
-    def backup_config(self):
+    def reset_config(self, assigned_linux_interfaces):
         try:
+            # stop DHCP server service with Linux config on start router
             self.stop()
 
             if not os.path.exists(fwglobals.g.KEA_DHCP_CONFIG_FILE_BACKUP):
                 shutil.copyfile(fwglobals.g.KEA_DHCP_CONFIG_FILE, fwglobals.g.KEA_DHCP_CONFIG_FILE_BACKUP)
-                open(fwglobals.g.KEA_DHCP_CONFIG_FILE, 'w').close()
+
+            # keep the original Linux config but remove the assigned interface related config
+            self.load_config_from_file()
+
+            # remove assigned interfaces from the file.
+            # if user configured "*" in Linux config file, don't touch it
+            int_configs = self.config['Dhcp4']['interfaces-config']['interfaces']
+            if not '*' in int_configs:
+                for ifc in assigned_linux_interfaces:
+                    if ifc in int_configs:
+                        int_configs.remove(ifc)
+
+            self._write_config_file()
         except Exception as e:
-            self.log.error("backup_config: %s" % str(e))
+            self.log.error(f"reset_config: {str(e)}")
 
     def restore_config(self):
         try:
@@ -93,28 +156,31 @@ class FwDhcp(FwObject):
                 shutil.copyfile(fwglobals.g.KEA_DHCP_CONFIG_FILE_BACKUP, fwglobals.g.KEA_DHCP_CONFIG_FILE)
                 os.remove(fwglobals.g.KEA_DHCP_CONFIG_FILE_BACKUP)
 
+            # restart DHCP server service with Linux config
             self.restart()
-
         except Exception as e:
-            self.log.error("restore_config: %s" % str(e))
+            self.log.error(f"restore_config: {str(e)}")
 
-    def initialize_config(self):
-        config = {}
-        config['Dhcp4'] = {
-            'lease-database': {
-                'type': 'memfile',
-                'persist': True,
-                'name': fwglobals.g.KEA_DHCP_LEASE_DB_FILE
-            },
-            'interfaces-config': {
-                'interfaces': [ "*" ] # all
-            },
-            'subnet4': []
-        }
+    def load_config_from_file(self):
+        try:
+            with open(fwglobals.g.KEA_DHCP_CONFIG_FILE, 'r') as json_file:
+                self.config = json.load(json_file)
 
-        self._write_config_file(config)
+            # keep some Linux config or set our default
+            self.config.setdefault('Dhcp4', {})
+            self.config['Dhcp4'].setdefault('lease-database', self.default_config['Dhcp4']['lease-database'])
+            self.config['Dhcp4'].setdefault('loggers', self.default_config['Dhcp4']['loggers'])
+            self.config['Dhcp4'].setdefault('interfaces-config', self.default_config['Dhcp4']['interfaces-config'])
+            self.config['Dhcp4'].setdefault('subnet4', self.default_config['Dhcp4']['subnet4'])
+        except ValueError:
+            # Kea's original (with examples) file may not be a valid JSON,
+            # so we use the default config if parsing fails.
+            self.config = dict(self.default_config)
+        except Exception as e:
+            self.log.error(f"load_config_from_file: {str(e)}")
+            raise e
 
-    def _build_options(self, options, ifc_ip, dns):
+    def _build_config_options(self, options, ifc_ip, dns):
         options_conf = []
         router_option = None
 
@@ -138,7 +204,7 @@ class FwDhcp(FwObject):
 
         return options_conf, router_option
 
-    def _build_reservations(self, static_assign):
+    def _build_config_reservations(self, static_assign):
         reservations_conf = []
         for static in static_assign:
             reservation_conf = {
@@ -162,15 +228,15 @@ class FwDhcp(FwObject):
         """
         interfaces = fwglobals.g.router_cfg.get_interfaces(dev_id=dev_id)
         if not interfaces:
-            return (False, "add: %s was not found" % (dev_id))
+            return (False, f"add: {dev_id} was not found")
 
         address = IPNetwork(interfaces[0]['addr'])
         ifc_ip = str(address.ip)
         network = str(address.network)
         prefixlen = str(address.prefixlen)
 
-        options_conf, routers_option = self._build_options(options, ifc_ip, dns)
-        reservations_conf            = self._build_reservations(static_assign)
+        options_conf, routers_option = self._build_config_options(options, ifc_ip, dns)
+        reservations_conf            = self._build_config_reservations(static_assign)
 
         subnet_config = {
             'subnet': f'{network}/{prefixlen}',
@@ -182,12 +248,24 @@ class FwDhcp(FwObject):
         if default_lease_time:
             subnet_config['valid-lifetime'] = default_lease_time
         if max_lease_time:
-            subnet_config.update['max-valid-lifetime'] = max_lease_time
+            subnet_config['max-valid-lifetime'] = max_lease_time
+
+        # remove current config for the subnet if exists
+        for subnet in list(self.config['Dhcp4']['subnet4']):
+            if subnet['subnet'] == f'{network}/{prefixlen}':
+                self.config['Dhcp4']['subnet4'].remove(subnet)
+
+        self.config['Dhcp4']['subnet4'].append(subnet_config)
+
+        # add interface to the listen interfaces
+        int_configs = self.config['Dhcp4']['interfaces-config']['interfaces']
+        if not '*' in int_configs:
+            tap_name = fwutils.dev_id_to_tap(dev_id)
+            if not tap_name in int_configs:
+                int_configs.append(tap_name)
 
         # validate and write
-        config = self._read_config_file()
-        config['Dhcp4']['subnet4'].append(subnet_config)
-        self._write_config_file(config)
+        self._write_config_file()
 
         # Update persistent cache with DHCPD interface
         #
@@ -198,20 +276,25 @@ class FwDhcp(FwObject):
     def remove(self, dev_id):
         interfaces = fwglobals.g.router_cfg.get_interfaces(dev_id=dev_id)
         if not interfaces:
-            return (False, "remove: %s was not found" % (dev_id))
+            return (True, f"{dev_id} was not found")
 
         address = IPNetwork(interfaces[0]['addr'])
         network = str(address.network)
         prefixlen = str(address.prefixlen)
 
-        config = dict(self._read_config_file())
-
-        for subnet in list(config['Dhcp4']['subnet4']):
+        for subnet in list(self.config['Dhcp4']['subnet4']):
             if subnet['subnet'] == f'{network}/{prefixlen}':
-                config['Dhcp4']['subnet4'].remove(subnet)
+                self.config['Dhcp4']['subnet4'].remove(subnet)
                 break
 
-        self._write_config_file(config)
+        # add interface to the listen interfaces
+        int_configs = self.config['Dhcp4']['interfaces-config']['interfaces']
+        if not '*' in int_configs:
+            tap_name = fwutils.dev_id_to_tap(dev_id)
+            if tap_name in int_configs:
+                int_configs.remove(tap_name)
+
+        self._write_config_file()
 
         router_api_db = fwglobals.g.db['router_api'] # SqlDict can't handle in-memory modifications, so we have to replace whole top level dict
         if dev_id in router_api_db['dhcpd']['interfaces']:
@@ -248,15 +331,25 @@ class FwDhcp(FwObject):
                 continue
 
             if exclude_ip == range_start_ip:
-                ranges[-1][0] = (exclude_ip + 1)
+                ranges[-1][0] = exclude_ip + 1
                 continue
 
             if exclude_ip == range_end_ip:
-                ranges[-1][1] = (exclude_ip - 1)
+                ranges[-1][1] = exclude_ip - 1
                 continue
 
-            ranges[-1][1] = (exclude_ip - 1)
+            ranges[-1][1] = exclude_ip - 1
             ranges.append([exclude_ip + 1, range_end_ip])
 
         ranges = list(map(lambda range_arr: { 'pool': f'{range_arr[0]}-{range_arr[1]}' }, ranges))
         return ranges
+
+def restore_config_safe():
+    '''This function calls a function within dhcp_server even if the agent object is not initialized
+    '''
+    # when calling this function from fwdump, there is no "g" in fwglobals
+    if hasattr(fwglobals.g, 'dhcp_server'):
+        return fwglobals.g.dhcp_server.restore_config()
+
+    with FwDhcpServer() as dhcp_server:
+        return dhcp_server.restore_config()
