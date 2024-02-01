@@ -715,9 +715,9 @@ class FwCfgRequestHandler(FwObject):
             out_requests = [request]
         else:  # aggregated request
             inp_requests = request['params']['requests']
-            for _request in inp_requests:
-                if _should_be_stripped(_request, inp_requests):
-                    self.log.debug("_strip_noop_request: embedded request has no impact: %s" % json.dumps(request))
+            for idx, _request in enumerate(inp_requests):
+                if _should_be_stripped(_request, inp_requests[:idx]):
+                    self.log.debug("_strip_noop_request: embedded request has no impact: %s" % json.dumps(_request))
                 else:
                     out_requests.append(_request)
             if not out_requests:
