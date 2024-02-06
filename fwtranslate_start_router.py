@@ -29,6 +29,7 @@ import fwikev2
 import fwutils
 import fwlte
 import fw_nat_command_helpers
+import fwtranslate_add_interface
 
 # start_router
 # --------------------------------------
@@ -342,6 +343,9 @@ def start_router(params=None):
     cmd['cmd']['object']  = "fwglobals.g.router_api"
     cmd['cmd']['descr']   = "FWROUTER_API::_on_apply_router_config()"
     cmd_list.append(cmd)
+
+    # After VPP started, setup device logical interface
+    cmd_list.extend(fwtranslate_add_interface.add_device_logical_interface())
 
     # Finalize some stuff after VPP start / before VPP stops.
     cmd = {}

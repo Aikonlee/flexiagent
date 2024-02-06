@@ -29,6 +29,10 @@ import fwutils
 import fwwifi
 import fw_nat_command_helpers
 import fwqos
+import fwtranslate_add_tunnel
+import ipaddress
+
+DEVICE_LOGICAL_INTERFACE_CACHE_KEY = 'device_logical_interface'
 
 # add_interface
 # --------------------------------------
@@ -736,6 +740,99 @@ modify_interface_supported_params = {
         'rx' : None
     }
 }
+
+
+def setup_device_logical_interface (ip_address, cmd_list):
+    # Create loopback interface to be used as device logical interface
+    cmd = {}
+    cmd['cmd'] = {}
+    cmd['cmd']['descr']  = "Create NAT loopback interface"
+    cmd['cmd']['func']   = "call_vpp_api"
+    cmd['cmd']['object'] = "fwglobals.g.router_api.vpp_api"
+    cmd['cmd']['params'] = {
+        'api':  "create_loopback_instance",
+        'args': {
+            'is_specified'  : 1,
+            'user_instance' : fwglobals.g.DEVICE_LOGICAL_INTERFACE,
+        }
+    }
+    cmd['cmd']['cache_ret_val'] = ('sw_if_index', DEVICE_LOGICAL_INTERFACE_CACHE_KEY)
+
+    cmd['revert'] = {}
+    cmd['revert']['descr']  = "Delete NAT loopback interface"
+    cmd['revert']['func']   = 'call_vpp_api'
+    cmd['revert']['object'] = "fwglobals.g.router_api.vpp_api"
+    cmd['revert']['params'] = {
+        'api':  "delete_loopback",
+        'args': {
+            'substs': [
+                {
+                    'add_param':'sw_if_index',
+                    'val_by_key': DEVICE_LOGICAL_INTERFACE_CACHE_KEY
+                }
+            ]
+        },
+    }
+    cmd_list.append(cmd)
+    fwtranslate_add_tunnel.set_loopback_ip_and_bring_up(cmd_list, ip_address,
+                                                        DEVICE_LOGICAL_INTERFACE_CACHE_KEY)
+
+
+def setup_device_logical_interface_route(ip, cmd_list):
+    # Add logical IP to the device network
+    cmd = {}
+    cmd['cmd'] = {}
+    cmd['cmd']['func']   = "frr_vtysh_run"
+    cmd['cmd']['module'] = "fwutils"
+    cmd['cmd']['params'] = {
+        'commands': ["router ospf", f"network {ip} area 0"]
+    }
+    cmd['cmd']['descr']   = "add logical interface %s to ospf" % ip
+    cmd['revert'] = {}
+    cmd['revert']['func']   = "frr_vtysh_run"
+    cmd['revert']['module'] = "fwutils"
+    cmd['revert']['params'] = {
+        'commands': ["router ospf", f"no network {ip} area 0"],
+    }
+    cmd['revert']['descr']  = "remove logical interface %s from ospf" % ip
+    cmd_list.append(cmd)
+
+    bgp_config = fwglobals.g.router_cfg.get_bgp()
+    if bgp_config:
+        local_asn = bgp_config.get('localAsn')
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']   = "frr_vtysh_run"
+        cmd['cmd']['module'] = "fwutils"
+        cmd['cmd']['params'] = {
+            'commands': [f"router bgp {local_asn}",
+                         'address-family ipv4 unicast', f"network {ip}"]
+        }
+        cmd['cmd']['descr']   = "add logical interface %s to bgp" % ip
+        cmd['revert'] = {}
+        cmd['revert']['func']   = "frr_vtysh_run"
+        cmd['revert']['module'] = "fwutils"
+        cmd['revert']['params'] = {
+            'commands': [f"no router bgp {local_asn}",
+                         'address-family ipv4 unicast', f"network {ip}"]
+        }
+        cmd['revert']['descr']   = "remove logical interface %s from bgp" % ip
+        cmd_list.append(cmd)
+
+
+def add_device_logical_interface ():
+    cmd_list = []
+    if fwglobals.g.cfg.DEVICE_LOGICAL_INTERFACE_IP:
+        try:
+            ipaddress.ip_address(fwglobals.g.cfg.DEVICE_LOGICAL_INTERFACE_IP)
+        except ValueError as e:
+            fwglobals.log.warning('Invalid device logical IP address %s' % str(e))
+            return cmd_list
+        ip_address = fwglobals.g.cfg.DEVICE_LOGICAL_INTERFACE_IP + '/32'
+        setup_device_logical_interface (ip_address, cmd_list)
+        setup_device_logical_interface_route (ip_address, cmd_list)
+    return cmd_list
+
 
 def modify_interface(new_params, old_params):
     """

@@ -210,6 +210,7 @@ class Fwglobals(FwObject):
                 self.WAN_MONITOR_SERVERS               = agent_conf.get('monitor_wan',{}).get('servers', DEFAULT_WAN_MONITOR_SERVERS)
                 self.WAN_MONITOR_PROBE_TIMEOUT         = agent_conf.get('monitor_wan',{}).get('probe_timeout', DEFAULT_WAN_MONITOR_PROBE_TIMEOUT)
                 self.DAEMON_SOCKET_NAME  = agent_conf.get('daemon_socket',  DEFAULT_DAEMON_SOCKET_NAME)
+                self.DEVICE_LOGICAL_INTERFACE_IP = agent_conf.get('logical_interface_ip')
             except Exception as e:
                 if log:
                     log.excep("%s, set defaults" % str(e))
@@ -361,8 +362,9 @@ class Fwglobals(FwObject):
         self.WAN_FAILOVER_WND_SIZE         = 20         # 20 pings, every ping waits a second for response
         self.WAN_FAILOVER_THRESHOLD        = 12         # 60% of pings lost - enter the bad state, 60% of pings are OK - restore to good state
         self.WAN_FAILOVER_METRIC_WATERMARK = 2000000000 # Bad routes will have metric above 2000000000
-        self.LOOPBACK_ID_LAN_NAT          =  16383      # Loopback id in vpp is up to 16384, so we use this range for switch feature
-        self.LOOPBACK_ID_SWITCHES          = [16300, 16382] # Loopback id in vpp is up to 16384, so we use this range for switch feature
+        self.DEVICE_LOGICAL_INTERFACE     =  16383
+        self.LOOPBACK_ID_LAN_NAT          =  16382
+        self.LOOPBACK_ID_SWITCHES          = [16300, 16381] # Loopback id in vpp is up to 16384, so we use this range for switch feature
         self.LOOPBACK_ID_TUNNELS           = [1, 16299]  # Loopback id in vpp is up to 16384, so we use this range for tunnels
         self.DUMP_FOLDER                   = '/var/log/flexiwan/fwdump'
         self.DEFAULT_DNS_SERVERS           = ['8.8.8.8', '8.8.4.4']
