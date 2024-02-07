@@ -265,6 +265,9 @@ class Fwglobals(FwObject):
                 },
                 'LTE': {},
                 'BLACKLIST_INTERFACES': {},
+                'SNAPSHOTS': {
+                    'threads': {}
+                },
             }
             self.lock                       = threading.RLock()
             self.linux_interfaces           = self.db['LINUX_INTERFACES']
@@ -278,6 +281,7 @@ class Fwglobals(FwObject):
             self.wan_monitor                = self.db['WAN_MONITOR']
             self.lte                        = self.db['LTE']
             self.blacklist_interfaces       = self.db['BLACKLIST_INTERFACES']
+            self.snapshots                  = self.db['SNAPSHOTS']
 
 
     def __init__(self, log=None):

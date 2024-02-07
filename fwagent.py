@@ -796,6 +796,7 @@ class FwagentDaemon(FwObject):
         self.active_main_loop       = False
         self.thread_main_loop       = None
         self.thread_rpc_loop        = None
+        self.thread_watchdog        = None
         self.event_exit             = None
 
 
@@ -901,6 +902,8 @@ class FwagentDaemon(FwObject):
         self.active_main_loop = True
         self.thread_main_loop = threading.Thread(target=self.main_loop, name='FwagentDaemon Main Thread')
         self.thread_main_loop.start()
+        self.thread_watchdog = threading.Thread(target=self.watchdog, name='FwagentDaemon Watchdog')
+        self.thread_watchdog.start()
 
         self.log.debug(f"start_main_loop(start_vpp={start_vpp}, start_applications={start_applications}): started")
 
@@ -940,6 +943,11 @@ class FwagentDaemon(FwObject):
         if self.thread_main_loop:
             self.thread_main_loop.join()
             self.thread_main_loop = None
+
+        if self.thread_watchdog:
+            self.thread_watchdog.join()
+            self.thread_watchdog = None
+            self.log.debug("daemon watchdog was stopped")
 
         self.log.debug(f"stop_main_loop(stop_router={stop_router}, stop_applications={stop_applications}): stopped")
 
@@ -1043,6 +1051,64 @@ class FwagentDaemon(FwObject):
 
         self.log.info("connection loop was stopped, use 'fwagent start' to start it again")
         self.log.debug(f"tid={fwutils.get_thread_tid()}: {threading.current_thread().name}: stopped")
+
+    def watchdog(self):
+        """Monitors health of the agent, and if problem was detected, tries to recover.
+           Following activities are monitored:
+           - No deadlock
+           - The connection for flexiManage is connected
+        """
+        seconds = 0
+        while self.active_main_loop:
+            self._watchdog_deadlock()
+            seconds += 1
+            time.sleep(1)   # Check self.active_main_loop every second to detect Ctrl-C ASAP
+
+    def _watchdog_deadlock(self):
+
+        shit_happened = False
+        for thd in threading.enumerate():
+
+            if not re.match(r'FwThread|FwagentDaemon Main Thread', thd.name):
+                continue
+
+            snapshot   = fwglobals.g.cache.snapshots['threads']
+            curr_frame = traceback.format_stack(sys._current_frames()[thd.ident])
+            prev_frame = snapshot.get(thd.name, {}).get('frame')
+            if curr_frame != prev_frame:
+                snapshot.update({thd.name: {'frame': curr_frame, 'counter': 0}})
+            else:
+                snapshot[thd.name]['counter'] += 1
+
+            # Ignore waiting on sockets, timers and queues
+            #
+            if re.search(r'ssl|time.sleep', curr_frame[-1]):
+                snapshot[thd.name]['counter'] = 0
+
+            # If there is undergoing router configuration, other threads might be blocked.
+            # In this case, monitor the configuration thread only.
+            # Reset all the rest of threads to ensure no false detection.
+            #
+            if thd.name == "FwThread Message Receiver" and [s for s in curr_frame if re.search(r'self\._handle_received_request',s)]:
+                curr_counter = snapshot[thd.name]['counter']
+                fwglobals.g.cache.snapshots['threads'] = {}
+                fwglobals.g.cache.snapshots['threads'].update({
+                    thd.name: {
+                        'frame': curr_frame,
+                        'counter': curr_counter
+                        }
+                    })
+
+            if snapshot[thd.name]['counter'] > 120:
+                self.log.excep(f"suspect for deadlock: {thd.name}: {snapshot[thd.name]['frame']}")
+                shit_happened = True
+
+        if shit_happened:
+            snapshot_str = json.dumps(fwglobals.g.cache.snapshots['threads'], indent=2, sort_keys=True, default=lambda x: x.__dict__)
+            self.log.debug(snapshot_str)
+            self.log.excep("deadlock detected -> exit()")
+            os._exit(66)
+
 
     def api(self, api_name, api_module=None, api_object=None, **api_args):
         """Wrapper for Fwagent methods
