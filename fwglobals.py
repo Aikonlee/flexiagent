@@ -37,6 +37,7 @@ import threading
 import fw_os_utils
 import fw_vpp_coredump_utils
 import fwlte
+import ipaddress
 
 from fwsqlitedict import FwSqliteDict
 
@@ -210,7 +211,16 @@ class Fwglobals(FwObject):
                 self.WAN_MONITOR_SERVERS               = agent_conf.get('monitor_wan',{}).get('servers', DEFAULT_WAN_MONITOR_SERVERS)
                 self.WAN_MONITOR_PROBE_TIMEOUT         = agent_conf.get('monitor_wan',{}).get('probe_timeout', DEFAULT_WAN_MONITOR_PROBE_TIMEOUT)
                 self.DAEMON_SOCKET_NAME  = agent_conf.get('daemon_socket',  DEFAULT_DAEMON_SOCKET_NAME)
-                self.DEVICE_LOGICAL_INTERFACE_IP = agent_conf.get('logical_interface_ip')
+                try:
+                    device_ip = agent_conf.get('logical_interface_ip')
+                    if device_ip:
+                        # Validate the input logical interface IP and represent it as a prefix
+                        ipaddress.ip_address(device_ip)
+                        device_ip += '/32'
+                    self.DEVICE_LOGICAL_INTERFACE_IP = device_ip
+                except ValueError as e:
+                    log.warning('Invalid device logical IP address %s' % str(e))
+
             except Exception as e:
                 if log:
                     log.excep("%s, set defaults" % str(e))
