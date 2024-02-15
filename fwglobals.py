@@ -26,8 +26,10 @@ import json
 import hashlib
 import os
 import Pyro4
+import random
 import re
 import signal
+import string
 import traceback
 import yaml
 from fwqos import FwQoS
@@ -38,10 +40,11 @@ import fw_os_utils
 import fw_vpp_coredump_utils
 import fwlte
 
-from sqlitedict import SqliteDict
+from fwsqlitedict import FwSqliteDict
 
 from fwagent import FwAgent
 from fwmessage_handler import FwMessageHandler
+from fwdhcp_server import FwDhcpServer
 from fwobject import FwObject
 from fwrouter_api import FWROUTER_API
 from fwsystem_api import FWSYSTEM_API
@@ -311,7 +314,7 @@ class Fwglobals(FwObject):
         self.HOSTAPD_LOG_FILE     = '/var/log/hostapd.log'
         self.HOSTAPD_LOG_FILE_BACKUP = '/var/log/hostapd.log.backup'
         self.SYSLOG_FILE         = '/var/log/syslog'
-        self.DHCP_LOG_FILE       = '/var/log/dhcpd.log'
+        self.DHCP_LOG_FILE       = '/var/log/kea/kea-dhcp4.log'
         self.VPP_LOG_FILE        = '/var/log/vpp/vpp.log'
         self.FRR_LOG_FILE       = '/var/log/frr/ospfd.log'
         self.VPP_CONFIG_FILE     = '/etc/vpp/startup.conf'
@@ -323,6 +326,7 @@ class Fwglobals(FwObject):
         self.FRR_CONFIG_FILE     = '/etc/frr/frr.conf'
         self.FRR_OSPFD_FILE      = '/etc/frr/ospfd.conf'
         self.FRR_BGPD_FILE      = '/etc/frr/bgpd.conf'
+        self.FRR_STATICD_FILE   = '/etc/frr/staticd.conf'
         self.FRR_VTYSH_FILE      = '/etc/frr/vtysh.conf'
         self.FRR_OSPF_ACL       = 'fw-redist-ospf-acl'
         self.FRR_OSPF_ROUTE_MAP = 'fw-redist-ospf-rm'
@@ -330,10 +334,10 @@ class Fwglobals(FwObject):
         self.FRR_BGP_ROUTE_MAP = 'fw-redist-bgp-rm'
         self.FRR_LAN_NAT_ROUTE_ACL = "fw-redist-lan-nat-acl"
         self.FRR_LAN_NAT_ROUTE_MAP = "fw-redist-lan-nat-rm"
-        self.DHCPD_CONFIG_FILE   = '/etc/dhcp/dhcpd.conf'
-        self.DHCPD_CONFIG_FILE_BACKUP = '/etc/dhcp/dhcpd.conf.fworig'
-        self.ISC_DHCP_CONFIG_FILE = '/etc/default/isc-dhcp-server'
-        self.ISC_DHCP_CONFIG_FILE_BACKUP = '/etc/default/isc-dhcp-server.fworig'
+        self.KEA_DHCP_CONFIG_FILE = '/etc/kea/kea-dhcp4.conf'
+        self.KEA_DHCP_CONFIG_FILE_BACKUP = '/etc/kea/kea-dhcp4.conf.fworig'
+        self.KEA_DHCP_CONFIG_FILE_TMP = '/tmp/kea-dhcp4.tmp'
+        self.KEA_DHCP_LEASE_DB_FILE = '/var/lib/kea/dhcp4.leases'
         self.ISC_DHCP_LEASE_FILE = '/var/lib/dhcp/dhcpd.leases'
         self.PPPOE_CONFIG_PATH   = '/etc/ppp/'
         self.PPPOE_CONFIG_PROVIDER_FILE   = 'flexiwan-dsl-provider'
@@ -386,7 +390,7 @@ class Fwglobals(FwObject):
         self.FWAGENT_DAEMON_NAME = 'fwagent.daemon'
         self.FWAGENT_DAEMON_URI  = 'PYRO:%s@%s:%d' % (self.FWAGENT_DAEMON_NAME, self.FWAGENT_DAEMON_HOST, self.FWAGENT_DAEMON_PORT)
 
-        self.db = SqliteDict(self.DATA_DB_FILE, autocommit=True)  # IMPORTANT! set the db variable regardless of agent initialization
+        self.db = FwSqliteDict(self.DATA_DB_FILE)  # IMPORTANT! set the db variable regardless of agent initialization
 
         # Load websocket status codes on which agent should reconnect into a list
         self.ws_reconnect_status_codes = []
@@ -471,7 +475,7 @@ class Fwglobals(FwObject):
             fwlte.reload_lte_drivers_if_needed()
 
         self.notifications    = FwNotifications()
-        self.db               = SqliteDict(self.DATA_DB_FILE, autocommit=True)  # IMPORTANT! Load data at the first place!
+        self.dhcp_server      = FwDhcpServer()
         self.fwagent          = FwAgent(handle_signals=False)
         self.router_cfg       = FwRouterCfg(self.ROUTER_CFG_FILE) # IMPORTANT! Initialize database at the first place!
         self.system_cfg       = FwSystemCfg(self.SYSTEM_CFG_FILE)
@@ -629,6 +633,26 @@ class Fwglobals(FwObject):
 
     def _call_applications_api(self, request):
         return self.applications_api.call(request)
+
+    def inject_request(self, request, activity=""):
+        """Handle injected (not originated from flexiManage) request.
+
+        :param request:          The received request
+        :param activity:         The originating activity (e.g., restore VPP after reboot).
+
+        :returns: Dictionary with error string and status code.
+        """
+
+        system_job_id = ''.join(random.choices(string.ascii_uppercase + string.digits, k=7))
+        system_job_id = 'system_' + system_job_id
+        self.log.debug(f'===={system_job_id}: started===')
+
+        self.jobs.start_recording(system_job_id, request, activity)
+        reply = self.handle_request(request)
+        self.jobs.stop_recording(system_job_id, { 'ok': reply['ok']})
+
+        self.log.debug(f'===={system_job_id}: finished===')
+        return reply
 
     def handle_request(self, request, original_request=None, lock_system=True):
         """Handle request received from flexiManage or injected locally.
@@ -902,6 +926,8 @@ class Fwglobals(FwObject):
                 func = getattr(self.jobs, func_name)
             elif object_name == 'fwglobals.g.modems':
                 func = getattr(self.modems, func_name)
+            elif object_name == 'fwglobals.g.dhcp_server':
+                func = getattr(self.dhcp_server, func_name)
             else:
                 return None
         except Exception as e:

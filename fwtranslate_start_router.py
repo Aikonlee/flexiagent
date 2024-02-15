@@ -86,7 +86,7 @@ def start_router(params=None):
     cmd['cmd'] = {}
     cmd['cmd']['func']    = "_on_start_router_before"
     cmd['cmd']['object']  = "fwglobals.g.router_api"
-    cmd['cmd']['descr']   = "fwrouter_api._on_start_router_before()"
+    cmd['cmd']['descr']   = "Prepare router VPP activities"
     cmd['revert'] = {}
     cmd['revert']['func']   = "_on_stop_router_after"
     cmd['revert']['object'] = "fwglobals.g.router_api"
@@ -272,13 +272,14 @@ def start_router(params=None):
 
     cmd = {}
     cmd['cmd'] = {}
-    cmd['cmd']['func']   = "backup_dhcpd_files"
-    cmd['cmd']['module'] = "fwutils"
-    cmd['cmd']['descr'] = "backup DHCP server files"
+    cmd['cmd']['func']   = "reset_config"
+    cmd['cmd']['object'] = "fwglobals.g.dhcp_server"
+    cmd['cmd']['params']  = { 'assigned_linux_interfaces' : linux_if_name_list }
+    cmd['cmd']['descr']  = "backup original DHCP server files and create flexiWAN config"
     cmd['revert'] = {}
-    cmd['revert']['func']   = "restore_dhcpd_files"
-    cmd['revert']['module'] = "fwutils"
-    cmd['revert']['descr'] = "restore DHCP server files"
+    cmd['revert']['func']   = "restore_config"
+    cmd['revert']['object'] = "fwglobals.g.dhcp_server"
+    cmd['revert']['descr']  = "restore original DHCP server files"
     cmd_list.append(cmd)
 
     cmd = {}

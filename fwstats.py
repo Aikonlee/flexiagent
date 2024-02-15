@@ -199,7 +199,6 @@ class FwStatistics(FwObject):
                 if prev_stats['ok'] == 1:
                     if_bytes = {}
                     tunnel_stats = tunnel_stats_get()
-                    fwglobals.g.stun_wrapper.handle_down_tunnels(tunnel_stats)
                     for iface, counts in list(self.stats['last'].items()):
                         if (iface.startswith('gre') or
                             iface.startswith('loop') or

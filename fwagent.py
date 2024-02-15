@@ -97,7 +97,6 @@ class FwAgent(FwObject):
 
         self.token                = None
         self.versions             = fwutils.get_device_versions(fwglobals.g.VERSIONS_FILE)
-        self.pending_replies      = []
         self.reconnecting         = False
         self.start_stop_router_seq = None
 
@@ -165,7 +164,7 @@ class FwAgent(FwObject):
             repo_config = f.readline().strip()
         # format of repo_config is, get all parameters
         # deb [ arch=amd64 ] https://deb.flexiwan.com/flexiWAN bionic main
-        repo_match = re.match(r'^deb[ \t]+\[[ \t]+arch=(.+)[ \t]+\][ \t]+(http.*)/(.+)[ \t]+(.+)[ \t]+(.+)$',
+        repo_match = re.match(r'^deb[ \t]+\[[ \t]*arch=(.+)[ \t]*\][ \t]+(http.*)/(.+)[ \t]+(.+)[ \t]+(.+)$',
             repo_config)
         if not repo_match:
             self.log.error("Registration error: repository configuration can't be parsed. File=%s, Config=%s" %
@@ -337,7 +336,7 @@ class FwAgent(FwObject):
                     pass
                 if e.code == 403: # version too low, try to upgrade immediately
                     self.log.error('Trying device auto upgrade...')
-                    fwglobals.g.handle_request({'message':'upgrade-device-sw','params':{'version':latestVersion}})
+                    fwglobals.g.inject_request({'message':'upgrade-device-sw','params':{'version':latestVersion}}, f"Device auto upgrade to ({latestVersion})")
             elif hasattr(e, 'reason'):
                 self.log.error('register: failed to connect to %s: %s' % (fwglobals.g.cfg.MANAGEMENT_URL, e.reason))
             return None
@@ -408,11 +407,11 @@ class FwAgent(FwObject):
                         if msg['seq'] == self.start_stop_router_seq:
                             self.ws.pop_logger()
                             self.start_stop_router_seq = None
-                        if not self.reconnecting:
-                            self.ws.send(json.dumps(msg, cls=fwutils.FwJsonEncoder))
-                        else:
-                            self.log.info(f"going to reconnect -> queue reply {msg['seq']}")
-                            self.pending_replies.append(msg)
+                        msg_str = json.dumps(msg, cls=fwutils.FwJsonEncoder)
+                        sent = self.ws.send(msg_str)
+                        if not sent:
+                            self.log.info(f"probably not connected -> queue reply {msg['seq']}")
+                            fwglobals.g.db.list_insert('agent/pending_replies',msg_str, at_head=False)
                 except Exception as e:
                     if self.start_stop_router_seq:
                         self.ws.pop_logger()
@@ -502,12 +501,16 @@ class FwAgent(FwObject):
         # Send pending message replies to the flexiManage upon connection reopen.
         # These are replies to messages that might have cause the connection
         # to the flexiManage to disconnect, and thus have to be sent on the new connection.
-        if len(self.pending_replies) > 0:
-            self.log.info("_on_open: send %d pending replies to flexiManage" % len(self.pending_replies))
-            for msg in self.pending_replies[:]:   # [:] creates a copy of the list, making it possible to modifying original list from within loop!
-                self.log.debug("_on_open: sending reply: " + json.dumps(msg))
-                self.ws.send(json.dumps(msg, cls=fwutils.FwJsonEncoder))
-                self.pending_replies.remove(msg)
+        #
+        msg_str = fwglobals.g.db.list_pop('agent/pending_replies')
+        while msg_str:
+            self.log.debug(f"_on_open: sending reply: {msg_str}")
+            sent = self.ws.send(msg_str)
+            if not sent:
+                self.log.debug(f"_on_open: failed to send pending reply, queue it back: {msg_str}")
+                fwglobals.g.db.list_insert('agent/pending_replies',msg_str)
+                break
+            msg_str = fwglobals.g.db.list_pop('agent/pending_replies')
 
         if not fw_os_utils.vpp_does_run():
             self.log.info("connect: router is not running, start it in flexiManage")
@@ -921,7 +924,7 @@ class FwagentDaemon(FwObject):
         # Stop vpp ASAP, as no more requests can arrive on connection
         if stop_router:
             try:
-                fwglobals.g.handle_request({'message':'stop-router'})
+                fwglobals.g.inject_request({'message':'stop-router'}, "Stop agent")
                 self.log.debug("router stopped")
             except Exception as e:
                 self.log.excep("failed to stop router: " + str(e))
