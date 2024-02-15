@@ -32,6 +32,7 @@ import warnings
 
 warnings.filterwarnings(action="ignore", message="ignoring.*/sys/class/hwmon/hwmon", category=RuntimeWarning, module=".*psutil")
 import copy
+import csv
 import math
 import time
 import os
@@ -157,19 +158,30 @@ class FwStatistics(FwObject):
             states[vrid]['adjusted_priority'] = vrrp.runtime.tracking.priority
 
         return states
-    
+
     def _get_dhcp_status(self):
         leases = []
 
-        lines = subprocess.check_output('dhcp-lease-list --parsable --last 2>/dev/null', shell=True).decode().splitlines()
-        # root@vb-edge2:~/flexiagent# dhcp-lease-list --parsable -- last
-        # MAC 08:00:27:91:d5:66 IP 10.51.1.100 HOSTNAME vb-edge1 BEGIN 2023-12-27 07:18:30 END 2023-12-27 19:18:30 MANUFACTURER -NA-
-        for line in lines:
-            # Each line contains text with multiple keys and values separated by space in the format "KEY VALUE KEY VALUE".
-            # The following regular expression captures each key-value pair in two groups: "(MAC) (08:00:27:91:d5:66)".
-            matches = re.findall(r'([A-Z]+)\s(.+?)((?= [A-Z])|$)', line)
-            leases.append({matches[i][0]: matches[i][1] for i in range(len(matches))})
-        
+        if not os.path.exists(fwglobals.g.KEA_DHCP_LEASE_DB_FILE):
+            return leases
+
+        with open(fwglobals.g.KEA_DHCP_LEASE_DB_FILE) as csv_file:
+            rows = csv.DictReader(csv_file)
+            for row in rows:
+                leases.append({
+                    'address':          row.get('address', ''),
+                    'hwaddr':           row.get('hwaddr', ''),
+                    'client_id':        row.get('client_id', ''),
+                    'valid_lifetime':   row.get('valid_lifetime', ''),
+                    'expire':           row.get('expire', ''),
+                    'subnet_id':        row.get('subnet_id', ''),
+                    'fqdn_fwd':         row.get('fqdn_fwd', ''),
+                    'fqdn_rev':         row.get('fqdn_rev', ''),
+                    'hostname':         row.get('hostname', ''),
+                    'state':            row.get('state', ''),
+                    'user_context':     row.get('user_context'),
+                })
+
         return { 'leases': leases }
 
     def _update_stats(self, renew_lte_wifi_stats=True, add_bgp_stats=False):

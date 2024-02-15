@@ -338,7 +338,6 @@ class Fwglobals(FwObject):
         self.KEA_DHCP_CONFIG_FILE_BACKUP = '/etc/kea/kea-dhcp4.conf.fworig'
         self.KEA_DHCP_CONFIG_FILE_TMP = '/tmp/kea-dhcp4.tmp'
         self.KEA_DHCP_LEASE_DB_FILE = '/var/lib/kea/dhcp4.leases'
-        self.ISC_DHCP_LEASE_FILE = '/var/lib/dhcp/dhcpd.leases'
         self.PPPOE_CONFIG_PATH   = '/etc/ppp/'
         self.PPPOE_CONFIG_PROVIDER_FILE   = 'flexiwan-dsl-provider'
         self.FRR_DB_FILE         = self.DATA_PATH + '.frr.sqlite'
