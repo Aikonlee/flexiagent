@@ -82,6 +82,7 @@ g_dumpers = {
     'linux_dhcpd':                  { 'shell_cmd': 'mkdir -p <temp_folder>/linux_dhcpd/ && ' +
                                                    'cp /etc/kea/*.conf* <temp_folder>/linux_dhcpd 2>/dev/null ; ' +
                                                    f'cp {g.DHCP_LOG_FILE} <temp_folder>/linux_dhcpd 2>/dev/null ; ' +
+                                                   f'cp {g.KEA_DHCP_LEASE_DB_FILE} <temp_folder>/linux_dhcpd 2>/dev/null ; ' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
     'linux_disk':                   { 'shell_cmd': 'df -h > <dumper_out_file>' },
 

@@ -42,6 +42,9 @@ class FwDhcpServer(FwObject):
 
         self.default_config = {
             'Dhcp4': {
+                'dhcp-ddns': {
+                    'enable-updates': False
+                },
                 'lease-database': {
                     'type': 'memfile',
                     'persist': True,
@@ -51,10 +54,6 @@ class FwDhcpServer(FwObject):
                 'interfaces-config': {
                     'interfaces': [ ],
                     'dhcp-socket-type': 'raw'
-                },
-                'control-socket': {
-                    'socket-type': 'unix',
-                    'socket-name': '/tmp/kea-dhcp4-ctrl.sock'
                 },
                 'subnet4': [],
                 'loggers': [{
@@ -78,6 +77,9 @@ class FwDhcpServer(FwObject):
                 'renew-timer': 900,
                 'rebind-timer': 1800,
                 'valid-lifetime': 3600,
+                'sanity-checks': {
+                    'lease-checks': 'fix-del'
+                },
             }
         }
 
@@ -172,6 +174,8 @@ class FwDhcpServer(FwObject):
             self.config['Dhcp4'].setdefault('loggers', self.default_config['Dhcp4']['loggers'])
             self.config['Dhcp4'].setdefault('interfaces-config', self.default_config['Dhcp4']['interfaces-config'])
             self.config['Dhcp4'].setdefault('subnet4', self.default_config['Dhcp4']['subnet4'])
+            self.config['Dhcp4'].setdefault('dhcp-ddns', self.default_config['Dhcp4']['dhcp-ddns'])
+            self.config['Dhcp4'].setdefault('sanity-checks', self.default_config['Dhcp4']['sanity-checks'])
         except ValueError:
             # Kea's original (with examples) file may not be a valid JSON,
             # so we use the default config if parsing fails.
@@ -223,6 +227,22 @@ class FwDhcpServer(FwObject):
             reservations_conf.append(reservation_conf)
         return reservations_conf
 
+    def _get_missing_or_next_id(self):
+        max_id = 0
+        id_set = set()
+
+        for subnet in list(self.config['Dhcp4']['subnet4']):
+            id_set.add(subnet['id'])
+            max_id = max(max_id, subnet['id'])
+
+        # find missing numbers
+        for i in range(1, max_id):
+            if i not in id_set:
+                return i
+
+        # next id
+        return max_id + 1
+
     def add(self, dev_id, range_start, range_end, dns, static_assign, options, max_lease_time, default_lease_time):
         """Modify /etc/kea/kea-dhcp4.conf configuration file.
         """
@@ -238,7 +258,13 @@ class FwDhcpServer(FwObject):
         options_conf, routers_option = self._build_config_options(options, ifc_ip, dns)
         reservations_conf            = self._build_config_reservations(static_assign)
 
+        # remove current config for the subnet if exists
+        for subnet in list(self.config['Dhcp4']['subnet4']):
+            if subnet['subnet'] == f'{network}/{prefixlen}':
+                self.config['Dhcp4']['subnet4'].remove(subnet)
+
         subnet_config = {
+            'id': self._get_missing_or_next_id(),
             'subnet': f'{network}/{prefixlen}',
             'pools': self._split_ip_range(range_start, range_end, routers_option.split(',')),
             'option-data': options_conf,
@@ -250,10 +276,6 @@ class FwDhcpServer(FwObject):
         if max_lease_time:
             subnet_config['max-valid-lifetime'] = max_lease_time
 
-        # remove current config for the subnet if exists
-        for subnet in list(self.config['Dhcp4']['subnet4']):
-            if subnet['subnet'] == f'{network}/{prefixlen}':
-                self.config['Dhcp4']['subnet4'].remove(subnet)
 
         self.config['Dhcp4']['subnet4'].append(subnet_config)
 
