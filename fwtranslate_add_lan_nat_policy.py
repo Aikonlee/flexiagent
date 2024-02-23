@@ -201,8 +201,8 @@ def add_lan_nat_policy(params):
             if bvi_sw_if_index:
                 bridges = nat_interfaces['bvi']
                 if bridges.get(bvi_sw_if_index) is None:
-                    bridges[bvi_sw_if_index] = set()
-                bridges[bvi_sw_if_index].add(interface)
+                    bridges[bvi_sw_if_index] = []
+                bridges[bvi_sw_if_index].append(in_acl_id)
                 nat_interfaces['dev_ids'][interface]['bvi'] = bvi_sw_if_index
 
             # Maintain context of all SNAT prefixes. Later shall be used in route propagation calls
@@ -428,7 +428,7 @@ def add_lan_nat_policy(params):
         }
         return cmd
 
-    def get_lan_nat_interface_ip4_setup_command (dev_id):
+    def get_lan_nat_interface_ip4_setup_command (dev_id, sw_if_index=None):
         """
         Generate command to enable ip4-input-redirect on the given LAN interface
 
@@ -437,7 +437,10 @@ def add_lan_nat_policy(params):
         :return: Command to enable ip4-input-redirect
         :rtype: dict
         """
-        vpp_if_name = fwutils.dev_id_to_vpp_if_name(dev_id)
+        if dev_id:
+            vpp_if_name = fwutils.dev_id_to_vpp_if_name(dev_id)
+        else:
+            vpp_if_name = fwutils.vpp_sw_if_index_to_name(sw_if_index)
         vpp_cmd = 'tap-inject enable-ip4-input interface %s' % vpp_if_name
         vpp_revert_cmd = vpp_cmd + ' del'
         cmd = {}
@@ -527,20 +530,34 @@ def add_lan_nat_policy(params):
         # Attach ACLs and enable NAT on the required LAN interfaces
         for dev_id, value in nat_interfaces['dev_ids'].items():
 
-            br_sw_if_index = value.get('bvi')
             lan_nat_out_acls.extend(value['out'])
+            if value.get('bvi'):
+                continue
 
-            cmd = get_interface_nat_setup_command (br_sw_if_index, dev_id, None,
+            cmd = get_interface_nat_setup_command (None, dev_id, None,
                                                    0x20) #NAT_IS_INSIDE = 0x20
             cmd_list.append(cmd)
 
-            cmd = get_nat_acls_attach_detach_command (br_sw_if_index, dev_id, None,
+            cmd = get_nat_acls_attach_detach_command (None, dev_id, None,
                                                       value['in'], len (value['in']))
             cmd_list.append(cmd)
 
             cmd = get_lan_nat_interface_ip4_setup_command (dev_id)
             cmd_list.append(cmd)
 
+        # Attach ACLs and enable NAT on the required BVI interfaces
+        for bvi_sw_if_index, in_acls in nat_interfaces['bvi'].items():
+
+            cmd = get_interface_nat_setup_command (bvi_sw_if_index, None, None,
+                                                0x20) #NAT_IS_INSIDE = 0x20
+            cmd_list.append(cmd)
+
+            cmd = get_nat_acls_attach_detach_command (bvi_sw_if_index, None, None,
+                                                      in_acls, len (in_acls))
+            cmd_list.append(cmd)
+
+            cmd = get_lan_nat_interface_ip4_setup_command (None, bvi_sw_if_index)
+            cmd_list.append(cmd)
 
         # Attach ACLs and enable NAT on the NAT-Loopback-interfaces
         cmd = get_interface_nat_setup_command (None, None, LAN_NAT_LOOPBACK_CACHE_KEY,
