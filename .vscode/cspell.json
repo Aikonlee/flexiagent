@@ -1,6 +1,7 @@
 {
     "words": [
         "autoupgrade",
+        "autosense",
         "bootup",
         "excep",
         "Flexi",
@@ -9,7 +10,9 @@
         "fwgrub",
         "fwlog",
         "fwlte",
+        "fwtests",
         "fwobject",
+        "hostapd",
         "hugepage",
         "hugepages",
         "iommu",

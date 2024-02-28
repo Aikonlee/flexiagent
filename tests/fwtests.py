@@ -88,6 +88,25 @@ class TestFwagent:
         time.sleep(1)   # Ensure that all further log times are greater than now()
                         # The now() uses microseconds, when log uses seconds only.
 
+    def run_as_daemon(self, debug_conf_file=None, standalone=True):
+        if not debug_conf_file and standalone:
+            debug_conf_file = os.path.abspath(TEST_ROOT + '/debug_conf.yaml.standalone_no_features')
+        debug_conf = f"--debug_conf={debug_conf_file}" if debug_conf_file else ''
+        cmd = f'{self.fwagent_py} daemon {debug_conf} &'
+        os.system(cmd)
+
+        # Poll daemon status until it becomes 'running'
+        #
+        timeout = 120
+        cmd = '%s show --status daemon' % (self.fwagent_py)
+        out = subprocess.check_output(cmd, shell=True).decode()
+        while out.strip() != 'running' and timeout > 0:
+            time.sleep(1)
+            timeout -= 1
+            out = subprocess.check_output(cmd, shell=True).decode()
+        if timeout == 0:
+            raise Exception(f"timeout ({timeout} seconds) on waiting for daemon to start")
+
     def cli(self, args, daemon=False, debug_conf_file=None, standalone=True, expected_vpp_cfg=None, expected_router_cfg=None, check_log=False):
         '''Invokes fwagent API.
 
@@ -157,23 +176,7 @@ class TestFwagent:
         # Create instance of background fwagent if asked.
         if daemon:
             try:
-                if not debug_conf_file and standalone:
-                    debug_conf_file = os.path.abspath(TEST_ROOT + '/debug_conf.yaml.standalone_no_features')
-                debug_conf = f"--debug_conf={debug_conf_file}" if debug_conf_file else ''
-                cmd = f'{self.fwagent_py} daemon {debug_conf} &'
-                os.system(cmd)
-
-                # Poll daemon status until it becomes 'running'
-                #
-                timeout = 120
-                cmd = '%s show --status daemon' % (self.fwagent_py)
-                out = subprocess.check_output(cmd, shell=True).decode()
-                while out.strip() != 'running' and timeout > 0:
-                    time.sleep(1)
-                    timeout -= 1
-                    out = subprocess.check_output(cmd, shell=True).decode()
-                if timeout == 0:
-                    return (False, "timeout (%s seconds) on wainting for daemon to start" % (timeout))
+                self.run_as_daemon(debug_conf_file, standalone)
             except Exception as e:
                 return (False, "'%s' failed: %s" % (cmd, str(e)))
 

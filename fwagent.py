@@ -30,6 +30,7 @@ def fwagent_signal_handler(signum, frame):
     exit(1)
 signal.signal(signal.SIGINT, fwagent_signal_handler)
 
+import enum
 import json
 import os
 import glob
@@ -60,10 +61,10 @@ import fwglobals
 import fwikev2
 import fwlte
 import fwmultilink
+import fwnetplan
 import fw_os_utils
 import fwpppoe
 import fwrouter_cfg
-import fwthread
 import fwutils
 import fwwebsocket
 import loadsimulator
@@ -76,6 +77,14 @@ from fwobject import FwObject
 system_checker_path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "tools/system_checker/")
 sys.path.append(system_checker_path)
 import fwsystem_checker_common
+
+class FwAgentConnectionRecoveryState(enum.Enum):
+    RUN_SYSTEM_CHECKER          = 1
+    ACTIVATE_RECOVERY_NETPLAN   = 2
+    RESET_AUTOSENSE_TO_FACTORY  = 3
+    REBOOT_DEVICE               = 4
+    GIVE_UP                     = 5
+
 
 class FwAgent(FwObject):
     """This class implements abstraction of mediator between manager called
@@ -133,6 +142,18 @@ class FwAgent(FwObject):
 
     def initialize(self):
         super().initialize()
+        self.connection_recovery_state_machine = {
+            # num of subsequent reconnect_failures -> state
+            2:  FwAgentConnectionRecoveryState.RUN_SYSTEM_CHECKER,
+            4:  FwAgentConnectionRecoveryState.ACTIVATE_RECOVERY_NETPLAN,
+            6:  FwAgentConnectionRecoveryState.RESET_AUTOSENSE_TO_FACTORY,
+            8:  FwAgentConnectionRecoveryState.REBOOT_DEVICE,
+            10: FwAgentConnectionRecoveryState.GIVE_UP,
+        } if fwglobals.g.cfg.debug['agent']['features']['autosense']['enabled'] else {
+            2:  FwAgentConnectionRecoveryState.RUN_SYSTEM_CHECKER,
+            4:  FwAgentConnectionRecoveryState.ACTIVATE_RECOVERY_NETPLAN,
+            6:  FwAgentConnectionRecoveryState.GIVE_UP,
+        }
 
     def finalize(self):
         self.ws.finalize()
@@ -431,6 +452,7 @@ class FwAgent(FwObject):
                     error  = "not approved"
             else:
                 self.connection_error_code = fwglobals.g.WS_STATUS_ERROR_LOCAL_ERROR
+                self._recover_connection(connected=False)
             if not self.start_stop_router_seq:
                 self.log.error(f"connect: {error}")
 
@@ -492,11 +514,7 @@ class FwAgent(FwObject):
 
         self.reconnecting = False
 
-        # Update connection status file used by fwupgrade.sh.
-        # We use 'subprocess.check_call()' to get an exception if writing into file fails.
-        # The file update is vital for the upgrade process.
-        #
-        subprocess.check_call(f'echo "success" > {fwglobals.g.CONN_FAILURE_FILE}', shell=True)
+        self._recover_connection(connected=True)
 
         # Send pending message replies to the flexiManage upon connection reopen.
         # These are replies to messages that might have cause the connection
@@ -562,6 +580,61 @@ class FwAgent(FwObject):
         else:   # Take care of file with single request
             reply = _inject_single_request(requests)
             return reply
+
+    def _recover_connection(self, connected=True):
+        if connected:
+            try:    # Update connection status file used by fwupgrade.sh.
+                subprocess.check_call(f'echo "success" > {fwglobals.g.CONN_FAILURE_FILE}', shell=True)
+            except Exception as _e:
+                self._mark_connection_failure(f"failed to update {fwglobals.g.CONN_FAILURE_FILE} with success: {str(_e)}")
+            fwnetplan.generate_recovery_netplan()
+            fwglobals.g.db.put('agent/reconnect_failures', 0)
+            return
+
+        if self.start_stop_router_seq:  # ignore no connection on starting/stopping VPP
+            return
+
+        reconnect_failures = fwglobals.g.db.fetch('agent/reconnect_failures', default_val=0)
+        reconnect_failures += 1
+        fwglobals.g.db.put('agent/reconnect_failures', reconnect_failures)
+
+        if reconnect_failures == 1:  # ignore the first failure in raw
+            return
+
+        parsed_url = uparse.urlparse(fwglobals.g.cfg.MANAGEMENT_URL)
+        location   = parsed_url.netloc.split(':')[0]  # get rid of port if exists
+        if fwutils.check_network(fwglobals.g.cfg.WAN_MONITOR_SERVERS, location):
+            self.log.debug("_recover_connection: network looks OK, nothing to recover")
+            return
+
+        if fwglobals.g.router_api.state_is_started():
+            self.log.debug("_recover_connection: VPP runs, this case is not supported yet")
+            return
+
+        state = self.connection_recovery_state_machine.get(reconnect_failures)
+        if not state:
+            return
+        self.log.debug(f"_recover_connection: {state}")
+        if state == FwAgentConnectionRecoveryState.RUN_SYSTEM_CHECKER:
+            cmd = "fwsystem_checker -q"
+            ok, error = fwutils.os_system(cmd)
+            self.log.debug(f"_recover_connection: {cmd}: {ok}: {error}")
+        elif FwAgentConnectionRecoveryState.ACTIVATE_RECOVERY_NETPLAN:
+            if fwglobals.g.cfg.debug['agent']['features']['autosense']['enabled']:
+                cmd = "fwautosense -q --disable"
+                ok, error = fwutils.os_system(cmd)
+                self.log.debug(f"_recover_connection: {cmd}: {ok}: {error}")
+            fwnetplan.activate_recovery_netplan()
+        elif FwAgentConnectionRecoveryState.RESET_AUTOSENSE_TO_FACTORY:
+            cmd = "fwautosense -q --factory"
+            ok, error = fwutils.os_system(cmd)
+            self.log.debug(f"_recover_connection: {cmd}: {ok}: {error}")
+        elif FwAgentConnectionRecoveryState.REBOOT_DEVICE:
+            self.log.debug("_recover_connection: rebooting ...")
+            fwutils.os_system("reboot now")
+        elif FwAgentConnectionRecoveryState.GIVE_UP:
+            self.log.debug("_recover_connection: give up")
+
 
 def version():
     """Handles 'fwagent version' command.
@@ -1073,7 +1146,9 @@ class FwagentDaemon(FwObject):
                 continue
 
             snapshot   = fwglobals.g.cache.snapshots['threads']
-            curr_frame = traceback.format_stack(sys._current_frames()[thd.ident])
+            curr_frame = traceback.format_stack(sys._current_frames().get(thd.ident))
+            if not curr_frame:
+                continue
             prev_frame = snapshot.get(thd.name, {}).get('frame')
             if curr_frame != prev_frame:
                 snapshot.update({thd.name: {'frame': curr_frame, 'counter': 0}})

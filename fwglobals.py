@@ -241,6 +241,9 @@ class Fwglobals(FwObject):
                         'wan_monitor': {
                             'enabled': True
                         },
+                        'autosense': {
+                            'enabled': True if os.path.exists('/usr/bin/fwautosense') else False
+                        }
                     },
                 },
             }
@@ -254,6 +257,7 @@ class Fwglobals(FwObject):
                 'LINUX_INTERFACES': {},
                 'DEV_ID_TO_VPP_IF_NAME': {},
                 'DEV_ID_TO_VPP_TAP_NAME': {},
+                'DEV_ID_TO_LINUX_NAME': {},
                 'STUN': {},
                 'SYMMETRIC_NAT': {},
                 'SYMMETRIC_NAT_TUNNELS': {},
@@ -273,6 +277,7 @@ class Fwglobals(FwObject):
             self.linux_interfaces           = self.db['LINUX_INTERFACES']
             self.dev_id_to_vpp_if_name      = self.db['DEV_ID_TO_VPP_IF_NAME']
             self.dev_id_to_vpp_tap_name     = self.db['DEV_ID_TO_VPP_TAP_NAME']
+            self.dev_id_to_linux_name       = self.db['DEV_ID_TO_LINUX_NAME']
             self.stun_cache                 = self.db['STUN']
             self.sym_nat_cache              = self.db['SYMMETRIC_NAT']
             self.sym_nat_tunnels_cache      = self.db['SYMMETRIC_NAT_TUNNELS']
@@ -353,6 +358,9 @@ class Fwglobals(FwObject):
         self.HOSTAPD_CONFIG_DIRECTORY = '/etc/hostapd/'
         self.NETPLAN_FILES       = {}
         self.NETPLAN_FILE        = '/etc/netplan/99-flexiwan.fwrun.yaml'
+        self.NETPLAN_RECOVERY_FILE_STANDBY= '/etc/netplan/flexiwan.yaml.recovery'
+        self.NETPLAN_RECOVERY_FILE_ACTIVE = '/etc/netplan/flexiwan.recovery.yaml'
+        self.NETPLAN_RECOVERY_BAD_FILE_EXT= '.bad'
         self.WS_STATUS_ERROR_NOT_APPROVED = 403
         self.WS_STATUS_ERROR_LOCAL_ERROR  = 800 # Should be over maximal HTTP STATUS CODE - 699
         self.WS_TIMEOUT                   = 180 # seconds, if no requests were received in X seconds - reconnect
@@ -448,6 +456,21 @@ class Fwglobals(FwObject):
 
         with open(debug_conf_file, 'r') as debug_conf_file:
             self.cfg.debug = yaml.load(debug_conf_file, Loader=yaml.SafeLoader)
+
+        # If 'autosense' does not present in file, add it, as it is required for agent logic.
+        # And I don't know when the autosense feature will be added.
+        # So, figure it's availability out of presense of /usr/bin/fwautosense script.
+        # When the feature wil be added, the code below could be removed.
+        #
+        if not 'agent' in self.cfg.debug:
+            self.cfg.debug.update({'agent': {}})
+        if not 'features' in self.cfg.debug['agent']:
+            self.cfg.debug['agent'].update({'features': {}})
+        if not 'autosense' in self.cfg.debug['agent']['features']:
+            self.cfg.debug['agent']['features'].update({'autosense': {
+                'enabled': True if os.path.exists('/usr/bin/fwautosense') else False
+            }})
+
 
     def create_agent(self, initialize=True):
         """Create the fwagent and the rest of supporting objects (that are globals for historical reasons).
@@ -803,9 +826,7 @@ class Fwglobals(FwObject):
 
         # Go over list of aggregations and execute their requests one by one.
         #
-        apis = list(aggregations.keys())
         executed_apis = []
-
         for api in ['_call_system_api', '_call_router_api', '_call_applications_api']:
             if api in aggregations:
                 api_call_func = self._get_api_object_attr(api, 'call')

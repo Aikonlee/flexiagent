@@ -4155,6 +4155,16 @@ def os_system(cmd, log_prefix="", log=True, print_error=True, raise_exception_on
 
     return (not bool(rc), error)
 
+def os_remove(glob_pattern, raise_exception_on_error=False):
+    failed = {}
+    for filepath in glob.glob(glob_pattern):
+        try:
+            os.remove(filepath)
+        except Exception as e:
+            failed.update({filepath: str(e)})
+    if failed and raise_exception_on_error:
+        raise Exception(str(failed))
+
 def detect_gcp_vm():
     '''Detect if the machine is a VM of Google Cloud Platform.
     '''
@@ -4231,6 +4241,32 @@ def exec_with_retrials(cmd, retrials = 30, expected_to_fail=False):
                 return True
         time.sleep(1)
     return False
+
+def call_func_with_retrials(func, args, check_func=None, check_args=None, retrials=30):
+    '''Calls the python function, and if the function fails, retries the call.
+    The retrials are repeated every 1 second until either function succeeds or
+    'retrials' limit is reached.
+        Function is considered to be failed if:
+    1. The 'check_func' was provided and it returned value that was evaluated to False
+    2. The 'check_func' was not provided and 'func' returned value evaluated to False
+    '''
+    ret = None
+    for _ in range(retrials):
+        try:
+            ret = func(*args)
+            if check_func:
+                if check_args:
+                    ret_check = check_func(check_args)
+                else:
+                    ret_check = check_func(check_args)
+                if ret_check:
+                    break
+            elif ret:
+                break
+        except Exception as e:
+            raise e
+        time.sleep(1)
+    return ret
 
 def exec_to_file(cmd, file_name):
     with open(file_name, 'w') as f:
@@ -4487,3 +4523,34 @@ def allocate_bridge_id(object_id, type, result_cache=None):
         result_cache['cache']['bridge_id_1'] = bridge_id+1
 
     return bridge_id
+
+def check_network(addresses=['8.8.8.8'], url='manage.flexiwan.com'):
+    '''Pings some public network and checks if DNS resolution works.
+    If all is right, returns True. Otherwise - False.
+    '''
+    ping_ok = True
+    for ip in addresses:
+        ping_ok, _ = fwutils.os_system(f"ping -c 1 {ip} > /dev/null")
+        fwglobals.log.debug(f"check_network: ping({ip}): {ping_ok}")
+        if ping_ok:
+            fwglobals.log.debug(f"check_network: ping({ip}) succeeded")
+            break
+
+    nslookup_ok, _ = fwutils.os_system(f"nslookup {url} > /dev/null")
+    fwglobals.log.debug(f"check_network: nslookup({url}): {nslookup_ok}")
+
+    return (ping_ok and nslookup_ok)
+
+def get_kernel_interfaces():
+    '''Retrieves device names and PCI-s from kernel.
+    Returns dictionary that maps PCI addresses into device names.
+    '''
+    devices = {}
+    out = subprocess.check_output("ls -l /sys/class/net/*/device", shell=True).decode().strip()
+    # lrwxrwxrwx 1 root root 0 Feb 24 19:21 /sys/class/net/enp0s10/device -> ../../../0000:00:0a.0
+    for dev_line in out.split('\n'):
+        m = re.match(r'.*/sys/class/net/(.*).device -> .*/([.:0-9a-f]+)$', dev_line)
+        if m:
+            devices.update(
+                {f"pci:{fwutils.dev_id_to_full(m.group(2))}": m.group(1)})
+    return devices
