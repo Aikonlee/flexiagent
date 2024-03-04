@@ -20,6 +20,7 @@
 
 import os
 import psutil
+import subprocess
 import time
 import threading
 
@@ -31,6 +32,7 @@ import fwnetplan
 import fwutils
 import fwroutes
 import fwthread
+import fw_os_utils
 
 from fwobject import FwObject
 
@@ -54,9 +56,36 @@ class FwPppoeConnection():
         self.tun_if_name = ''
         self.tun_vpp_if_name = ''
         self.tun_vppsb_if_name = ''
-        self.linux_if_name = fwutils.dev_id_to_linux_if(self.dev_id)
+        self.linux_if_name = ''
+        self.ppp_if_name = ''
+        self.if_name = ''
+
+        self._initialize_interface_names()
+
+    def _get_linux_if_name_from_conf(self):
+        try:
+            ifname_output = subprocess.check_output(f'cat {self.path + self.filename} | grep ifname', shell=True).decode().strip() # -> ifname ppp-enp0s10
+            return ifname_output.split(' ')[-1].split('-')[-1]
+        except:
+            pass
+
+    def _initialize_interface_names(self):
+        linux_if_name = fwutils.dev_id_to_linux_if_name(self.dev_id)
+        if not linux_if_name: # linux_if_name is None if VPP is running and interface is assigned as it is under DPDK
+            linux_if_name = self._get_linux_if_name_from_conf()
+        if not linux_if_name:
+            self.log.error(f"_initialize_interface_names: cannot find linux_if_name for {self.dev_id}")
+            return
+        
+        self.linux_if_name = linux_if_name
         self.ppp_if_name = f'ppp-{self.linux_if_name}'
         self.if_name = self.linux_if_name
+
+        vpp_does_run = fw_os_utils.vpp_does_run()
+        is_assigned = fwglobals.g.router_cfg.get_interfaces(dev_id=self.dev_id)
+
+        if vpp_does_run and is_assigned:
+            self.setup_tun_if_params()
 
     def __str__(self):
         usepeerdns = 'usepeerdns' if self.usepeerdns else ''
