@@ -1,0 +1,17 @@
+[
+{
+  "entity": "agent",
+  "message": "add-pppoe-config",
+  "params": {
+    "is_enabled": true,
+    "if_name":"__INTERFACE_3__dev_id",
+    "username": "test",
+    "password": "test",
+    "mtu": 1492,
+    "mru": 1500,
+    "metric": 100,
+    "usepeerdns": true,
+    "nameservers": []
+  }
+}
+]

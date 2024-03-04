@@ -1,4 +1,5 @@
 # device type: lshw -c system
+# list network devices and their PCI bus info: sudo lshw -c network -businfo
 # IMPORTANT!
 # The list of dev_ids must be ordered like: (pci:0000:00:08.0, pci:0000:00:09.0, 0000:00:03.0)
 # The last dev_id (__INTERFACE_3__dev_id) must be the first alphabetic.
