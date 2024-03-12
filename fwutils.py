@@ -2100,19 +2100,14 @@ def yaml_dump(var):
 #
 def valid_message_string(str):
     """Ensure that string contains only allowed by management characters.
-    To mitigate security risks management limits text that might be received
-    within responses to the management-to-device requests.
-    This function ensure the compliance of string to the management requirements.
+    This function ensures the compliance of string to the management requirements.
 
     :param str:        String.
 
     :returns: 'True' if valid and 'False' otherwise.
     """
-    if len(str) > 200:
-        fwglobals.log.excep("valid_message_string: string is too long")
-        return False
-    # Enable following characters only: [0-9],[a-z],[A-Z],'-','_',' ','.',':',',', etc.
-    tmp_str = re.sub(r'[-_.,:0-9a-zA-Z_" \']', '', str)
+    # Enable the following characters only: [0-9],[a-z],[A-Z],'-','_',' ','.',':',',', etc.
+    tmp_str = re.sub(r'[-_.,:0-9a-zA-Z_\"\{\}\/\'\[\]\(\) ]', '', str)
     if len(tmp_str) > 0:
         fwglobals.log.excep("valid_message_string: string has not allowed characters")
         return False
@@ -3324,6 +3319,11 @@ def frr_clean_files():
     if os.path.exists(fwglobals.g.FRR_ZEBRA_FILE + '.sav'): # frr cache file
         os.remove(fwglobals.g.FRR_ZEBRA_FILE + '.sav')
 
+    if os.path.exists(fwglobals.g.FRR_STATICD_FILE):
+        os.remove(fwglobals.g.FRR_STATICD_FILE)
+    if os.path.exists(fwglobals.g.FRR_STATICD_FILE + '.sav'): # frr cache file
+        os.remove(fwglobals.g.FRR_STATICD_FILE + '.sav')
+
     with FwFrr(fwglobals.g.FRR_DB_FILE) as db_frr:
         db_frr.clean()
 
@@ -4204,7 +4204,8 @@ def shutdown_activate_bgp_peer_if_exists(neighbor_ip, shutdown):
         if not exists:
             return (True, None)
 
-        vtysh_cmd = ['router bgp']
+        local_asn = bgp_config.get('localAsn')
+        vtysh_cmd = [f'router bgp {local_asn}']
         if shutdown:
             vtysh_cmd.append(f'neighbor {neighbor_ip} shutdown')
         else:

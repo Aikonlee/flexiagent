@@ -26,8 +26,10 @@ import json
 import hashlib
 import os
 import Pyro4
+import random
 import re
 import signal
+import string
 import traceback
 import yaml
 from fwqos import FwQoS
@@ -37,6 +39,7 @@ import threading
 import fw_os_utils
 import fw_vpp_coredump_utils
 import fwlte
+import ipaddress
 
 from fwsqlitedict import FwSqliteDict
 
@@ -212,8 +215,21 @@ class Fwglobals(FwObject):
                 self.WAN_MONITOR_SERVERS               = agent_conf.get('monitor_wan',{}).get('servers', DEFAULT_WAN_MONITOR_SERVERS)
                 self.WAN_MONITOR_PROBE_TIMEOUT         = agent_conf.get('monitor_wan',{}).get('probe_timeout', DEFAULT_WAN_MONITOR_PROBE_TIMEOUT)
                 self.DAEMON_SOCKET_NAME  = agent_conf.get('daemon_socket',  DEFAULT_DAEMON_SOCKET_NAME)
+                # Check if config has a valid logical device interface input
+                try:
+                    device_ip = agent_conf.get('logical_interface_ip')
+                    if device_ip:
+                        # Validate the input logical interface IP and represent it as a prefix
+                        ipaddress.ip_address(device_ip)
+                        device_ip += '/32'
+                    self.DEVICE_LOGICAL_INTERFACE_IP = device_ip
+                except ValueError as e:
+                    log.warning('Invalid device logical IP address %s' % str(e))
+                    self.DEVICE_LOGICAL_INTERFACE_IP = None
+
                 autosense_conf = conf.get('autosense', {})
                 self.AUTOSENSE_ENABLED                 = autosense_conf.get('enabled', DEFAULT_AUTOSENSE_ENABLED)
+
             except Exception as e:
                 if log:
                     log.excep("%s, set defaults" % str(e))
@@ -328,6 +344,7 @@ class Fwglobals(FwObject):
         self.FRR_CONFIG_FILE     = '/etc/frr/frr.conf'
         self.FRR_OSPFD_FILE      = '/etc/frr/ospfd.conf'
         self.FRR_BGPD_FILE      = '/etc/frr/bgpd.conf'
+        self.FRR_STATICD_FILE   = '/etc/frr/staticd.conf'
         self.FRR_VTYSH_FILE      = '/etc/frr/vtysh.conf'
         self.FRR_OSPF_ACL       = 'fw-redist-ospf-acl'
         self.FRR_OSPF_ROUTE_MAP = 'fw-redist-ospf-rm'
@@ -365,8 +382,9 @@ class Fwglobals(FwObject):
         self.WAN_FAILOVER_WND_SIZE         = 20         # 20 pings, every ping waits a second for response
         self.WAN_FAILOVER_THRESHOLD        = 12         # 60% of pings lost - enter the bad state, 60% of pings are OK - restore to good state
         self.WAN_FAILOVER_METRIC_WATERMARK = 2000000000 # Bad routes will have metric above 2000000000
-        self.LOOPBACK_ID_LAN_NAT          =  16383      # Loopback id in vpp is up to 16384, so we use this range for switch feature
-        self.LOOPBACK_ID_SWITCHES          = [16300, 16382] # Loopback id in vpp is up to 16384, so we use this range for switch feature
+        self.DEVICE_LOGICAL_INTERFACE     =  16383 # Last in the range used for device logical interface configuration
+        self.LOOPBACK_ID_LAN_NAT          =  16382 # Last before used for LAN NAT loopback interface configuration
+        self.LOOPBACK_ID_SWITCHES          = [16300, 16381] # Loopback id in vpp is up to 16384, so we use this range for switch feature
         self.LOOPBACK_ID_TUNNELS           = [1, 16299]  # Loopback id in vpp is up to 16384, so we use this range for tunnels
         self.DUMP_FOLDER                   = '/var/log/flexiwan/fwdump'
         self.DEFAULT_DNS_SERVERS           = ['8.8.8.8', '8.8.4.4']
@@ -638,6 +656,26 @@ class Fwglobals(FwObject):
 
     def _call_applications_api(self, request):
         return self.applications_api.call(request)
+
+    def inject_request(self, request, activity=""):
+        """Handle injected (not originated from flexiManage) request.
+
+        :param request:          The received request
+        :param activity:         The originating activity (e.g., restore VPP after reboot).
+
+        :returns: Dictionary with error string and status code.
+        """
+
+        system_job_id = ''.join(random.choices(string.ascii_uppercase + string.digits, k=7))
+        system_job_id = 'system_' + system_job_id
+        self.log.debug(f'===={system_job_id}: started===')
+
+        self.jobs.start_recording(system_job_id, request, activity)
+        reply = self.handle_request(request)
+        self.jobs.stop_recording(system_job_id, { 'ok': reply['ok']})
+
+        self.log.debug(f'===={system_job_id}: finished===')
+        return reply
 
     def handle_request(self, request, original_request=None, lock_system=True):
         """Handle request received from flexiManage or injected locally.

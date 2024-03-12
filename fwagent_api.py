@@ -96,37 +96,6 @@ class FWAGENT_API(FwObject):
             raise Exception(reply['message'])
         return reply
 
-    def _prepare_tunnel_info(self, tunnel_ids):
-        tunnel_info = []
-        tunnels = fwglobals.g.router_cfg.get_tunnels()
-        for params in tunnels:
-            try:
-                tunnel_id = params["tunnel-id"]
-                if tunnel_id in tunnel_ids:
-                    # key1-key4 are the crypto keys stored in
-                    # the management for each tunnel
-                    key1 = ""
-                    key2 = ""
-                    key3 = ""
-                    key4 = ""
-                    if "ipsec" in params:
-                        key1 = params["ipsec"]["local-sa"]["crypto-key"]
-                        key2 = params["ipsec"]["local-sa"]["integr-key"]
-                        key3 = params["ipsec"]["remote-sa"]["crypto-key"]
-                        key4 = params["ipsec"]["remote-sa"]["integr-key"]
-                    tunnel_info.append({
-                        "id": str(tunnel_id),
-                        "key1": key1,
-                        "key2": key2,
-                        "key3": key3,
-                        "key4": key4
-                    })
-
-            except Exception as e:
-                self.log.excep("failed to create tunnel information %s" % str(e))
-                raise e
-        return tunnel_info
-
     def _get_device_info(self, params):
         """Get device information.
 
@@ -158,8 +127,8 @@ class FWAGENT_API(FwObject):
                     os.system('sudo reboot')
                 elif update_vpp and fwglobals.g.router_api.state_is_started():
                     self.log.info("_set_cpu_info: Restart the router to apply changes in VPP configuration.")
-                    fwglobals.g.handle_request({'message':'stop-router'})
-                    fwglobals.g.handle_request({'message': 'start-router'})
+                    fwglobals.g.inject_request({'message':'stop-router'}, "Set CPU info")
+                    fwglobals.g.inject_request({'message': 'start-router'}, "Set CPU info")
         except Exception as e:
             reply = {'ok': 0, 'message': str(e) }
         return reply
@@ -334,7 +303,7 @@ class FWAGENT_API(FwObject):
         :returns: Dictionary with status code.
         """
         if fwglobals.g.router_api.state_is_started():
-            fwglobals.g.handle_request({'message':'stop-router'})   # Stop VPP if it runs
+            fwglobals.g.inject_request({'message':'stop-router'}, "Device soft reset")   # Stop VPP if it runs
         fwutils.reset_device_config()
         return {'ok': 1}
 
