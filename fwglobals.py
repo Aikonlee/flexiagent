@@ -384,6 +384,8 @@ class Fwglobals(FwObject):
         self.handle_request_lock           = threading.RLock()
         self.is_gcp_vm                     = fwutils.detect_gcp_vm()
         self.default_vxlan_port            = 4789
+        self.DEADLOCK_PROBE_INTERVAL       = 5   # seconds, between snapshot-ing thread frames
+        self.DEADLOCK_THRESHOLD_PROBES     = 24  # number of probes before deadlock recovery is triggered
 
         # Config limit for QoS scheduler memory usage (limits to 'x' % of configured VPP memory)
         self.QOS_SCHED_MAX_MEMORY_PERCENT = 5

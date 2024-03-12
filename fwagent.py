@@ -1133,13 +1133,14 @@ class FwagentDaemon(FwObject):
         """
         seconds = 0
         while self.active_main_loop:
-            self._watchdog_deadlock()
+            if seconds % fwglobals.g.DEADLOCK_PROBE_INTERVAL:
+                self._watchdog_deadlock()
             seconds += 1
             time.sleep(1)   # Check self.active_main_loop every second to detect Ctrl-C ASAP
 
     def _watchdog_deadlock(self):
 
-        shit_happened = False
+        deadlock_detected = False
         for thd in threading.enumerate():
 
             if not re.match(r'FwThread|FwagentDaemon Main Thread', thd.name):
@@ -1151,38 +1152,36 @@ class FwagentDaemon(FwObject):
                 continue
             prev_frame = snapshot.get(thd.name, {}).get('frame')
             if curr_frame != prev_frame:
-                snapshot.update({thd.name: {'frame': curr_frame, 'counter': 0}})
+                snapshot.update({thd.name: {'frame': curr_frame, 'deadlock_probes': 0}})
+            elif re.search(r'ssl|time.sleep', curr_frame[-1]):
+                # ignore waiting on sockets, timers and queues
+                snapshot[thd.name]['deadlock_probes'] = 0
             else:
-                snapshot[thd.name]['counter'] += 1
-
-            # Ignore waiting on sockets, timers and queues
-            #
-            if re.search(r'ssl|time.sleep', curr_frame[-1]):
-                snapshot[thd.name]['counter'] = 0
+                snapshot[thd.name]['deadlock_probes'] += 1
 
             # If there is undergoing router configuration, other threads might be blocked.
             # In this case, monitor the configuration thread only.
             # Reset all the rest of threads to ensure no false detection.
             #
             if thd.name == "FwThread Message Receiver" and [s for s in curr_frame if re.search(r'self\._handle_received_request',s)]:
-                curr_counter = snapshot[thd.name]['counter']
+                counter = snapshot[thd.name]['deadlock_probes']
                 fwglobals.g.cache.snapshots['threads'] = {}
                 fwglobals.g.cache.snapshots['threads'].update({
                     thd.name: {
                         'frame': curr_frame,
-                        'counter': curr_counter
+                        'deadlock_probes': counter
                         }
                     })
 
-            if snapshot[thd.name]['counter'] > 120:
+            if snapshot[thd.name]['deadlock_probes'] > fwglobals.g.DEADLOCK_THRESHOLD_PROBES:
                 self.log.excep(f"suspect for deadlock: {thd.name}: {snapshot[thd.name]['frame']}")
-                shit_happened = True
+                deadlock_detected = True
 
-        if shit_happened:
+        if deadlock_detected:
             snapshot_str = json.dumps(fwglobals.g.cache.snapshots['threads'], indent=2, sort_keys=True, default=lambda x: x.__dict__)
-            self.log.debug(snapshot_str)
+            self.log.error(snapshot_str)
             self.log.excep("deadlock detected -> exit()")
-            os._exit(66)
+            os._exit(os.EX_TEMPFAIL)
 
 
     def api(self, api_name, api_module=None, api_object=None, **api_args):
