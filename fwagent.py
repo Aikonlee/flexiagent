@@ -336,7 +336,7 @@ class FwAgent(FwObject):
                     pass
                 if e.code == 403: # version too low, try to upgrade immediately
                     self.log.error('Trying device auto upgrade...')
-                    fwglobals.g.handle_request({'message':'upgrade-device-sw','params':{'version':latestVersion}})
+                    fwglobals.g.inject_request({'message':'upgrade-device-sw','params':{'version':latestVersion}}, f"Device auto upgrade to ({latestVersion})")
             elif hasattr(e, 'reason'):
                 self.log.error('register: failed to connect to %s: %s' % (fwglobals.g.cfg.MANAGEMENT_URL, e.reason))
             return None
@@ -924,7 +924,7 @@ class FwagentDaemon(FwObject):
         # Stop vpp ASAP, as no more requests can arrive on connection
         if stop_router:
             try:
-                fwglobals.g.handle_request({'message':'stop-router'})
+                fwglobals.g.inject_request({'message':'stop-router'}, "Stop agent")
                 self.log.debug("router stopped")
             except Exception as e:
                 self.log.excep("failed to stop router: " + str(e))
