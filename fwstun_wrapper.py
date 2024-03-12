@@ -411,7 +411,7 @@ class FwStunWrap(FwObject):
 
         self.sym_nat_tunnels_cache.clear()
         tun_dev_up_set = set()
-        tun_dev_down_set = set()
+        tun_dev_down_dict = {}
 
         # Get list of all IP addresses in the system
         ifaces, os_wan_ips = fwutils.get_all_interfaces()
@@ -449,22 +449,22 @@ class FwStunWrap(FwObject):
                             }
 
                 # at least one tunnel is DOWN on this dev_id
-                tun_dev_down_set.add(tunnel['dev_id'])
+                tun_dev_down_dict[tunnel['dev_id']] = tunnel['src']
 
         # If all tunnels are UP, skip it while clearing the cache
         for dev_id in tun_dev_up_set:
-            if dev_id not in tun_dev_down_set:
+            if dev_id not in tun_dev_down_dict:
                 if self.stun_cache.get(dev_id):
                     self.stun_cache[dev_id]['success'] = True
                     self.stun_cache[dev_id]['send_time'] = 0
                 if self.sym_nat_cache.get(dev_id):
                     self.sym_nat_cache['probe_time'] = 0
 
-        for dev_id in tun_dev_down_set:
+        for dev_id in tun_dev_down_dict.keys():
 
             # Force sending STUN request on behalf of the tunnel's source address
             if self.stun_cache.get(dev_id) and self.stun_cache[dev_id]['success'] == True:
-                self.log.debug("Updating address on dev %s in STUN interfaces cache"%(dev_id))
+                self.log.debug(f"Updating address on dev {dev_id} in STUN interfaces cache")
                 self.stun_cache[dev_id]['success'] = False
                 # it takes around 30 seconds to create a tunnel, so don't
                 # start sending STUN requests right away
@@ -474,17 +474,15 @@ class FwStunWrap(FwObject):
             # Try to discover remote edge ip and port from incoming packets.
             if self.sym_nat_cache.get(dev_id):
                 if self.sym_nat_cache[dev_id]['probe_time'] == 0:
-                    self.log.debug("Re-try to discover remote edge for tunnel: %d on dev %s"%(tunnel_id, dev_id))
-                    self.sym_nat_cache[dev_id]['local_ip'] = tunnel['src']
+                    self.log.debug(f"Re-try to discover remote edge on dev {dev_id} ip {tun_dev_down_dict.get(dev_id)}")
+                    self.sym_nat_cache[dev_id]['local_ip'] = tun_dev_down_dict.get(dev_id)
                     self.sym_nat_cache[dev_id]['probe_time'] = time.time() + 25
-            elif dev_id is not None:
-                self.log.debug("Try to discover remote edge for tunnel %d on dev %s"%(tunnel_id, dev_id))
+            else:
+                self.log.debug(f"Try to discover remote edge on dev {dev_id} ip {tun_dev_down_dict.get(dev_id)}")
                 self.sym_nat_cache[dev_id] = {
-                            'local_ip'    : tunnel['src'],
+                            'local_ip'    : tun_dev_down_dict.get(dev_id),
                             'probe_time'  : time.time() + 25,
                         }
-            else:
-                self.log.debug("Dev is %s for tunnel %d"%(dev_id, tunnel_id))
 
 
     def _is_useStun(self, dev_id):
