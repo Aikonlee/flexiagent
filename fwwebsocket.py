@@ -148,6 +148,7 @@ class FwWebSocketClient(FwObject):
                     sock.shutdown(socket.SHUT_RDWR)
                     sock.close()
                 self.log.error(f"failed to connect to {remote_host}: {str(e)}")
+                self.state = self.FwWebSocketState.IDLE
                 raise e
 
 
@@ -157,13 +158,13 @@ class FwWebSocketClient(FwObject):
         """
         with self.lock:
             if self.state != self.FwWebSocketState.CONNECTED:
-                self.log.debug(f"disconnect(): not connected -> return")
+                self.log.debug(f"disconnect(): not connected")
                 return
             self.state = self.FwWebSocketState.DISCONNECTING
             self.log.debug(f"disconnecting from {self.remote_host}")
 
             #self.ws.shutdown() # The shutdown() actually calls the close()
-            self.ws.close()     # The close() performs shutdown as well, though not graceful :(
+            self.close()        # The close() performs shutdown as well, though not graceful :(
 
     def close(self):
         with self.lock:
@@ -192,7 +193,7 @@ class FwWebSocketClient(FwObject):
 
         :returns: the received data or None if connection was closed.
         """
-        if not timeout:
+        if timeout is None:
             timeout = 0xffffffff
         self.ws.settimeout(timeout)
 
@@ -220,6 +221,9 @@ class FwWebSocketClient(FwObject):
         except websocket.WebSocketTimeoutException:
             return None
 
+        except (ssl.SSLWantReadError, ssl.SSLWantWriteError):   # handle non blocking recv()
+            return None
+
         except Exception as e:
             self.log.error(f"recv: exception: {str(e)}")
             self.close()
@@ -242,3 +246,6 @@ class FwWebSocketClient(FwObject):
 
     def is_connected(self):
         return self.state == self.FwWebSocketState.CONNECTED
+
+    def is_idle(self):
+        return self.state == self.FwWebSocketState.IDLE

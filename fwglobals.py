@@ -362,8 +362,7 @@ class Fwglobals(FwObject):
         self.HOSTAPD_CONFIG_DIRECTORY = '/etc/hostapd/'
         self.NETPLAN_FILES       = {}
         self.NETPLAN_FILE        = '/etc/netplan/99-flexiwan.fwrun.yaml'
-        self.WS_STATUS_ERROR_NOT_APPROVED = 403
-        self.WS_STATUS_ERROR_LOCAL_ERROR  = 800 # Should be over maximal HTTP STATUS CODE - 699
+        self.WS_STATUS_NOT_APPROVED = 403
         self.WS_TIMEOUT                   = 180 # seconds, if no requests were received in X seconds - reconnect
         self.fwagent = None
         self.pppoe = None
@@ -403,12 +402,6 @@ class Fwglobals(FwObject):
         self.FWAGENT_DAEMON_URI  = 'PYRO:%s@%s:%d' % (self.FWAGENT_DAEMON_NAME, self.FWAGENT_DAEMON_HOST, self.FWAGENT_DAEMON_PORT)
 
         self.db = FwSqliteDict(self.DATA_DB_FILE)  # IMPORTANT! set the db variable regardless of agent initialization
-
-        # Load websocket status codes on which agent should reconnect into a list
-        self.ws_reconnect_status_codes = []
-        for a in dir(self):
-            if re.match("WS_STATUS_", a):
-                self.ws_reconnect_status_codes.append(getattr(self, a))
 
         # Load signal to string map
         self.signal_names = dict((getattr(signal, n), n) \
@@ -459,7 +452,7 @@ class Fwglobals(FwObject):
         with open(debug_conf_file, 'r') as debug_conf_file:
             self.cfg.debug = yaml.load(debug_conf_file, Loader=yaml.SafeLoader)
 
-    def create_agent(self, initialize=True):
+    def create_agent(self):
         """Create the fwagent and the rest of supporting objects (that are globals for historical reasons).
         """
         if self.fwagent:
@@ -526,8 +519,7 @@ class Fwglobals(FwObject):
         # Increase ARP table size to avoid DNS resolution failures on scale
         fwutils.set_linux_arp_table_size()
 
-        if initialize:
-            self.initialize_agent()
+        self.initialize_agent()
         return self.fwagent
 
     def destroy_agent(self):
