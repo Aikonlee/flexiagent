@@ -278,13 +278,16 @@ class FwMessageHandler(FwObject):
         reply       = msg['reply']
         logger      = msg['logger']
         log_prefix  = msg['log_prefix']
+        try:
 
-        # Mask huge or security sensitive replies
-        #
-        if re.match('get-device-(logs|packet-traces)|exec', request.get('message',"")):
-            reply = {"ok":1}
+            # Mask huge or security sensitive replies
+            #
+            if re.match('get-device-(logs|packet-traces)|exec', request.get('message',"")):
+                reply = {"ok":1}
 
-        log_line = log_prefix + "reply\n" + json.dumps(reply, sort_keys=True, indent=1, cls=fwutils.FwJsonEncoder)
-        self.log.debug(log_line)
-        if logger:
-            logger.debug(log_line)
+            log_line = log_prefix + "reply\n" + json.dumps(reply, sort_keys=True, indent=1, cls=fwutils.FwJsonEncoder)
+            self.log.debug(log_line)
+            if logger:
+                logger.debug(log_line)
+        except Exception as e:
+            self.log.warning(f'failed to print reply for {request}. {str(e)}')

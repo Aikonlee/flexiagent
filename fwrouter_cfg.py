@@ -26,7 +26,7 @@ import traceback
 import copy
 
 from fwcfg_database import FwCfgDatabase
-from fwroutes       import FwRoute, FwConditionalRoute
+from fwroutes       import FwRoute, FwConditionalRoute, get_linux_route_metric
 
 import fwglobals
 import fwrouter_api
@@ -158,12 +158,15 @@ class FwRouterCfg(FwCfgDatabase):
         routes = self.get_requests('add-route')
         for r in routes:
             if not r.get('condition'):
+                # metric can be changed by WAN Monitoring
+                metric = get_linux_route_metric(r['addr'], r['via'], 'static')
+
                 result.append(FwRoute(
                                 r['addr'],
                                 r['via'],
                                 r.get('dev'),
                                 proto   = 'static',
-                                metric  = int(r.get('metric', '0')),
+                                metric  = metric if metric else int(r.get('metric', '0')),
                                 on_link = r.get('onLink', False),
                                 dev_id  = r.get('dev_id')
                                 ))
@@ -174,13 +177,16 @@ class FwRouterCfg(FwCfgDatabase):
         routes = self.get_requests('add-route')
         for r in routes:
             if r.get('condition'):
+                # metric can be changed by WAN Monitoring
+                metric = get_linux_route_metric(r['addr'], r['via'], 'static')
+                
                 result.append(FwConditionalRoute(
                                 r['condition'],
                                 r['addr'],
                                 r['via'],
                                 r.get('dev'),
                                 proto   = 'static',
-                                metric  = int(r.get('metric', '0')),
+                                metric  = metric if metric else int(r.get('metric', '0')),
                                 on_link = r.get('onLink', False),
                                 dev_id  = r.get('dev_id')
                                 ))
@@ -189,15 +195,22 @@ class FwRouterCfg(FwCfgDatabase):
     def get_routing_filters(self):
         return self.get_requests('add-routing-filter')
 
-    def get_tunnels(self, routing=None):
+    def get_tunnels(self, routing=None, remote_loopback_ip=None):
         tunnels = self.get_requests('add-tunnel')
-        if routing:
-            result = []
-            for tunnel in tunnels:
-                if routing == tunnel.get('loopback-iface', {}).get('routing'):
-                    result.append(tunnel)
-            tunnels = result
-        return tunnels
+        if not routing and not remote_loopback_ip:
+            return tunnels
+        
+        result = []
+        for tunnel in tunnels:
+            loopback_ifc = tunnel.get('loopback-iface', {})
+            if routing and routing != loopback_ifc.get('routing'):
+                continue
+            if remote_loopback_ip:
+                tunnel_remote_ip = fwutils.build_tunnel_remote_loopback_ip(loopback_ifc.get('addr'))
+                if remote_loopback_ip != tunnel_remote_ip:
+                    continue
+            result.append(tunnel)
+        return result
 
     def get_bgp(self):
         bgp_req = self.get_requests('add-routing-bgp')

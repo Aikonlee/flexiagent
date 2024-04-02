@@ -636,3 +636,10 @@ def add_remove_static_routes(via, is_add):
         success, err_str = add_remove_route(addr, via, metric, not is_add, dev_id, 'static', on_link=on_link)
         if not success:
             fwglobals.log.error(f"failed to add/remove static route ({str(route)}): {err_str}")
+
+def get_linux_route_metric(addr, via, proto):
+    linux_routes = FwLinuxRoutes(prefix=addr, via=via, proto=proto)
+    # result expected to be one route only
+    for linux_route in dict.values(linux_routes):
+        return linux_route.metric
+    return None
