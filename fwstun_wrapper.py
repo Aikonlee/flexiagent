@@ -62,6 +62,7 @@ class FwStunWrap(FwObject):
         self.sym_nat_cache = fwglobals.g.cache.sym_nat_cache
         self.sym_nat_tunnels_cache = fwglobals.g.cache.sym_nat_tunnels_cache
         self.thread_stun   = None
+        self.thread_run_sock   = None
         self.standalone    = not fwglobals.g.cfg.debug['agent']['features']['stun']['enabled']
         self.stun_retry    = 60
         fwstun.set_log(fwglobals.log)
@@ -95,6 +96,7 @@ class FwStunWrap(FwObject):
             return
 
         self.vxlan_port = fwutils.get_vxlan_port()
+        self.probe_tunnels_dev_new = {}
 
         self._initialize_stun_cache()
 
@@ -105,7 +107,30 @@ class FwStunWrap(FwObject):
         self.thread_stun = threading.Thread(target=self._stun_thread, name='STUN Thread')
         self.thread_stun.start()
 
+        self.thread_run_sock = threading.Thread(target=self._run_sock_thread, name='STUN Socket Thread')
+        self.thread_run_sock.start()
+
         super().initialize()
+
+    def _run_sock_thread(self, *args):
+        self.log.debug(f"tid={fwutils.get_thread_tid()}: {threading.current_thread().name}")
+        slept = 1
+        
+        while not fwglobals.g.router_threads.teardown:
+            
+            try:
+                if not fwglobals.g.router_api.state_is_starting_stopping():
+                    self.log.debug("******     Check the sockets     ***** ")
+                    fwstun.read_from_sockets()
+        
+            except Exception as e:
+                self.log.error("%s: %s (%s)" %
+                    (threading.current_thread().getName(), str(e), traceback.format_exc()))
+                pass
+
+            time.sleep(1)
+            slept += 1
+
 
     def _initialize_stun_cache(self):
         self.stun_cache.clear()
@@ -134,6 +159,9 @@ class FwStunWrap(FwObject):
         if self.thread_stun:
             self.thread_stun.join()
             self.thread_stun = None
+        if self.thread_run_sock:
+            self.thread_run_sock.join()
+            self.thread_run_sock = None
         super().finalize()
 
     def _update_cache_from_OS(self):
@@ -424,6 +452,8 @@ class FwStunWrap(FwObject):
             if tunnel_stat.get('status') == 'up':
                 # at least one tunnel is UP on this dev_id
                 tun_dev_up_set.add(tunnel['dev_id'])
+                self.log.debug("++++ Tunnel %d is up. IP SRC %s"\
+                        %(tunnel_id, tunnel['src']))
             else:
                 # Down tunnel found. However, the tunnel might be disconnected due to changes in
                 # source IP address. In that case, the current source address of the tunnel
@@ -445,12 +475,13 @@ class FwStunWrap(FwObject):
                                 'src'       : tunnel['src'],
                                 'dst'       : tunnel['dst'],
                                 'dstPort'   : tunnel['dstPort'],
+                                'dev_id'    : tunnel['dev_id'],
                                 'vni'       : self._get_vni(tunnel_id, encryption_mode)
                             }
 
                 # at least one tunnel is DOWN on this dev_id
                 tun_dev_down_dict[tunnel['dev_id']] = tunnel['src']
-
+            
         # If all tunnels are UP, skip it while clearing the cache
         for dev_id in tun_dev_up_set:
             if dev_id not in tun_dev_down_dict:
@@ -462,6 +493,7 @@ class FwStunWrap(FwObject):
 
         for dev_id in tun_dev_down_dict.keys():
 
+            self.log.debug("+++ in tun_dev_down_set::: dev_id %s tun_id %d "%(dev_id, tunnel_id))
             # Force sending STUN request on behalf of the tunnel's source address
             if self.stun_cache.get(dev_id) and self.stun_cache[dev_id]['success'] == True:
                 self.log.debug(f"Updating address on dev {dev_id} in STUN interfaces cache")
@@ -514,7 +546,7 @@ class FwStunWrap(FwObject):
             return tunnel_id*2
         else:
             return tunnel_id*2+1
-
+        
     def _probe_symmetric_nat(self):
         """ Assume that tunnel in down state has remote edge behind symmetric NAT.
             Try to discover the remote edge address/port from incoming packets.
@@ -526,7 +558,9 @@ class FwStunWrap(FwObject):
             return
 
         probe_tunnels = {}
-
+        self.log.debug(f"Tunnel/STUN:                                           ++++ ")
+        self.log.debug(f"Tunnel/STUN: ++++ probe_tunnels_dev_new  {self.probe_tunnels_dev_new}")
+        self.log.debug(f"Tunnel/STUN:                                           ++++ ")
         for dev_id in list(self.sym_nat_cache):
             cached_addr = self.sym_nat_cache.get(dev_id)
             if not cached_addr or cached_addr.get('probe_time', 0) == 0:
@@ -540,10 +574,25 @@ class FwStunWrap(FwObject):
                 self.log.debug("Tunnel: discovering remote ip for tunnels with src %s:%s on device %s" \
                     %(src_ip, src_port, dev_name))
                 probe_tunnels_dev = fwstun.get_remote_ip_info(src_ip, src_port, dev_name)
+                if not probe_tunnels_dev:
+                    for tun_d in self.probe_tunnels_dev_new.values():
+                        self.log.debug(f"Tunnel: ++++ probe_tunnels_dev_new   {tun_d}")
+                        if tun_d['dev_name'] == dev_name:
+                            self.log.debug(f"Tunnel: ++++ probe_tunnels_dev_new  item  {self.probe_tunnels_dev_new}")
+                            probe_tunnels_dev.add(tun_d)
+                
+                    self.log.debug("Tunnel: ++++  find probe_tunnels_dev %s on dev %s" %(probe_tunnels_dev, dev_name))
+                    #probe_tunnels_dev = self.probe_tunnels_dev_new
+                    #probe_tunnels_dev_new = {}
                 self.log.debug("Tunnel: discovered tunnels %s on dev %s" %(probe_tunnels_dev, dev_name))
                 probe_tunnels.update(probe_tunnels_dev)
                 cached_addr['probe_time'] = 0
 
+        self._handle_symmetric_nat_response(probe_tunnels)
+
+    def _handle_tunnel_response(self, probe_tunnels):
+                
+        self.log.debug("++++ Tunnel:  _handle_tunnel_response tunnels %s " %(probe_tunnels))
         self._handle_symmetric_nat_response(probe_tunnels)
 
     def _handle_symmetric_nat_response(self, probe_tunnels):
@@ -555,6 +604,7 @@ class FwStunWrap(FwObject):
         tunnel_stats  = fwtunnel_stats.tunnel_stats_get()
         if not tunnels or not probe_tunnels or not tunnel_stats:
             return
+        self.log.debug("Tunnel +++:  _handle_tunnel_response tunnels %s " %(probe_tunnels))
 
         for tunnel in tunnels:
             tunnel_id = tunnel['tunnel-id']
@@ -598,8 +648,28 @@ class FwStunWrap(FwObject):
             src_port = self.vxlan_port
             dst_ip = tunnel['dst']
             dst_port = int(tunnel['dstPort'])
+            
+            self.log.debug(f"_send_symmetric_nat:  get get_sockets_by_addr() {src_ip}:{src_port} ")
+            s = fwstun.get_sockets_by_addr(src_ip, src_port, dev_name)
+            nat_type1, nat1, stun_idx1 = fwstun.get_nat_type(s, src_ip, src_port, \
+                                stun_host=dst_ip, stun_port=dst_port, idx_start = 0)
+            self.log.debug(f"_send_symmetric_nat: call send stun pkt {src_ip}:{src_port} to {dst_ip}:{dst_port}")
+    
             vxLanVni      = '%x' % (tunnel['vni'])
             vxLanMsgType  = '08000000'
             vxLanReserved = '00'
-            msg = vxLanMsgType + vxLanVni.zfill(6) + vxLanReserved
-            fwutils.send_udp_packet(src_ip, src_port, dst_ip, dst_port, dev_name, msg)
+            self.log.debug("++++ : vxLanVni %s (%d) .... data tunnel %s" %( vxLanVni, tunnel['vni'], tunnel))
+            #vxLanPkt = fwstun.stun_request_data(dev_id=tunnel['dev_id'])
+            vxLanPkt = ''
+            notknow = '0200'
+
+            intf_mac = fwutils.get_vpp_tap_interface_mac_addr(tunnel['dev_id'])
+            linux_if_name = fwutils.dev_id_to_linux_if_name_safe(tunnel['dev_id'])
+            
+            msg = vxLanMsgType + vxLanVni.zfill(6) + vxLanReserved  + notknow  + vxLanPkt     
+            #msg = vxLanMsgType + vxLanVni.zfill(6) + vxLanReserved
+            self.log.debug("++++ Send %s:%s to %s:%s: vni (%d) vxLanMsgType %s vxLanMsg  msg %s " %(src_ip, src_port, dst_ip,dst_port, tunnel['vni'], vxLanMsgType, msg))
+            # fwutils.send_udp_packet(src_ip, src_port, dst_ip, """dst_port""" src_port, dev_name, msg)
+            fwutils.send_udp_packet(src_ip, src_port, dst_ip,  dst_port, dev_name, msg)
+            
+            
