@@ -216,7 +216,68 @@ class FWROUTER_API(FwCfgRequestHandler):
         except Exception as e:
             self.thread_monitor_interfaces.log_error(
                 f"_sync_interfaces: {str(e)} ({traceback.format_exc()})")
+            
+        try:
+            self._sync_vrrp_state()
+        except Exception as e:
+            self.thread_monitor_interfaces.log_error(
+                f"_sync_vrrp_state: {str(e)} ({traceback.format_exc()})")
 
+
+    def _sync_vrrp_state(self):
+        if not fwglobals.g.router_cfg.get_vrrp_groups(): 
+            return
+         
+        is_all_vrrp_in_backup_state = False
+        vrrp_dump = fwglobals.g.router_api.vpp_api.vpp.call('vrrp_vr_dump')
+        
+        for vrrp in vrrp_dump:
+            if vrrp.runtime.state & 1:
+                is_all_vrrp_in_backup_state = True
+            else:
+                is_all_vrrp_in_backup_state = False
+                break
+        
+        if fwglobals.g.router_cfg.get_bgp(): # check if BGP enabled
+            bgp_neighbors = fwglobals.g.router_api.frr.get_bgp_neighbors_json()
+        else:
+            bgp_neighbors = {}
+
+        ospf_interfaces = fwglobals.g.router_api.frr.get_ospf_interfaces_json().get('interfaces', {})
+
+        if is_all_vrrp_in_backup_state:
+            for ifc_name in ospf_interfaces:
+                if not ospf_interfaces[ifc_name].get('timerPassiveIface'):
+                    self.log.debug("VRRP is in backup state. Adding OSPF passive to interfaces")
+                    fwutils.frr_vtysh_run(['router ospf', 'passive-interface default', 'end', 'clear ip ospf interface'])
+                # We have set the "default" configuration, which applies to all interfaces.
+                # Therefore, checking one interface is sufficient.
+                #
+                break
+
+            for neighbor_ip, neighbor in bgp_neighbors.items():
+                is_shutdown = neighbor.get('adminShutDown')
+                if is_shutdown:
+                    continue
+                self.log.debug(f"VRRP is in backup state. Shutting down BGP neighbor {neighbor_ip}")
+                fwutils.frr_vtysh_run(['router bgp', f'neighbor {neighbor_ip} shutdown'])
+        else:
+            for ifc_name in ospf_interfaces:
+                if ospf_interfaces[ifc_name].get('timerPassiveIface'):    
+                    self.log.debug("VRRP is not in backup state. Removing OSPF passive from interfaces")
+                    fwutils.frr_vtysh_run(['router ospf', 'no passive-interface default', 'end', 'clear ip ospf interface'])
+                # We have set the "default" configuration, which applies to all interfaces.
+                # Therefore, checking one interface is sufficient.
+                #
+                break
+
+            
+            for neighbor_ip, neighbor in bgp_neighbors.items():
+                is_shutdown = neighbor.get('adminShutDown')
+                if not is_shutdown:
+                    continue
+                self.log.debug(f"VRRP is not in backup state. Activating BGP neighbor {neighbor_ip}")
+                fwutils.frr_vtysh_run(['router bgp', f'no neighbor {neighbor_ip} shutdown'])
 
     def _get_vrrp_optional_tracked_interfaces(self):
         '''This function builds helper mappings between dev-id of the VRRP tracked interfaces
