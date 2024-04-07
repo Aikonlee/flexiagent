@@ -562,3 +562,13 @@ class FwFrr(FwObject):
         except Exception as e:
             self.log.error(f"get_routes_json(): {str(e)}")
             raise e
+
+    def get_bgp_neighbors_json(self):
+        cmd = 'vtysh -c "show bgp neighbors json"'
+        frr_json_output = subprocess.check_output(cmd, shell=True).decode().strip()
+        return json.loads(frr_json_output)
+    
+    def get_ospf_interfaces_json(self):
+        cmd = 'vtysh -c "show ip ospf interface json"'
+        frr_json_output = subprocess.check_output(cmd, shell=True).decode().strip()
+        return json.loads(frr_json_output)
