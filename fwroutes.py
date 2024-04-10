@@ -90,7 +90,11 @@ class FwRoute(FwObject):
         self.on_link    = on_link
 
     def __str__(self):
-        route = '%s via %s dev %s (%s)' % (self.prefix, self.via, self.dev, self.dev_id)
+        route = self.prefix
+        if self.via:
+            route += f' via {self.via}'
+        if self.dev:
+            route += f' dev {self.dev} ({self.dev_id})'
         if self.proto:
             route += (' proto ' + str(self.proto))
         if self.metric:
@@ -513,7 +517,7 @@ class FwLinuxRoutes(dict):
 
         return None
 
-def add_remove_route(addr, via, metric, remove, dev_id=None, proto='static', dev=None, on_link=False, condition=None):
+def add_remove_route(addr, via=None, metric=None, remove=False, dev_id=None, proto='static', dev=None, on_link=False, condition=None):
     """Add/Remove route.
 
     :param addr:            Destination network.
@@ -537,11 +541,14 @@ def add_remove_route(addr, via, metric, remove, dev_id=None, proto='static', dev
         if not dev:
             return (False, f"add_remove_route: interface was not found for dev_id {str(dev_id)}")
 
+    if not via and not dev_id:
+        return (False, f"add_remove_route: interface or gateway are required")
+
     if addr == 'default':
         return (True, None)
 
     pppoe = fwpppoe.is_pppoe_interface(dev_id=dev_id)
-    if not pppoe:  # PPPoE interfaces can use any peer in the world as a GW, so escape sanity checks for it
+    if via and not pppoe:  # PPPoE interfaces can use any peer in the world as a GW, so escape sanity checks for it
         if not on_link and not fwutils.linux_check_gateway_exist(via):
             return (True, None)
         if not remove:
@@ -595,10 +602,12 @@ def add_remove_route(addr, via, metric, remove, dev_id=None, proto='static', dev
                 op = 'del'
             cmd = "sudo ip route %s %s%s proto %s %s" % (op, addr, metric, proto, next_hops)
     else:
-        if via in next_hops:
+        if via and via in next_hops:
             return (False, f"route to {addr} via {via} proto={proto} metric={metric} exists")
         if not dev:
             cmd = "sudo ip route %s %s%s proto %s nexthop via %s %s" % (op, addr, metric, proto, via, next_hops)
+        elif not via:
+            cmd = "sudo ip route %s %s%s proto %s dev %s %s %s" % (op, addr, metric, proto, dev, next_hops, 'onlink' if on_link else '')
         else:
             cmd = "sudo ip route %s %s%s proto %s nexthop via %s dev %s %s %s" % (op, addr, metric, proto, via, dev, next_hops, 'onlink' if on_link else '')
 
