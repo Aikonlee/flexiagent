@@ -216,7 +216,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         except Exception as e:
             self.thread_monitor_interfaces.log_error(
                 f"_sync_interfaces: {str(e)} ({traceback.format_exc()})")
-            
+
         try:
             self._sync_vrrp_state()
         except Exception as e:
@@ -225,16 +225,19 @@ class FWROUTER_API(FwCfgRequestHandler):
 
 
     def _sync_vrrp_state(self):
+        if not fwglobals.g.router_cfg.get_vrrp_groups():
+            return
+
         is_all_vrrp_in_backup_state = False
         vrrp_dump = fwglobals.g.router_api.vpp_api.vpp.call('vrrp_vr_dump')
-        
+
         for vrrp in vrrp_dump:
             if vrrp.runtime.state & 1:
                 is_all_vrrp_in_backup_state = True
             else:
                 is_all_vrrp_in_backup_state = False
                 break
-        
+
         if fwglobals.g.router_cfg.get_bgp(): # check if BGP enabled
             bgp_neighbors = fwglobals.g.router_api.frr.get_bgp_neighbors_json()
         else:
@@ -260,15 +263,14 @@ class FWROUTER_API(FwCfgRequestHandler):
                 fwutils.frr_vtysh_run(['router bgp', f'neighbor {neighbor_ip} shutdown'])
         else:
             for ifc_name in ospf_interfaces:
-                if ospf_interfaces[ifc_name].get('timerPassiveIface'):    
+                if ospf_interfaces[ifc_name].get('timerPassiveIface'):
                     self.log.debug("VRRP is not in backup state. Removing OSPF passive from interfaces")
-                    fwutils.frr_vtysh_run(['router ospf', 'no passive-interface default'])
+                    fwutils.frr_vtysh_run(['router ospf', 'no passive-interface default', 'end', 'clear ip ospf interface'])
                 # We have set the "default" configuration, which applies to all interfaces.
                 # Therefore, checking one interface is sufficient.
                 #
                 break
 
-            
             for neighbor_ip, neighbor in bgp_neighbors.items():
                 is_shutdown = neighbor.get('adminShutDown')
                 if not is_shutdown:
