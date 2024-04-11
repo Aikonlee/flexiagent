@@ -144,6 +144,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         self.thread_monitor_interfaces = None
         self.vpp_coredump_in_progress = False
         self.monitor_interfaces  = {}  # Interfaces that are monitored for IP changes
+        self.last_is_all_vrrp_groups_in_backup_state = False
 
         pending_cfg_db = fwrouter_cfg.FwRouterCfg(pending_cfg_file)
         FwCfgRequestHandler.__init__(self, fwrouter_translators, cfg, pending_cfg_db)
@@ -225,18 +226,24 @@ class FWROUTER_API(FwCfgRequestHandler):
 
 
     def _sync_vrrp_state(self):
-        if not fwglobals.g.router_cfg.get_vrrp_groups():
+        # If VRRP is not configured, there is no need to proceed.
+        # However, if "last_is_all_vrrp_groups_in_backup_state" is set to True, we must return the routes.
+        # This situation can occur when VRRP was previously installed and was in a backup state, but then the user removed it.
+        if not fwglobals.g.router_cfg.get_vrrp_groups() and not self.last_is_all_vrrp_groups_in_backup_state:
             return
 
-        is_all_vrrp_in_backup_state = False
-        vrrp_dump = fwglobals.g.router_api.vpp_api.vpp.call('vrrp_vr_dump')
+        is_all_vrrp_groups_in_backup_state = False
 
+        vrrp_dump = fwglobals.g.router_api.vpp_api.vpp.call('vrrp_vr_dump')
         for vrrp in vrrp_dump:
             if vrrp.runtime.state & 1:
-                is_all_vrrp_in_backup_state = True
+                is_all_vrrp_groups_in_backup_state = True
             else:
-                is_all_vrrp_in_backup_state = False
+                is_all_vrrp_groups_in_backup_state = False
                 break
+
+        if is_all_vrrp_groups_in_backup_state == self.last_is_all_vrrp_groups_in_backup_state:
+            return # nothing changed
 
         if fwglobals.g.router_cfg.get_bgp(): # check if BGP enabled
             bgp_neighbors = fwglobals.g.router_api.frr.get_bgp_neighbors_json()
@@ -245,7 +252,7 @@ class FWROUTER_API(FwCfgRequestHandler):
 
         ospf_interfaces = fwglobals.g.router_api.frr.get_ospf_interfaces_json().get('interfaces', {})
 
-        if is_all_vrrp_in_backup_state:
+        if is_all_vrrp_groups_in_backup_state:
             for ifc_name in ospf_interfaces:
                 if not ospf_interfaces[ifc_name].get('timerPassiveIface'):
                     self.log.debug("VRRP is in backup state. Adding OSPF passive to interfaces")
@@ -277,6 +284,9 @@ class FWROUTER_API(FwCfgRequestHandler):
                     continue
                 self.log.debug(f"VRRP is not in backup state. Activating BGP neighbor {neighbor_ip}")
                 fwutils.frr_vtysh_run(['router bgp', f'no neighbor {neighbor_ip} shutdown'])
+
+        # save last result for the next iteration so we can detect a change
+        self.last_is_all_vrrp_groups_in_backup_state = is_all_vrrp_groups_in_backup_state
 
     def _get_vrrp_optional_tracked_interfaces(self):
         '''This function builds helper mappings between dev-id of the VRRP tracked interfaces
