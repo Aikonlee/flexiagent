@@ -637,7 +637,7 @@ class FwStartupConf(FwStartupConfParsed):
 
 		# Parse "corelist-hqos-threads 1-5" or "corelist-hqos-threads 1" string into list
 		#
-		corelist_workers_list = re.split('[-|\s]+', corelist_workers_string.strip())
+		corelist_workers_list = re.split(r'[-|\s]+', corelist_workers_string.strip())
 		if len(corelist_workers_list) < 4:
 			raise Exception("get_cpu_hqos_workers: not supported format: '%s'" % corelist_workers_string)
 		if len(corelist_workers_list) == 4:
@@ -658,7 +658,7 @@ class FwStartupConf(FwStartupConfParsed):
 
 		# Parse "corelist-workers 1-5" or "corelist-workers 2" string into list
 		#
-		corelist_workers_list = re.split('[-|\s]+', corelist_workers_string.strip())
+		corelist_workers_list = re.split('r[-|\s]+', corelist_workers_string.strip())
 		if len(corelist_workers_list) < 3:
 			raise Exception("get_cpu_workers: not supported format: '%s'" % corelist_workers_string)
 		if len(corelist_workers_list) == 3:

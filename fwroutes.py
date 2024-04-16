@@ -410,6 +410,13 @@ class FwLinuxRoutes(dict):
     def __getitem__(self, item):
         return self[item]
 
+    def __iadd__(self, src_obj):  # overriding "+=" for "self += src_obj"
+        for src_key, src_route in src_obj.items():
+            if src_key in self:
+                raise NotImplementedError(f"key {src_key} exists in destination")
+            self[src_key] = src_route
+        return self
+
     def _linux_get_routes(self, prefix=None, preference=None, via=None, proto=None):
         if not proto:
             proto_id = None
@@ -564,7 +571,7 @@ def add_remove_route(addr, via, metric, remove, dev_id=None, proto='static', dev
         # WAN Monitor might increase the metric to 2.000.000.000+. Check if this is the case.
         #
         metric = metric + fwglobals.g.WAN_FAILOVER_METRIC_WATERMARK
-        routes_linux   = FwLinuxRoutes(prefix=addr, preference=metric, proto=proto)
+        routes_linux  += FwLinuxRoutes(prefix=addr, preference=metric, proto=proto)
         route_in_linux = routes_linux.find(addr, metric, via)
         if remove and not route_in_linux:
             return (True, None)     # route to be removed does not exist
