@@ -1400,7 +1400,7 @@ def vpp_get_tap_mapping():
     taps = taps.splitlines()
 
     for line in taps:
-        tap_info = re.search("([/\w-]+) -> ([\S]+)", line)
+        tap_info = re.search(r"([/\w-]+) -> ([\S]+)", line)
         if tap_info:
             vpp_if_name_dst = tap_info.group(1)
             vpp_if_name_src = tap_info.group(2)
