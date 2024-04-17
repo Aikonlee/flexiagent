@@ -411,9 +411,13 @@ class FwLinuxRoutes(dict):
         return self[item]
 
     def __iadd__(self, src_obj):  # overriding "+=" for "self += src_obj"
+        '''Overrides the "+=" operator: adds items from 'src_obj' dict into self.
+        If item with same key exists in self, the KeyError exception is thrown.
+        If you need different approach, please add dedicated function, e.g. update().
+        '''
         for src_key, src_route in src_obj.items():
             if src_key in self:
-                raise NotImplementedError(f"key {src_key} exists in destination")
+                raise KeyError(f"key {src_key} exists in destination")
             self[src_key] = src_route
         return self
 
