@@ -63,7 +63,6 @@ import fwmultilink
 import fw_os_utils
 import fwpppoe
 import fwrouter_cfg
-import fwthread
 import fwutils
 import fwwebsocket
 import loadsimulator
@@ -1060,54 +1059,69 @@ class FwagentDaemon(FwObject):
         """
         seconds = 0
         while self.active_main_loop:
-            self._watchdog_deadlock()
+            if seconds % fwglobals.g.DEADLOCK_PROBE_INTERVAL == 0:
+                self._watchdog_deadlock()
             seconds += 1
             time.sleep(1)   # Check self.active_main_loop every second to detect Ctrl-C ASAP
 
     def _watchdog_deadlock(self):
 
-        shit_happened = False
+        deadlock_detected = False
+
+        # If Message Handler thread handles received request,
+        # which means there is undergoing router configuration, other threads might be blocked.
+        # In this case, there is no need to monitor rest thread, check the configuration thread only.
+        # Reset all the rest of threads to ensure no false detection.
+        #
+        thd = fwglobals.g.message_handler.thread_handle_messages
+        if thd:
+            curr_frame = traceback.format_stack(sys._current_frames().get(thd.ident))
+            if [s for s in curr_frame if re.search(r'self\._handle_received_request',s)]:
+                snapshot = fwglobals.g.cache.snapshots['threads']
+                counter  = snapshot.get(thd.name,{}).get('deadlock_probes', 0)
+                if counter < fwglobals.g.DEADLOCK_THRESHOLD_PROBES:
+
+                    prev_frame = snapshot.get(thd.name, {}).get('frame')
+                    counter = 0 if curr_frame != prev_frame else counter + 1
+
+                    fwglobals.g.cache.snapshots['threads'] = {}
+                    fwglobals.g.cache.snapshots['threads'].update({
+                        thd.name: {
+                            'frame':            curr_frame,
+                            'deadlock_probes':  counter
+                            }
+                        })
+                    return
+
+        # Now check all threads.
+        #
         for thd in threading.enumerate():
 
             if not re.match(r'FwThread|FwagentDaemon Main Thread', thd.name):
                 continue
 
             snapshot   = fwglobals.g.cache.snapshots['threads']
-            curr_frame = traceback.format_stack(sys._current_frames()[thd.ident])
+            curr_frame = traceback.format_stack(sys._current_frames().get(thd.ident))
+            if not curr_frame:
+                continue
             prev_frame = snapshot.get(thd.name, {}).get('frame')
             if curr_frame != prev_frame:
-                snapshot.update({thd.name: {'frame': curr_frame, 'counter': 0}})
+                snapshot.update({thd.name: {'frame': curr_frame, 'deadlock_probes': 0}})
+            elif re.search(r'ssl|time.sleep', curr_frame[-1]):
+                # ignore waiting on sockets, timers and queues
+                snapshot[thd.name]['deadlock_probes'] = 0
             else:
-                snapshot[thd.name]['counter'] += 1
+                snapshot[thd.name]['deadlock_probes'] += 1
 
-            # Ignore waiting on sockets, timers and queues
-            #
-            if re.search(r'ssl|time.sleep', curr_frame[-1]):
-                snapshot[thd.name]['counter'] = 0
-
-            # If there is undergoing router configuration, other threads might be blocked.
-            # In this case, monitor the configuration thread only.
-            # Reset all the rest of threads to ensure no false detection.
-            #
-            if thd.name == "FwThread Message Receiver" and [s for s in curr_frame if re.search(r'self\._handle_received_request',s)]:
-                curr_counter = snapshot[thd.name]['counter']
-                fwglobals.g.cache.snapshots['threads'] = {}
-                fwglobals.g.cache.snapshots['threads'].update({
-                    thd.name: {
-                        'frame': curr_frame,
-                        'counter': curr_counter
-                        }
-                    })
-
-            if snapshot[thd.name]['counter'] > 120:
+            if snapshot[thd.name]['deadlock_probes'] > fwglobals.g.DEADLOCK_THRESHOLD_PROBES:
                 self.log.excep(f"suspect for deadlock: {thd.name}: {snapshot[thd.name]['frame']}")
-                shit_happened = True
+                deadlock_detected = True
 
-        if shit_happened:
+        if deadlock_detected:
             snapshot_str = json.dumps(fwglobals.g.cache.snapshots['threads'], indent=2, sort_keys=True, default=lambda x: x.__dict__)
-            self.log.debug(snapshot_str)
+            self.log.error(snapshot_str)
             self.log.excep("deadlock detected -> exit()")
-            os._exit(66)
+            os._exit(os.EX_TEMPFAIL)   # os._exit() terminates the process, so systemd should restart the daemon again
 
 
     def api(self, api_name, api_module=None, api_object=None, **api_args):
