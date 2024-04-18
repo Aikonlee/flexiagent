@@ -64,8 +64,7 @@ class FwThread(threading.Thread):
 
         snapshot = fwglobals.g.cache.snapshots['threads']
         if self.name in snapshot:
-            snapshot[self.name].update({'counter': 0})
-
+            snapshot[self.name]['deadlock_probes'] = 0
 
     def _thread_func(self, args, kwargs):
         ticks = 0
