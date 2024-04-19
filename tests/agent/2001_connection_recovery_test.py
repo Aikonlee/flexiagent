@@ -94,7 +94,7 @@ def test_netplan_recovery():
         finally:
             fwglobals.log.debug(f"{test_name}: netplan recovery: finalize")
             fwutils.os_remove(fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE)
-            fwutils.os_remove('/etc/netplan/*.bad')
+            fwutils.os_remove(f'/etc/netplan/*{fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT}')
             fwutils.os_remove(spoiled_yaml)
             for orig_yaml, temp_yaml in yamls.items():
                 if os.path.exists(temp_yaml):

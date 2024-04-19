@@ -4530,7 +4530,7 @@ def check_network(addresses=['8.8.8.8'], url='manage.flexiwan.com'):
     '''
     ping_ok = True
     for ip in addresses:
-        ping_ok, _ = fwutils.os_system(f"ping -c 1 {ip} > /dev/null")
+        ping_ok, _ = fwutils.exec(f"ping -c 1 {ip} > /dev/null")
         fwglobals.log.debug(f"check_network: ping({ip}): {ping_ok}")
         if ping_ok:
             fwglobals.log.debug(f"check_network: ping({ip}) succeeded")

@@ -79,11 +79,10 @@ sys.path.append(system_checker_path)
 import fwsystem_checker_common
 
 class FwAgentConnectionRecoveryState(enum.Enum):
-    RUN_SYSTEM_CHECKER          = 1
-    ACTIVATE_RECOVERY_NETPLAN   = 2
-    RESET_AUTOSENSE_TO_FACTORY  = 3
-    REBOOT_DEVICE               = 4
-    GIVE_UP                     = 5
+    ACTIVATE_RECOVERY_NETPLAN   = 1
+    RESET_AUTOSENSE_TO_FACTORY  = 2
+    REBOOT_DEVICE               = 3
+    GIVE_UP                     = 4
 
 
 class FwAgent(FwObject):
@@ -117,6 +116,17 @@ class FwAgent(FwObject):
             signal.signal(signal.SIGTERM, self._signal_handler)
             signal.signal(signal.SIGINT, self._signal_handler)
 
+        self.connection_recovery_state_machine = {
+            # num of subsequent reconnect_failures -> state
+            2:  FwAgentConnectionRecoveryState.ACTIVATE_RECOVERY_NETPLAN,
+            4:  FwAgentConnectionRecoveryState.RESET_AUTOSENSE_TO_FACTORY,
+            6:  FwAgentConnectionRecoveryState.REBOOT_DEVICE,
+            8: FwAgentConnectionRecoveryState.GIVE_UP,
+        } if fwglobals.g.cfg.debug['agent']['features']['autosense']['enabled'] else {
+            2:  FwAgentConnectionRecoveryState.ACTIVATE_RECOVERY_NETPLAN,
+            4:  FwAgentConnectionRecoveryState.GIVE_UP,
+        }
+
 
     def _signal_handler(self, signum, frame):
         """Signal handler for CTRL+C
@@ -142,18 +152,6 @@ class FwAgent(FwObject):
 
     def initialize(self):
         super().initialize()
-        self.connection_recovery_state_machine = {
-            # num of subsequent reconnect_failures -> state
-            2:  FwAgentConnectionRecoveryState.RUN_SYSTEM_CHECKER,
-            4:  FwAgentConnectionRecoveryState.ACTIVATE_RECOVERY_NETPLAN,
-            6:  FwAgentConnectionRecoveryState.RESET_AUTOSENSE_TO_FACTORY,
-            8:  FwAgentConnectionRecoveryState.REBOOT_DEVICE,
-            10: FwAgentConnectionRecoveryState.GIVE_UP,
-        } if fwglobals.g.cfg.debug['agent']['features']['autosense']['enabled'] else {
-            2:  FwAgentConnectionRecoveryState.RUN_SYSTEM_CHECKER,
-            4:  FwAgentConnectionRecoveryState.ACTIVATE_RECOVERY_NETPLAN,
-            6:  FwAgentConnectionRecoveryState.GIVE_UP,
-        }
 
     def finalize(self):
         self.ws.finalize()
@@ -583,16 +581,18 @@ class FwAgent(FwObject):
 
     def _recover_connection(self, connected=True):
         if connected:
-            try:    # Update connection status file used by fwupgrade.sh.
-                subprocess.check_call(f'echo "success" > {fwglobals.g.CONN_FAILURE_FILE}', shell=True)
-            except Exception as _e:
-                self._mark_connection_failure(f"failed to update {fwglobals.g.CONN_FAILURE_FILE} with success: {str(_e)}")
+            # Update connection status file used by fwupgrade.sh.
+            ok, error = fwutils.exec(f'echo "success" > {fwglobals.g.CONN_FAILURE_FILE}')
+            if not ok:
+                self._mark_connection_failure(f"failed to update {fwglobals.g.CONN_FAILURE_FILE} with success: {error}")
             fwnetplan.generate_recovery_netplan()
             fwglobals.g.db.put('agent/reconnect_failures', 0)
             return
 
         if self.start_stop_router_seq:  # ignore no connection on starting/stopping VPP
             return
+
+        # nnowww
 
         reconnect_failures = fwglobals.g.db.fetch('agent/reconnect_failures', default_val=0)
         reconnect_failures += 1
@@ -615,23 +615,19 @@ class FwAgent(FwObject):
         if not state:
             return
         self.log.debug(f"_recover_connection: {state}")
-        if state == FwAgentConnectionRecoveryState.RUN_SYSTEM_CHECKER:
-            cmd = "fwsystem_checker -q"
-            ok, error = fwutils.os_system(cmd)
-            self.log.debug(f"_recover_connection: {cmd}: {ok}: {error}")
-        elif FwAgentConnectionRecoveryState.ACTIVATE_RECOVERY_NETPLAN:
+        if FwAgentConnectionRecoveryState.ACTIVATE_RECOVERY_NETPLAN:
             if fwglobals.g.cfg.debug['agent']['features']['autosense']['enabled']:
                 cmd = "fwautosense -q --disable"
-                ok, error = fwutils.os_system(cmd)
+                ok, error = fwutils.exec(cmd)
                 self.log.debug(f"_recover_connection: {cmd}: {ok}: {error}")
             fwnetplan.activate_recovery_netplan()
         elif FwAgentConnectionRecoveryState.RESET_AUTOSENSE_TO_FACTORY:
             cmd = "fwautosense -q --factory"
-            ok, error = fwutils.os_system(cmd)
+            ok, error = fwutils.exec(cmd)
             self.log.debug(f"_recover_connection: {cmd}: {ok}: {error}")
         elif FwAgentConnectionRecoveryState.REBOOT_DEVICE:
             self.log.debug("_recover_connection: rebooting ...")
-            fwutils.os_system("reboot now")
+            fwutils.exec("reboot now")
         elif FwAgentConnectionRecoveryState.GIVE_UP:
             self.log.debug("_recover_connection: give up")
 
@@ -1129,7 +1125,6 @@ class FwagentDaemon(FwObject):
         """Monitors health of the agent, and if problem was detected, tries to recover.
            Following activities are monitored:
            - No deadlock
-           - The connection for flexiManage is connected
         """
         seconds = 0
         while self.active_main_loop:
