@@ -59,7 +59,7 @@ from fwroutes import FwRoutes
 from fwstats import FwStatistics
 from fwsystem_cfg import FwSystemCfg
 from fwjobs import FwJobs
-from fwstun_wrapper import FwStunWrap
+from fwstun import FwStun
 from fwpppoe import FwPppoeClient
 from fwthread import FwRouterThreading
 from fwwan_monitor import FwWanMonitor
@@ -491,7 +491,7 @@ class Fwglobals(FwObject):
         self.os_api           = OS_API()
         self.policies         = FwPolicies(self.POLICY_REC_DB_FILE)
         self.wan_monitor      = FwWanMonitor()
-        self.stun_wrapper     = FwStunWrap()
+        self.stun_wrapper     = FwStun()
         self.ikev2            = FwIKEv2()
         self.pppoe            = FwPppoeClient()
         self.modems           = fwlte.FwModemManager()

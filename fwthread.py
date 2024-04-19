@@ -95,7 +95,7 @@ class FwThread(threading.Thread):
         self.log_debug("stopping")
         self.stop_called = True
         if self.tid != fwutils.get_thread_tid():
-            self.join()     # We are not Baron Münchhausen - can't join ourself
+            self.join()     # We are not Baron Munchhausen - can't join ourself
 
     def log_error(self, log_str):
         self.log.error(f"{self.log_prefix}: {log_str}")
