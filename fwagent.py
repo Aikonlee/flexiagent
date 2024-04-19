@@ -1133,7 +1133,7 @@ class FwagentDaemon(FwObject):
         """
         seconds = 0
         while self.active_main_loop:
-            if seconds % fwglobals.g.DEADLOCK_PROBE_INTERVAL:
+            if seconds % fwglobals.g.DEADLOCK_PROBE_INTERVAL == 0:
                 self._watchdog_deadlock()
             seconds += 1
             time.sleep(1)   # Check self.active_main_loop every second to detect Ctrl-C ASAP
@@ -1181,7 +1181,7 @@ class FwagentDaemon(FwObject):
             snapshot_str = json.dumps(fwglobals.g.cache.snapshots['threads'], indent=2, sort_keys=True, default=lambda x: x.__dict__)
             self.log.error(snapshot_str)
             self.log.excep("deadlock detected -> exit()")
-            os._exit(os.EX_TEMPFAIL)
+            os._exit(os.EX_TEMPFAIL)   # os._exit() terminates the process, so systemd should restart the daemon again
 
 
     def api(self, api_name, api_module=None, api_object=None, **api_args):
