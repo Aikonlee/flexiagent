@@ -27,6 +27,7 @@ import time
 code_root = os.path.realpath(__file__).replace('\\','/').split('/tests/')[0]
 test_root = code_root + '/tests/'
 test_name = os.path.realpath(__file__)
+sys.path.append(code_root)
 sys.path.append(test_root)
 import fwglobals
 import fwtests

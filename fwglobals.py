@@ -62,6 +62,7 @@ from fwstun_wrapper import FwStunWrap
 from fwpppoe import FwPppoeClient
 from fwthread import FwRouterThreading
 from fwwan_monitor import FwWanMonitor
+from fwwatchdog import FwWatchdog
 from fwikev2 import FwIKEv2
 from fw_traffic_identification import FwTrafficIdentifications
 from fwnotifications import FwNotifications
@@ -523,6 +524,7 @@ class Fwglobals(FwObject):
         self.traffic_identifications = FwTrafficIdentifications(self.TRAFFIC_ID_DB_FILE, logger=self.logger_add_application)
         self.message_handler  = FwMessageHandler()
         self.firewall         = fwfirewall.FwFirewall()
+        self.watchdog         = FwWatchdog()
 
         fwutils.set_default_linux_reverse_path_filter(2)  # RPF set to Loose mode
         fwutils.disable_ipv6()
@@ -550,6 +552,7 @@ class Fwglobals(FwObject):
         """
         self.finalize_agent()
 
+        del self.watchdog
         del self.message_handler
         del self.routes
         del self.pppoe; self.pppoe = None
@@ -593,12 +596,15 @@ class Fwglobals(FwObject):
         self.qos.initialize()
         self.message_handler.initialize()
 
+        self.watchdog.start()
+
         self.log.debug('initialize_agent: completed')
 
     def finalize_agent(self):
         self.log.debug('finalize_agent: started')
         self.router_threads.teardown = True   # Stop all threads in parallel to speedup gracefull exit
         try:
+            self.watchdog.stop()
             if self.message_handler.initialized:
                 self.message_handler.finalize()
             if self.qos.initialized:

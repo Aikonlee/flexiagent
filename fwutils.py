@@ -4374,6 +4374,60 @@ class FwJsonEncoder(json.JSONEncoder):
             serialized = o.__dict__  # As a last resort, assume complex object
         return serialized
 
+class FwJsonEncoderFwObject(json.JSONEncoder):
+    '''Customization of the JSON encoder that is able to serialize objects that
+    are inherited from the FwObject and/or include enum-s, e.g. _RecoverNetplan.
+    It strips out real values of some heavy to serialize objects, which are not
+    needed for our logic, replacing them with "null". Than, the FwJsonDecoderFwObject
+    that should be used to decode output of FwJsonEncoderFwObject, will ignore
+    these fields.
+    This encoder should be used within json.dump/json.dumps calls.
+    '''
+    def default(self, o):
+        if o.__class__.__module__ == 'fwlog':  # Filter out too common FwObject attributes
+            return None
+        elif str(o.__class__).startswith('<enum '):
+            return f"enum.{str(o)}"
+        serialized = o.__dict__
+        return serialized
+
+class FwJsonDecoderFwObject(json.JSONDecoder):
+    '''Customization of the JSON decoder that works in conjunction with
+    FwJsonEncoderFwObject encoder - it strips out values, marked by the latest
+    as out of our interest. The mark is done by assigning "null" value.
+    This deecoder should be used within json.load/json.loads calls.
+    '''
+    def decode(self, s):
+        _dict = super().decode(s)
+
+        from fwrecover_connection import FwRecoveryState
+        keys_to_strip = []
+        for key, val in _dict.items():
+            if val is None:                 # remove element stripped out by FwJsonEncoderFwObject
+                keys_to_strip.append(key)
+            elif type(val) == list and None in val:
+                keys_to_strip.append(key)   # remove list if it has element stripped out by FwJsonEncoderFwObject
+            elif type(val) == str and val.startswith('enum.'):
+                parsed = val.split('.')     # 'enum.FwRecoveryState.IDLE' -> ['enum','FwRecoveryState','IDLE']
+                if parsed[1] == 'FwRecoveryState':
+                    val = FwRecoveryState[parsed[2]]
+                _dict[key] = val
+        for key in keys_to_strip:
+            del _dict[key]
+        return _dict
+
+def deserialize(obj, obj_str):
+    '''Deserializes object from string. String should be formatted by json.dumps().
+    The attributes that present in string and that exist in the object, are overrode.
+    The attributes that do not present in string and that exist in the object, are not removed from the object.
+    The attributes that present in string and do not exist in the object causes exception.
+    '''
+    loaded = json.loads(obj_str, cls=FwJsonDecoderFwObject)
+    for key, val in loaded.items():
+        if not hasattr(obj, key):
+            raise KeyError(f'_restore: illegal attribute "{key}: {val}"')
+        setattr(obj, key, val)
+
 def is_vlan_interface(dev_id=None, if_name=None):
     '''Check if dev_id/if_name stands for VLAN interface.
     '''
@@ -4524,22 +4578,20 @@ def allocate_bridge_id(object_id, type, result_cache=None):
 
     return bridge_id
 
-def check_network(addresses=['8.8.8.8'], url='manage.flexiwan.com'):
+def check_internet(addresses=['8.8.8.8'], url='manage.flexiwan.com'):
     '''Pings some public network and checks if DNS resolution works.
     If all is right, returns True. Otherwise - False.
     '''
     ping_ok = True
     for ip in addresses:
         ping_ok, _ = fwutils.exec(f"ping -c 1 {ip} > /dev/null")
-        fwglobals.log.debug(f"check_network: ping({ip}): {ping_ok}")
         if ping_ok:
-            fwglobals.log.debug(f"check_network: ping({ip}) succeeded")
             break
-
-    nslookup_ok, _ = fwutils.os_system(f"nslookup {url} > /dev/null")
-    fwglobals.log.debug(f"check_network: nslookup({url}): {nslookup_ok}")
-
-    return (ping_ok and nslookup_ok)
+    nslookup_ok, _ = fwutils.exec(f"nslookup {url} > /dev/null")
+    internet_ok = ping_ok and nslookup_ok
+    if internet_ok:
+        fwglobals.log.debug(f"check_internet: ping({ip}) and nslookup({url}) succeeded")
+    return internet_ok
 
 def get_kernel_interfaces():
     '''Retrieves device names and PCI-s from kernel.

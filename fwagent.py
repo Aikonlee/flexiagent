@@ -61,7 +61,6 @@ import fwglobals
 import fwikev2
 import fwlte
 import fwmultilink
-import fwnetplan
 import fw_os_utils
 import fwpppoe
 import fwrouter_cfg
@@ -116,17 +115,6 @@ class FwAgent(FwObject):
             signal.signal(signal.SIGTERM, self._signal_handler)
             signal.signal(signal.SIGINT, self._signal_handler)
 
-        self.connection_recovery_state_machine = {
-            # num of subsequent reconnect_failures -> state
-            2:  FwAgentConnectionRecoveryState.ACTIVATE_RECOVERY_NETPLAN,
-            4:  FwAgentConnectionRecoveryState.RESET_AUTOSENSE_TO_FACTORY,
-            6:  FwAgentConnectionRecoveryState.REBOOT_DEVICE,
-            8: FwAgentConnectionRecoveryState.GIVE_UP,
-        } if fwglobals.g.cfg.debug['agent']['features']['autosense']['enabled'] else {
-            2:  FwAgentConnectionRecoveryState.ACTIVATE_RECOVERY_NETPLAN,
-            4:  FwAgentConnectionRecoveryState.GIVE_UP,
-        }
-
 
     def _signal_handler(self, signum, frame):
         """Signal handler for CTRL+C
@@ -157,13 +145,15 @@ class FwAgent(FwObject):
         self.ws.finalize()
         super().finalize()
 
-    def _mark_connection_failure(self, err):
+    def _mark_connection_status(self, err=None):
         try:
             with open(fwglobals.g.CONN_FAILURE_FILE, 'w') as f:
-                fwutils.file_write_and_flush(f, 'Failed to connect to flexiManage: %s' % err)
-                self.log.debug("_mark_connection_failure: %s" % str(err))
+                if err:
+                    fwutils.file_write_and_flush(f, f'Failed to connect to flexiManage: {err}')
+                else:
+                    fwutils.file_write_and_flush(f, 'success')
         except Exception as e:
-            self.log.excep("Failed to create connection failure file: %s" % str(e))
+            self.log.excep("Failed to create/update connection failure file: {e}")
 
     def _setup_repository(self, repo):
         # Extract repo info. e.g. 'https://deb.flexiwan.com|flexiWAN|main'
@@ -398,6 +388,8 @@ class FwAgent(FwObject):
                         url, headers = headers,
                         check_certificate=(not fwglobals.g.cfg.BYPASS_CERT))
 
+            fwglobals.g.watchdog.update_connection_status(connected=True)
+
             seconds_since_last_received = 0
 
             while self.ws.is_connected():
@@ -450,14 +442,15 @@ class FwAgent(FwObject):
                     error  = "not approved"
             else:
                 self.connection_error_code = fwglobals.g.WS_STATUS_ERROR_LOCAL_ERROR
-                self._recover_connection(connected=False)
+                if not self.start_stop_router_seq:  # don't panic of no connection, if VPP is being starting/stopping
+                    fwglobals.g.watchdog.update_connection_status(connected=False)
             if not self.start_stop_router_seq:
                 self.log.error(f"connect: {error}")
 
             # Create a file to signal the upgrade process that the
             # upgraded agent failed to connect to the management.
             #
-            self._mark_connection_failure(error)
+            self._mark_connection_status(error)
             return False
 
     def reconnect(self):
@@ -512,7 +505,10 @@ class FwAgent(FwObject):
 
         self.reconnecting = False
 
-        self._recover_connection(connected=True)
+        fwglobals.g.watchdog.update_connection_status(connected=True)
+
+        # Update connection status file used by fwupgrade.sh.
+        self._mark_connection_status(err=None)
 
         # Send pending message replies to the flexiManage upon connection reopen.
         # These are replies to messages that might have cause the connection
@@ -578,58 +574,6 @@ class FwAgent(FwObject):
         else:   # Take care of file with single request
             reply = _inject_single_request(requests)
             return reply
-
-    def _recover_connection(self, connected=True):
-        if connected:
-            # Update connection status file used by fwupgrade.sh.
-            ok, error = fwutils.exec(f'echo "success" > {fwglobals.g.CONN_FAILURE_FILE}')
-            if not ok:
-                self._mark_connection_failure(f"failed to update {fwglobals.g.CONN_FAILURE_FILE} with success: {error}")
-            fwnetplan.generate_recovery_netplan()
-            fwglobals.g.db.put('agent/reconnect_failures', 0)
-            return
-
-        if self.start_stop_router_seq:  # ignore no connection on starting/stopping VPP
-            return
-
-        # nnowww
-
-        reconnect_failures = fwglobals.g.db.fetch('agent/reconnect_failures', default_val=0)
-        reconnect_failures += 1
-        fwglobals.g.db.put('agent/reconnect_failures', reconnect_failures)
-
-        if reconnect_failures == 1:  # ignore the first failure in raw
-            return
-
-        parsed_url = uparse.urlparse(fwglobals.g.cfg.MANAGEMENT_URL)
-        location   = parsed_url.netloc.split(':')[0]  # get rid of port if exists
-        if fwutils.check_network(fwglobals.g.cfg.WAN_MONITOR_SERVERS, location):
-            self.log.debug("_recover_connection: network looks OK, nothing to recover")
-            return
-
-        if fwglobals.g.router_api.state_is_started():
-            self.log.debug("_recover_connection: VPP runs, this case is not supported yet")
-            return
-
-        state = self.connection_recovery_state_machine.get(reconnect_failures)
-        if not state:
-            return
-        self.log.debug(f"_recover_connection: {state}")
-        if FwAgentConnectionRecoveryState.ACTIVATE_RECOVERY_NETPLAN:
-            if fwglobals.g.cfg.debug['agent']['features']['autosense']['enabled']:
-                cmd = "fwautosense -q --disable"
-                ok, error = fwutils.exec(cmd)
-                self.log.debug(f"_recover_connection: {cmd}: {ok}: {error}")
-            fwnetplan.activate_recovery_netplan()
-        elif FwAgentConnectionRecoveryState.RESET_AUTOSENSE_TO_FACTORY:
-            cmd = "fwautosense -q --factory"
-            ok, error = fwutils.exec(cmd)
-            self.log.debug(f"_recover_connection: {cmd}: {ok}: {error}")
-        elif FwAgentConnectionRecoveryState.REBOOT_DEVICE:
-            self.log.debug("_recover_connection: rebooting ...")
-            fwutils.exec("reboot now")
-        elif FwAgentConnectionRecoveryState.GIVE_UP:
-            self.log.debug("_recover_connection: give up")
 
 
 def version():
@@ -865,9 +809,7 @@ class FwagentDaemon(FwObject):
         self.active_main_loop       = False
         self.thread_main_loop       = None
         self.thread_rpc_loop        = None
-        self.thread_watchdog        = None
         self.event_exit             = None
-
 
         signal.signal(signal.SIGTERM, self._signal_handler)
         signal.signal(signal.SIGINT,  self._signal_handler)
@@ -971,8 +913,6 @@ class FwagentDaemon(FwObject):
         self.active_main_loop = True
         self.thread_main_loop = threading.Thread(target=self.main_loop, name='FwagentDaemon Main Thread')
         self.thread_main_loop.start()
-        self.thread_watchdog = threading.Thread(target=self.watchdog, name='FwagentDaemon Watchdog')
-        self.thread_watchdog.start()
 
         self.log.debug(f"start_main_loop(start_vpp={start_vpp}, start_applications={start_applications}): started")
 
@@ -1008,15 +948,9 @@ class FwagentDaemon(FwObject):
         else:
             self.log.debug("applications are alive, use 'fwagent stop' to stop it")
 
-        # Stop main connection loop
         if self.thread_main_loop:
             self.thread_main_loop.join()
             self.thread_main_loop = None
-
-        if self.thread_watchdog:
-            self.thread_watchdog.join()
-            self.thread_watchdog = None
-            self.log.debug("daemon watchdog was stopped")
 
         self.log.debug(f"stop_main_loop(stop_router={stop_router}, stop_applications={stop_applications}): stopped")
 
@@ -1120,63 +1054,6 @@ class FwagentDaemon(FwObject):
 
         self.log.info("connection loop was stopped, use 'fwagent start' to start it again")
         self.log.debug(f"tid={fwutils.get_thread_tid()}: {threading.current_thread().name}: stopped")
-
-    def watchdog(self):
-        """Monitors health of the agent, and if problem was detected, tries to recover.
-           Following activities are monitored:
-           - No deadlock
-        """
-        seconds = 0
-        while self.active_main_loop:
-            if seconds % fwglobals.g.DEADLOCK_PROBE_INTERVAL == 0:
-                self._watchdog_deadlock()
-            seconds += 1
-            time.sleep(1)   # Check self.active_main_loop every second to detect Ctrl-C ASAP
-
-    def _watchdog_deadlock(self):
-
-        deadlock_detected = False
-        for thd in threading.enumerate():
-
-            if not re.match(r'FwThread|FwagentDaemon Main Thread', thd.name):
-                continue
-
-            snapshot   = fwglobals.g.cache.snapshots['threads']
-            curr_frame = traceback.format_stack(sys._current_frames().get(thd.ident))
-            if not curr_frame:
-                continue
-            prev_frame = snapshot.get(thd.name, {}).get('frame')
-            if curr_frame != prev_frame:
-                snapshot.update({thd.name: {'frame': curr_frame, 'deadlock_probes': 0}})
-            elif re.search(r'ssl|time.sleep', curr_frame[-1]):
-                # ignore waiting on sockets, timers and queues
-                snapshot[thd.name]['deadlock_probes'] = 0
-            else:
-                snapshot[thd.name]['deadlock_probes'] += 1
-
-            # If there is undergoing router configuration, other threads might be blocked.
-            # In this case, monitor the configuration thread only.
-            # Reset all the rest of threads to ensure no false detection.
-            #
-            if thd.name == "FwThread Message Receiver" and [s for s in curr_frame if re.search(r'self\._handle_received_request',s)]:
-                counter = snapshot[thd.name]['deadlock_probes']
-                fwglobals.g.cache.snapshots['threads'] = {}
-                fwglobals.g.cache.snapshots['threads'].update({
-                    thd.name: {
-                        'frame': curr_frame,
-                        'deadlock_probes': counter
-                        }
-                    })
-
-            if snapshot[thd.name]['deadlock_probes'] > fwglobals.g.DEADLOCK_THRESHOLD_PROBES:
-                self.log.excep(f"suspect for deadlock: {thd.name}: {snapshot[thd.name]['frame']}")
-                deadlock_detected = True
-
-        if deadlock_detected:
-            snapshot_str = json.dumps(fwglobals.g.cache.snapshots['threads'], indent=2, sort_keys=True, default=lambda x: x.__dict__)
-            self.log.error(snapshot_str)
-            self.log.excep("deadlock detected -> exit()")
-            os._exit(os.EX_TEMPFAIL)   # os._exit() terminates the process, so systemd should restart the daemon again
 
 
     def api(self, api_name, api_module=None, api_object=None, **api_args):
