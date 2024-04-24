@@ -147,7 +147,7 @@ class FwWebSocketClient(FwObject):
                 elif sock:
                     sock.shutdown(socket.SHUT_RDWR)
                     sock.close()
-                self.log.error(f"failed to connect to {remote_host}: {str(e)}")
+                self.log.warning(f"failed to connect to {remote_host}: {e}")
                 self.state = self.FwWebSocketState.IDLE
                 raise e
 
@@ -225,7 +225,7 @@ class FwWebSocketClient(FwObject):
             return None
 
         except Exception as e:
-            self.log.error(f"recv: exception: {str(e)}")
+            self.log.warning(f"recv: exception: {e}")
             self.close()
             raise e
 
@@ -234,12 +234,12 @@ class FwWebSocketClient(FwObject):
         """
         with self.lock:
             if self.state != self.FwWebSocketState.CONNECTED or not self.ws:
-                self.log.error(f"send: not connected: {self.state}")
+                self.log.warning(f"send: not connected: {self.state}")
                 return False
             try:
                 self.ws.send(data)
             except Exception as e:
-                self.log.error(f"send: exception: {str(e)}")
+                self.log.warning(f"send: exception: {e}")
                 self.close()     # close yourself gracefully on corrupted connection: report the closure to user
                 return False
         return True

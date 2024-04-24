@@ -532,7 +532,7 @@ class FwAgent(FwObject):
                     fwglobals.g.db.list_insert('agent/pending_replies',msg_str, at_head=False)
         except Exception as _e:
             if not self.start_stop_router_seq:
-                self.log.error(f"failed to receive/handle/send message: {str(_e)}")
+                self.log.warning(f"failed to receive/handle/send message: {str(_e)}")
         finally:
             if self.start_stop_router_seq:
                 self.start_stop_router_seq = None
