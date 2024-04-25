@@ -827,7 +827,7 @@ class FwCfgRequestHandler(FwObject):
         only. In this case there is no need to execute it at all, just save
         the update into configuration database. Example of not impacting
         parameters can be 'PublicPort' and 'PublicIp' for 'modify-interface'.
-        They are no provisioned into VPP, just saved for FwStunWrapper needs.
+        They are no provisioned into VPP, just saved for FwStun needs.
 
         :param request: the modify-X request received from flexiManage.
                         Can include partial set of parameters of configuration item.

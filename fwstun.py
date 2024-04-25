@@ -1,24 +1,28 @@
 import threading
 import sys
 import os
-import re
-import socket
-import psutil
 import fwglobals
 import fwtunnel_stats
 import fwutils
 import time
 import traceback
-import copy
-from sqlitedict import SqliteDict
 
+import fwthread
 tools = os.path.join(os.path.dirname(os.path.realpath(__file__)) , 'tools')
 sys.path.append(tools)
-import fwstun
+import stun
 
 from fwobject import FwObject
 
-class FwStunWrap(FwObject):
+class FwStunTimeouts():
+    def __init__(self):
+        self.reset_all              = 10 * 60
+        self.update_cache_from_os   = 2 * 60
+        self.send_stun              = 3
+        self.probe_sym_nat          = 30
+        self.send_sym_nat           = 3
+        self.handle_down_tunnels    = 10
+class FwStun(FwObject):
     'Class to handle STUN requests and responses'
     """
     The router configuration file contains a list of interfaces that are
@@ -64,7 +68,8 @@ class FwStunWrap(FwObject):
         self.thread_stun   = None
         self.standalone    = not fwglobals.g.cfg.debug['agent']['features']['stun']['enabled']
         self.stun_retry    = 60
-        fwstun.set_log(fwglobals.log)
+        self.timeouts      = FwStunTimeouts()
+        stun.set_log(fwglobals.log)
 
     def _log_address_cache(self, dev_id=None):
         """Print the content of the local cache for WAN addresses.
@@ -98,13 +103,15 @@ class FwStunWrap(FwObject):
 
         self._initialize_stun_cache()
 
-        fwstun.stun_servers_list = fwstun.STUN_SERVERS_SHORT_LIST  # reduce initialization time by using a few servers
+        stun.stun_servers_list = stun.STUN_SERVERS_SHORT_LIST  # reduce initialization time by using a few servers
         self._send_stun_requests()
-        fwstun.stun_servers_list = fwstun.STUN_SERVERS
+        stun.stun_servers_list = stun.STUN_SERVERS
 
-        self.thread_stun = threading.Thread(target=self._stun_thread, name='STUN Thread')
+        self.thread_stun  = fwthread.FwThread(
+                                            target=self.thread_stun_func,
+                                            name='STUN',
+                                            log=self.log)
         self.thread_stun.start()
-
         super().initialize()
 
     def _initialize_stun_cache(self):
@@ -130,9 +137,9 @@ class FwStunWrap(FwObject):
         self._initialize_stun_cache()
 
     def finalize(self):
-        fwstun.finalize()
+        stun.finalize()
         if self.thread_stun:
-            self.thread_stun.join()
+            self.thread_stun.stop()
             self.thread_stun = None
         super().finalize()
 
@@ -334,66 +341,46 @@ class FwStunWrap(FwObject):
         self.log.debug("trying to find external %s:%s for device %s" %(lcl_src_ip,lcl_src_port, dev_name))
 
         nat_type, nat_ext_ip, nat_ext_port, stun_index = \
-            fwstun.get_ip_info(lcl_src_ip, lcl_src_port, None, None, dev_name, stun_idx)
+            stun.get_ip_info(lcl_src_ip, lcl_src_port, None, None, dev_name, stun_idx)
 
         return nat_type, nat_ext_ip, nat_ext_port, stun_index
 
-    def _stun_thread(self, *args):
+    def thread_stun_func(self, ticks):
         """STUN thread
         Its function is to send STUN requests for address:{self.vxlan_port} in a timely manner
         according to some algorithm-based calculations.
         """
-        self.log.debug(f"tid={fwutils.get_thread_tid()}: {threading.current_thread().name}")
+        # Don't STUN if vpp is being initializing / shutting down,
+        # as querying vpp for interface names/ip-s might generate exception.
+        if fwglobals.g.router_api.state_is_starting_stopping():
+            return
 
-        slept = 1
-        reset_all_timeout = 10 * 60
-        update_cache_from_os_timeout = 2 * 60
-        send_stun_timeout = 3
-        probe_sym_nat_timeout = 30
-        send_sym_nat_timeout = 3
-        handle_down_tunnels_timeout = 10
+        # send STUN requests for addresses that a request was not sent for
+        # them, or for ones that did not get reply previously
+        if ticks % self.timeouts.send_stun == 0:
+            self._send_stun_requests()
 
-        while not fwglobals.g.router_threads.teardown:
+        # run over all tunnels in not connected state and try to recover them
+        if ticks % self.timeouts.handle_down_tunnels == 0:
+            self._handle_down_tunnels()
 
-            try:  # Ensure thread doesn't exit on exception
+        # probe tunnels in down state to see if we could find remote edge
+        # address/port from incoming packets for symmetric NAT traversal
 
-                # Don't STUN if vpp is being initializing / shutting down,
-                # as quering vpp for interface names/ip-s might generate exception.
-                if not fwglobals.g.router_api.state_is_starting_stopping():
+        if ticks % self.timeouts.send_sym_nat == 0:
+            self._send_symmetric_nat()
 
-                    # send STUN requests for addresses that a request was not sent for
-                    # them, or for ones that did not get reply previously
-                    if slept % send_stun_timeout == 0:
-                        self._send_stun_requests()
+        if ticks % self.timeouts.probe_sym_nat == 0:
+            self._probe_symmetric_nat()
 
-                    # run over all tunnels in not connected state and try to recover them
-                    if slept % handle_down_tunnels_timeout == 0:
-                        self._handle_down_tunnels()
+        if ticks % self.timeouts.reset_all == 0:
+            # reset all STUN information every 10 minutes
+            self._reset_all()
 
-                    # probe tunnels in down state to see if we could find remote edge
-                    # address/port from incoming packets for symmetric NAT traversal
+        if ticks % self.timeouts.update_cache_from_os == 0:
+            # every update_cache_timeout, refresh cache with updated IP addresses from OS
+            self._update_cache_from_OS()
 
-                    if slept % send_sym_nat_timeout == 0:
-                        self._send_symmetric_nat()
-
-                    if slept % probe_sym_nat_timeout == 0:
-                        self._probe_symmetric_nat()
-
-                    if slept % reset_all_timeout == 0:
-                        # reset all STUN information every 10 minutes
-                        self._reset_all()
-
-                    if slept % update_cache_from_os_timeout == 0:
-                        # every update_cache_timeout, refresh cache with updated IP addresses from OS
-                        self._update_cache_from_OS()
-
-            except Exception as e:
-                self.log.error("%s: %s (%s)" %
-                    (threading.current_thread().getName(), str(e), traceback.format_exc()))
-                pass
-
-            time.sleep(1)
-            slept += 1
 
     def _handle_down_tunnels(self):
         """ Run over all tunnels that are not connected and try to recover them.
@@ -539,7 +526,7 @@ class FwStunWrap(FwObject):
 
                 self.log.debug("Tunnel: discovering remote ip for tunnels with src %s:%s on device %s" \
                     %(src_ip, src_port, dev_name))
-                probe_tunnels_dev = fwstun.get_remote_ip_info(src_ip, src_port, dev_name)
+                probe_tunnels_dev = stun.get_remote_ip_info(src_ip, src_port, dev_name)
                 self.log.debug("Tunnel: discovered tunnels %s on dev %s" %(probe_tunnels_dev, dev_name))
                 probe_tunnels.update(probe_tunnels_dev)
                 cached_addr['probe_time'] = 0
