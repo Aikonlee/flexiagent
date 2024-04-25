@@ -4311,6 +4311,32 @@ def get_vxlan_port():
         return fwglobals.g.default_vxlan_port
     return int(vxlan_config.get('port', fwglobals.g.default_vxlan_port))
 
+def get_remote_vpn_port():
+    """Utility function to return the currently configured port for remote vpn application
+
+    :return: Listening port used by remote vpn application
+    :rtype: Integer
+    """
+    remote_vpn_port = None
+    with FwApplicationsCfg() as app_cfg:
+        remote_vpn_port = app_cfg.get_application_config_param('com.flexiwan.remotevpn', 'port')
+        if remote_vpn_port:
+            remote_vpn_port = int(remote_vpn_port)
+    return remote_vpn_port
+
+def get_wan_tunnel_ports():
+    """Utility function to return all the wan ports used by tunneling features like
+    VxLAN and remote VPN
+
+    :return: Tunneling ports in use
+    :rtype: Array of integers
+    """
+    ports = [get_vxlan_port()]
+    remote_vpn_port = get_remote_vpn_port()
+    if remote_vpn_port:
+        ports.append(remote_vpn_port)
+    return ports
+
 def get_version(version_str):
     source_version = version_str.split('-')[0].split('.')
     return (int(source_version[0]), int(source_version[1]))
