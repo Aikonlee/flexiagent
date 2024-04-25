@@ -44,7 +44,7 @@
         "VPPSB",
         "vtysh"
     ]
-    "editor.rulers": [ 80 , 120 ],
+    "editor.rulers": [ 80 , 100 ],
     "workbench.colorCustomizations": {
         "editorRuler.foreground": "#203829"
     },

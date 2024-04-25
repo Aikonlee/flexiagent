@@ -715,9 +715,9 @@ class FwCfgRequestHandler(FwObject):
             out_requests = [request]
         else:  # aggregated request
             inp_requests = request['params']['requests']
-            for _request in inp_requests:
-                if _should_be_stripped(_request, inp_requests):
-                    self.log.debug("_strip_noop_request: embedded request has no impact: %s" % json.dumps(request))
+            for idx, _request in enumerate(inp_requests):
+                if _should_be_stripped(_request, inp_requests[:idx]):
+                    self.log.debug("_strip_noop_request: embedded request has no impact: %s" % json.dumps(_request))
                 else:
                     out_requests.append(_request)
             if not out_requests:
@@ -827,7 +827,7 @@ class FwCfgRequestHandler(FwObject):
         only. In this case there is no need to execute it at all, just save
         the update into configuration database. Example of not impacting
         parameters can be 'PublicPort' and 'PublicIp' for 'modify-interface'.
-        They are no provisioned into VPP, just saved for FwStunWrapper needs.
+        They are no provisioned into VPP, just saved for FwStun needs.
 
         :param request: the modify-X request received from flexiManage.
                         Can include partial set of parameters of configuration item.
