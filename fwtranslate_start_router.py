@@ -379,7 +379,7 @@ def start_router(params=None):
     cmd['cmd'] = {}
     cmd['cmd']['func']    = "_on_apply_router_config"
     cmd['cmd']['object']  = "fwglobals.g.router_api"
-    cmd['cmd']['descr']   = "FWROUTER_API::_on_apply_router_config()"
+    cmd['cmd']['descr']   = "Apply router configuration"
     cmd_list.append(cmd)
 
     # Finalize some stuff after VPP start / before VPP stops.
