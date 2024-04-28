@@ -38,6 +38,7 @@ JOB_ID="$5"
 
 # Globals
 prev_ver=''
+curr_ver=''
 
 log() {
     echo `date +'%b %e %R:%S'`" $HOSTNAME $SCRIPT_NAME:" "$@" >> "$AGENT_LOG_FILE" 2>&1
@@ -99,19 +100,35 @@ handle_upgrade_failure() {
     exit 4
 }
 
-get_prev_version() {
+#######################################
+# Retrieves and sets the installed version of router in curr_ver
+# Arguments:
+#   none
+# Returns:
+#   0 if version retrieval succeeded, non-zero on error.
+#######################################
+get_curr_version() {
     if [ ! -f "$VERSIONS_FILE" ]; then
-        update_fwjob "detect current version" "${VERSIONS_FILE} not found"
+        update_fwjob "get current version" "${VERSIONS_FILE} not found"
         return 1
     fi
 
     ver_entry=`grep device "$VERSIONS_FILE"`
     if [ -z "$ver_entry" ]; then
-        update_fwjob "detect current version" "device version not found in ${VERSIONS_FILE} not found"
+        update_fwjob "get current version" "device version not found in ${VERSIONS_FILE} not found"
         return 1
     fi
 
-    prev_ver=`echo "$ver_entry" | awk '{split($0, res, " "); print res[2]}'`
+    curr_ver=`echo "$ver_entry" | awk '{split($0, res, " "); print res[2]}'`
+
+    # check and compare version specified in ${VERSIONS_FILE} vs installed package version
+    package_ver=$(dpkg-query -W -f='${Version}\n' flexiwan-router)
+    log "get current version: ${package_ver} package version installed"
+
+    if [ "$curr_ver" != "$package_ver" ]; then
+        update_fwjob "get current version" "device version mismatch: ${curr_ver} in ${VERSIONS_FILE} vs ${package_ver} as installed package"
+        return 1
+    fi
 }
 
 update_service_conf_file() {
@@ -136,6 +153,16 @@ check_connection_to_sw_repo() {
     return 0
 }
 
+#######################################
+# Installs requested version using apt-get.
+# Arguments:
+#   Package name and its exact version. Example: flexiwan-router=4.2.42
+# Returns:
+#   0   if install succeeded.
+#   1   if pre check of install fails, before running the apt-install.
+#   2   if apt-install command fails.
+#   100 if other failure.
+#######################################
 apt_install() {
 
     # Set "KillMode" option in the service file, to make sure systemd
@@ -151,7 +178,20 @@ apt_install() {
         return 1
     fi
 
+    # checking that the requested version is available
+    check_cmd="apt-cache show $1"
+    log ${check_cmd}
+    out=$(${check_cmd} 2>&1); ret=${PIPESTATUS[0]}
+    if [ ${ret} == 0 ]; then
+        log "${check_cmd} Command succeeded, version $1 found"
+    else
+        log "${check_cmd} Command failed, version $1 not found"
+        update_fwjob "install new/old version" "${recover_cmd}: failed with ${ret}: ${out}"
+        return 1
+    fi
+
     install_cmd="apt-get -o Dpkg::Options::="--force-confold" -y install --allow-downgrades $1"
+    log "apt_install: calling ${install_cmd}"
     out=$(${install_cmd} 2>&1); ret=${PIPESTATUS[0]}
     if [ ${ret} == 0 ]; then
         return 0   # return on success
@@ -193,7 +233,12 @@ log "Starting software upgrade process..."
 rm "$UPGRADE_STATUS_FILE" >> /dev/null 2>&1
 
 # Save previous version for revert in case the upgrade process fails
-get_prev_version
+get_curr_version
+ret=${PIPESTATUS[0]}
+if [ "${ret}" == 1 ]; then
+    handle_upgrade_failure 'Device upgrade pre-check' "Failed to extract installed version"
+fi
+prev_ver="${curr_ver}"
 if [ -z "$prev_ver" ]; then
     handle_upgrade_failure 'extract previous version' "Failed to extract previous version from $VERSIONS_FILE"
 fi
@@ -206,7 +251,7 @@ if [ $? == 0 ]; then
 fi
 
 # Stop agent connection loop to the MGMT, to make sure the
-# agent does not prcoess messages during the upgrade process.
+# agent does not process messages during the upgrade process.
 log "Closing connection to MGMT..."
 res=$(fwagent stop --dont_stop_vpp --dont_stop_applications)
 if [ ${PIPESTATUS[0]} != 0 ]; then
@@ -234,13 +279,27 @@ fi
 # Upgrade device package. From this stage on, we should
 # pass 'revert' to handle_upgrade_failure() upon failure
 #
-apt_install "${AGENT_SERVICE}"
+apt_install "${AGENT_SERVICE}=${TARGET_VERSION}"
 ret=${PIPESTATUS[0]}
 if [ ${ret} == 1 ]; then
     handle_upgrade_failure 'install new version' 'apt_install() failed to install new version'
 elif [ ${ret} == 2 ]; then
     handle_upgrade_failure 'install new version' "failed to install latest version (ret=${ret})" 'revert'
 fi
+
+# Check installed version against requested.
+#
+log "Checking installed version against requested"
+get_curr_version
+ret=${PIPESTATUS[0]}
+if [ "${ret}" == 1 ]; then
+    handle_upgrade_failure 'Device upgrade post-check' "Failed to get installed version"
+fi
+
+if [ "$TARGET_VERSION" != "$curr_ver" ] ; then
+    handle_upgrade_failure 'Device upgrade post-check' "Version mismatch, expected ${TARGET_VERSION}, got ${curr_ver}"
+fi
+log "Installed device version matches the requested one"
 
 # Reopen the connection loop in case it is closed
 res=$(fwagent start)
