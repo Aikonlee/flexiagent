@@ -55,17 +55,24 @@ class FwThread(threading.Thread):
         self.name           = my_name
         self.log_prefix     = f"{self.name}"
 
+    def _call_user_func(self, ticks, args, kwargs):
+        try:    # 'try' prevents thread to exit on exception
+            self.func(ticks, *args, **kwargs)
+        except CalledProcessSigTerm as e:
+            self.log_debug("got SIGTERM")
+        except Exception as e:
+            self.log_error(f"{e} ({traceback.format_exc()})")
+
+        snapshot = fwglobals.g.cache.snapshots['threads']
+        if self.name in snapshot:
+            snapshot[self.name]['deadlock_probes'] = 0
+
     def _thread_func(self, args, kwargs):
         ticks = 0
         while not fwglobals.g.router_threads.teardown and not self.stop_called:
             time.sleep(1)
             ticks += 1
-            try:
-                self.func(ticks, *args, **kwargs)
-            except CalledProcessSigTerm:
-                self.log_debug("got SIGTERM")
-            except Exception as e:
-                self.log_error(f"{e} ({traceback.format_exc()})")
+            self._call_user_func(ticks, args, kwargs)
 
     def run(self):
         """Overrides the threading.Thread.run() function to enable calling
@@ -133,12 +140,7 @@ class FwRouterThread(FwThread):
             rt.thread_names.append(self.getName())
             rt.request_cond_var.release()
 
-            try:                      # 'try' prevents thread to exit on exception
-                self.func(ticks, *args, **kwargs)
-            except CalledProcessSigTerm:
-                self.log_debug("got SIGTERM")
-            except Exception as e:
-                self.log_error(f"{e} ({traceback.format_exc()})")
+            self._call_user_func(ticks, args, kwargs)
 
             rt.request_cond_var.acquire()
             rt.thread_names.remove(self.getName())

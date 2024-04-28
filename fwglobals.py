@@ -278,6 +278,9 @@ class Fwglobals(FwObject):
                 },
                 'LTE': {},
                 'BLACKLIST_INTERFACES': {},
+                'SNAPSHOTS': {
+                    'threads': {}
+                },
             }
             self.lock                       = threading.RLock()
             self.linux_interfaces           = self.db['LINUX_INTERFACES']
@@ -291,6 +294,7 @@ class Fwglobals(FwObject):
             self.wan_monitor                = self.db['WAN_MONITOR']
             self.lte                        = self.db['LTE']
             self.blacklist_interfaces       = self.db['BLACKLIST_INTERFACES']
+            self.snapshots                  = self.db['SNAPSHOTS']
 
 
     def __init__(self, log=None):
@@ -385,6 +389,8 @@ class Fwglobals(FwObject):
         self.handle_request_lock           = threading.RLock()
         self.is_gcp_vm                     = fwutils.detect_gcp_vm()
         self.default_vxlan_port            = 4789
+        self.DEADLOCK_PROBE_INTERVAL       = 5   # seconds, between snapshot-ing thread frames
+        self.DEADLOCK_THRESHOLD_PROBES     = 24  # number of probes before deadlock recovery is triggered
 
         # Config limit for QoS scheduler memory usage (limits to 'x' % of configured VPP memory)
         self.QOS_SCHED_MAX_MEMORY_PERCENT = 5
