@@ -905,7 +905,7 @@ class Checker:
                     tup_core_list = self.vpp_startup_conf.get_tuple_from_key(cfg['cpu'],string)
                     if tup_core_list:
                         corelist_worker_param = tup_core_list[0]
-                        tmp = re.split('\s+', corelist_worker_param.strip())
+                        tmp = re.split(r'\s+', corelist_worker_param.strip())
                         corelist_worker_param_val = tmp[1]
                         if corelist_worker_param_val.isdigit():
                             corelist_worker_param_min_val = corelist_worker_param_max_val = int(corelist_worker_param_val)

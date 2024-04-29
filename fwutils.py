@@ -1400,7 +1400,7 @@ def vpp_get_tap_mapping():
     taps = taps.splitlines()
 
     for line in taps:
-        tap_info = re.search("([/\w-]+) -> ([\S]+)", line)
+        tap_info = re.search(r"([/\w-]+) -> ([\S]+)", line)
         if tap_info:
             vpp_if_name_dst = tap_info.group(1)
             vpp_if_name_src = tap_info.group(2)
@@ -2100,19 +2100,14 @@ def yaml_dump(var):
 #
 def valid_message_string(str):
     """Ensure that string contains only allowed by management characters.
-    To mitigate security risks management limits text that might be received
-    within responses to the management-to-device requests.
-    This function ensure the compliance of string to the management requirements.
+    This function ensures the compliance of string to the management requirements.
 
     :param str:        String.
 
     :returns: 'True' if valid and 'False' otherwise.
     """
-    if len(str) > 200:
-        fwglobals.log.excep("valid_message_string: string is too long")
-        return False
-    # Enable following characters only: [0-9],[a-z],[A-Z],'-','_',' ','.',':',',', etc.
-    tmp_str = re.sub(r'[-_.,:0-9a-zA-Z_" \']', '', str)
+    # Enable the following characters only: [0-9],[a-z],[A-Z],'-','_',' ','.',':',',', etc.
+    tmp_str = re.sub(r'[-_.,:0-9a-zA-Z_\"\{\}\/\'\[\]\(\) ]', '', str)
     if len(tmp_str) > 0:
         fwglobals.log.excep("valid_message_string: string has not allowed characters")
         return False
@@ -4351,6 +4346,32 @@ def get_vxlan_port():
     if not vxlan_config:
         return fwglobals.g.default_vxlan_port
     return int(vxlan_config.get('port', fwglobals.g.default_vxlan_port))
+
+def get_remote_vpn_port():
+    """Utility function to return the currently configured port for remote vpn application
+
+    :return: Listening port used by remote vpn application
+    :rtype: Integer
+    """
+    remote_vpn_port = None
+    with FwApplicationsCfg() as app_cfg:
+        remote_vpn_port = app_cfg.get_application_config_param('com.flexiwan.remotevpn', 'port')
+        if remote_vpn_port:
+            remote_vpn_port = int(remote_vpn_port)
+    return remote_vpn_port
+
+def get_wan_tunnel_ports():
+    """Utility function to return all the wan ports used by tunneling features like
+    VxLAN and remote VPN
+
+    :return: Tunneling ports in use
+    :rtype: Array of integers
+    """
+    ports = [get_vxlan_port()]
+    remote_vpn_port = get_remote_vpn_port()
+    if remote_vpn_port:
+        ports.append(remote_vpn_port)
+    return ports
 
 def get_version(version_str):
     source_version = version_str.split('-')[0].split('.')

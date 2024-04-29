@@ -186,7 +186,14 @@ class FwJobs(FwObject):
         if type(job_id) != str:
             job_id = str(job_id)
 
-        self._update(job_id, 'complete' if reply['ok'] == 1 else 'failed')
+        entry = self.db.get(job_id)
+        if not entry:
+            self.log.error(f"(stop_recording), job {job_id} not found")
+            return
+        # in specific scenarios, such as with device upgrade, there could be a situation where
+        # the reply is success, but the job still errors generated asynchronously. In this case,
+        # need to not set the job as complete.
+        self._update(job_id, 'complete' if reply['ok'] == 1 and len(entry['errors']) == 0 else 'failed')
         if job_id == self.current_job_id:
             self.current_job_id = None
 
@@ -209,6 +216,7 @@ class FwJobs(FwObject):
                 return
 
             entry['state'] = state
+            self.log.debug(f"(update), job_id={job_id}, state={state}, len(errors)={0 if not entry['errors'] else len(entry['errors'])}")
             if error:
                 entry['errors'].append(error)
             self.db[job_id] = entry # The underneath sqldict does not support in-memory modification, so replace whole element

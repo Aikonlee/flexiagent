@@ -64,7 +64,7 @@ class LoadSimulator(FwObject):
         self.started = False
 
         for agent in self.simulate_agents:
-            agent.disconnect()
+            agent.ws.disconnect()
         self.simulate_agents = []
 
         for t in self.simulate_threads:
@@ -108,21 +108,24 @@ class LoadSimulator(FwObject):
 
         self.simulate_agents.append(agent)
 
-        device_token = agent.register(machine_id)
-        while not device_token:
+        registered, _, device_token = agent.register(machine_id)
+        while not registered:
             retry_sec = random.randint(fwglobals.g.RETRY_INTERVAL_MIN, fwglobals.g.RETRY_INTERVAL_MAX)
             self.log.info(f"agent {id}: retry registration in {retry_sec} seconds")
             time.sleep(retry_sec)
             if not self.started:
                 return
-            device_token = agent.register(machine_id)
+            registered, _, device_token = agent.register(machine_id)
 
         self.log.info(f"agent {id}: registered")
 
-        while not agent.connect(machine_id=machine_id, device_token=device_token) and self.started:
+        while not agent.connect(machine_id, device_token)[0] and self.started:
             retry_sec = random.randint(fwglobals.g.RETRY_INTERVAL_MIN, fwglobals.g.RETRY_INTERVAL_MAX)
             self.log.info(f"agent {id}: retry connection in {retry_sec} seconds")
             time.sleep(retry_sec)
+
+        while agent.ws.is_connected():
+            agent.receive(timeout=1)
 
 
     def update_stats(self):

@@ -29,6 +29,7 @@ import threading
 import time
 import traceback
 
+from datetime import datetime
 from netaddr import IPAddress, IPNetwork
 
 import fw_acl_command_helpers
@@ -562,7 +563,9 @@ class FWROUTER_API(FwCfgRequestHandler):
             fwglobals.g.inject_request({'message': 'start-router'}, "Restore VPP")
         except Exception as e:
             self.log.excep("initialize: %s" % str(e))
-            self.state_change(FwRouterState.FAILED, "failed to restore vpp configuration")
+            self.state_change(FwRouterState.FAILED,
+                "failed to restore vpp configuration",
+                str(e))
         self.log.info("====restore vpp: finished===")
 
     def start_router(self):
@@ -581,14 +584,22 @@ class FWROUTER_API(FwCfgRequestHandler):
             fwglobals.g.inject_request({'message':'stop-router'}, "Stop agent")
         self.log.info("stop_router: stopped")
 
-    def state_change(self, new_state, reason=''):
-        log_reason = '' if not reason else ' (%s)' % reason
-        self.log.debug("%s -> %s%s" % (str(self.router_state), str(new_state), log_reason))
-        if self.router_state == new_state:
-            return
-        old_state = self.router_state
-        self.router_state = new_state
+    def state_change(self, new_state, reason='', extended=''):
+        if self.router_state != new_state:
+            old_state = self.router_state
+            self.router_state = new_state
+            self.log.debug(f"state_change: {old_state} -> {new_state}, reason: {reason}")
 
+        if reason and extended:
+            # convert reason and extended info to json
+            current_job_id = fwglobals.g.jobs.current_job_id
+            datetime_now = datetime.now()
+            reason = json.dumps({
+                "reason": reason,
+                "extended": extended,
+                "job_id": current_job_id,
+                "received_at": datetime_now.strftime('%b %d, %Y, %I:%M %p')
+            })
         # On failure record the failure reason into file and kill vpp.
         # The file is used to persist reboot and to update flexiManage of
         # the router state.
@@ -600,7 +611,7 @@ class FWROUTER_API(FwCfgRequestHandler):
                     if fwutils.valid_message_string(reason):
                         fwutils.file_write_and_flush(f, reason + '\n')
                     else:
-                        self.log.excep("Not valid router failure reason string: '%s'" % reason)
+                        self.log.excep("state_change: not valid router failure reason string: '%s'" % reason)
             fwutils.stop_vpp()
         elif old_state == FwRouterState.FAILED:
             if os.path.exists(fwglobals.g.ROUTER_STATE_FILE):
@@ -776,7 +787,9 @@ class FWROUTER_API(FwCfgRequestHandler):
             err_str = "FWROUTER_API::_call_simple: %s" % str(traceback.format_exc())
             self.log.error(err_str)
             if req == 'start-router':
-                self.state_change(FwRouterState.FAILED, 'failed to start router')
+                self.state_change(FwRouterState.FAILED, 
+                    "failed to start router", 
+                    str(e))
             raise e
 
         return {'ok':1}

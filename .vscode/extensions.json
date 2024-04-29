@@ -6,6 +6,7 @@
 	"recommendations": [
         "ms-python.python",
         "streetsidesoftware.code-spell-checker",
-        "shardulm94.trailing-spaces"
+		"shardulm94.trailing-spaces",
+		"timonwong.shellcheck"
     ]
 }

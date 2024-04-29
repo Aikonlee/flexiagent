@@ -42,10 +42,37 @@ class FwWatchdogDeadlock(FwObject):
         if seconds % fwglobals.g.DEADLOCK_PROBE_INTERVAL:
             return
 
+        # If Message Handler thread handles received request,
+        # which means there is undergoing router configuration, other threads might be blocked.
+        # In this case, there is no need to monitor rest thread, check the configuration thread only.
+        # Reset all the rest of threads to ensure no false detection.
+        #
+        thd = fwglobals.g.message_handler.thread_handle_messages
+        if thd:
+            curr_frame = traceback.format_stack(sys._current_frames().get(thd.ident))
+            if [s for s in curr_frame if re.search(r'self\._handle_received_request',s)]:
+                snapshot = fwglobals.g.cache.snapshots['threads']
+                counter  = snapshot.get(thd.name,{}).get('deadlock_probes', 0)
+                if counter < fwglobals.g.DEADLOCK_THRESHOLD_PROBES:
+
+                    prev_frame = snapshot.get(thd.name, {}).get('frame')
+                    counter = 0 if curr_frame != prev_frame else counter + 1
+
+                    fwglobals.g.cache.snapshots['threads'] = {}
+                    fwglobals.g.cache.snapshots['threads'].update({
+                        thd.name: {
+                            'frame':            curr_frame,
+                            'deadlock_probes':  counter
+                            }
+                        })
+                    return
+
+        # Now check all threads.
+        #
         deadlock_detected = False
         for thd in threading.enumerate():
 
-            if not re.match(r'FwThread|FwagentDaemon Main Thread', thd.name):
+            if not thd.name.startswith('FwThread'):
                 continue
 
             snapshot   = fwglobals.g.cache.snapshots['threads']
@@ -60,20 +87,6 @@ class FwWatchdogDeadlock(FwObject):
                 snapshot[thd.name]['deadlock_probes'] = 0
             else:
                 snapshot[thd.name]['deadlock_probes'] += 1
-
-            # If there is undergoing router configuration, other threads might be blocked.
-            # In this case, monitor the configuration thread only.
-            # Reset all the rest of threads to ensure no false detection.
-            #
-            if thd.name == "FwThread Message Receiver" and [s for s in curr_frame if re.search(r'self\._handle_received_request',s)]:
-                counter = snapshot[thd.name]['deadlock_probes']
-                fwglobals.g.cache.snapshots['threads'] = {}
-                fwglobals.g.cache.snapshots['threads'].update({
-                    thd.name: {
-                        'frame': curr_frame,
-                        'deadlock_probes': counter
-                        }
-                    })
 
             if snapshot[thd.name]['deadlock_probes'] > fwglobals.g.DEADLOCK_THRESHOLD_PROBES:
                 self.log.excep(f"suspect for deadlock: {thd.name}: {snapshot[thd.name]['frame']}")
@@ -90,7 +103,7 @@ class FwWatchdogConnection(FwObject):
 
     def __init__(self):
         FwObject.__init__(self)
-        self.recovery            = fwrecover_connection.FwRecoverConnection()
+        self.recovery           = fwrecover_connection.FwRecoverConnection()
         self.reconnect_failures = fwglobals.g.db.fetch('watchdog/connection/reconnect_failures', default_val=0)
 
 
@@ -101,7 +114,7 @@ class FwWatchdogConnection(FwObject):
 
         if self.recovery.is_idle():
             if self.reconnect_failures >= 2:  # Ignore the first failure - give it one more chance
-                # if internet is OK, recovery will not help, flexiManage is down probably
+                # Check internet. If it is OK, recovery will not help, flexiManage is down probably.
                 parsed_url = uparse.urlparse(fwglobals.g.cfg.MANAGEMENT_URL)
                 location   = parsed_url.netloc.split(':')[0]  # get rid of port if exists
                 if fwutils.check_internet(fwglobals.g.cfg.WAN_MONITOR_SERVERS, location):

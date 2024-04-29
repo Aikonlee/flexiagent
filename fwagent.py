@@ -37,7 +37,6 @@ import glob
 import ssl
 import socket
 import sys
-import time
 import random
 try:
     import psutil
@@ -64,6 +63,7 @@ import fwmultilink
 import fw_os_utils
 import fwpppoe
 import fwrouter_cfg
+import fwthread
 import fwutils
 import fwwebsocket
 import loadsimulator
@@ -76,13 +76,6 @@ from fwobject import FwObject
 system_checker_path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "tools/system_checker/")
 sys.path.append(system_checker_path)
 import fwsystem_checker_common
-
-class FwAgentConnectionRecoveryState(enum.Enum):
-    ACTIVATE_RECOVERY_NETPLAN   = 1
-    RESET_AUTOSENSE_TO_FACTORY  = 2
-    REBOOT_DEVICE               = 3
-    GIVE_UP                     = 4
-
 
 class FwAgent(FwObject):
     """This class implements abstraction of mediator between manager called
@@ -102,10 +95,17 @@ class FwAgent(FwObject):
         """
         FwObject.__init__(self)
 
-        self.token                = None
         self.versions             = fwutils.get_device_versions(fwglobals.g.VERSIONS_FILE)
         self.reconnecting         = False
         self.start_stop_router_seq = None
+        self.connection_thread    = None
+        self.registered           = False
+        self.register_error       = None
+        self.register_bad_token   = None
+        self.register_scheduled   = 0  # in ticks
+        self.connected            = False
+        self.connect_scheduled    = 0  # in ticks
+        self.last_received_time   = 0  # in ticks
 
         self.ws = fwwebsocket.FwWebSocketClient(
                                     on_open    = self._on_open,
@@ -128,32 +128,12 @@ class FwAgent(FwObject):
         self.__exit__(None, None, None)
         exit(1)
 
-    def __enter__(self):
-        return self
-
-    def __exit__(self, exc_type, exc_value, traceback):
-        # The three arguments to `__exit__` describe the exception
-        # caused the `with` statement execution to fail. If the `with`
-        # statement finishes without an exception being raised, these
-        # arguments will be `None`.
-        self.finalize()
-
     def initialize(self):
         super().initialize()
 
     def finalize(self):
         self.ws.finalize()
         super().finalize()
-
-    def _mark_connection_status(self, err=None):
-        try:
-            with open(fwglobals.g.CONN_FAILURE_FILE, 'w') as f:
-                if err:
-                    fwutils.file_write_and_flush(f, f'Failed to connect to flexiManage: {err}')
-                else:
-                    fwutils.file_write_and_flush(f, 'success')
-        except Exception as e:
-            self.log.excep("Failed to create/update connection failure file: {e}")
 
     def _setup_repository(self, repo):
         # Extract repo info. e.g. 'https://deb.flexiwan.com|flexiWAN|main'
@@ -207,39 +187,43 @@ class FwAgent(FwObject):
         """
         try:
             parsed_token = jwt.decode(token, options={"verify_signature": False})
-        except:
+        except Exception as _e:
             self.log.error(f"invalid token: '{token}'")
-            return False
+            raise _e
 
         # If repository defined in token, make sure device works with that repo
         # Repo is sent if device is connected to a flexiManage that doesn't work with
         # the default flexiWAN repository
         repo = parsed_token.get('repo')
         if repo:
-            if not self._setup_repository(repo): return False
+            if not self._setup_repository(repo):
+                raise AssertionError("failed to setup repository")
 
         # Setup the flexiManage server to work with
         server = parsed_token.get('server')
         if server:
             # Use server from token
             fwglobals.g.cfg.MANAGEMENT_URL = server
-            self.log.info("Using management url from token: %s" % (server))
-
-        # Setup passed, return True
-        return True
+            self.log.info(f"use management url from token: {server}")
 
     def is_registered(self):
         """Check if agent is already registered with the flexiManage.
 
         :returns: `True` if registered, `False` otherwise.
         """
-        try:
-            with open(fwglobals.g.DEVICE_TOKEN_FILE, 'r') as fin:
-                device_token = fin.readline()
-                if device_token:
-                    return True
-            return False
-        except:
+        # Presence of DEVICE_TOKEN_FILE file is enough to deduce successful registration,
+        # but to avoid heavy open() and read() calls we cache it into 'self.registered' variable.
+        #
+        if self.registered:
+            return True
+        else:
+            try:
+                with open(fwglobals.g.DEVICE_TOKEN_FILE, 'r') as fin:
+                    device_token = fin.readline()
+                    if device_token:
+                        return True
+            except Exception:
+                pass
             return False
 
     def register(self, machine_id=None):
@@ -250,39 +234,39 @@ class FwAgent(FwObject):
         WebSocket connection to the manager and starts to listen for flexiManage
         requests.
 
-        :returns: device token obtained during successfull registration.
+        :returns: tuple (<registration succeeded>, <received error>)
         """
-        self.log.info("registering with flexiManage...")
+        def _return(registered=False, received_error=None, device_token=None):
+            return (registered, received_error, device_token)
 
-        self.register_error = ''
+
+        self.log.info("registering with flexiManage...")
 
         try:
             with open(fwglobals.g.cfg.TOKEN_FILE, 'r') as f:
                 self.token = f.readline().strip()
-        except:
+        except Exception:
             err = "register: failed to load token from %s: %s (%s)" % \
                 (fwglobals.g.cfg.TOKEN_FILE, format(sys.exc_info()[1]),  format(sys.exc_info()[0]))
             self.log.error(err)
-            return None
+            return _return(registered=False)
 
         # Token found, decode token and setup environment parameters from token
         try:
-            if not self._decode_token_and_setup_environment(self.token):
-                return None
-        except Exception as e:
-            self.log.excep(f"register: bad token (check {fwglobals.g.cfg.TOKEN_FILE})")
-            self.log.debug("_decode_token_and_setup_environment failed: %s (%s)" %(str(e), traceback.format_exc()))
-            return None
+            self._decode_token_and_setup_environment(self.token)
+        except Exception as _e:
+            self.log.excep(f"register: bad token (check {fwglobals.g.cfg.TOKEN_FILE}): {_e}, ({traceback.format_exc()})")
+            return _return(registered=False, received_error='invalid token')  # simulate received 'invalid token' to trigger token polling for modifications
 
         if fw_os_utils.vpp_does_run():
             self.log.error("register: router is running, it by 'fwagent stop' and retry by 'fwagent start'")
-            return None
+            return _return(registered=False)
 
         if not machine_id:
             machine_id = fwutils.get_machine_id()
             if not machine_id:
                 self.log.error("register: get_machine_id failed, make sure you're running in sudo privileges")
-                return None
+                return _return(registered=False)
 
         machine_name = socket.gethostname()
         all_ip_list = socket.gethostbyname_ex(machine_name)[2]
@@ -293,7 +277,7 @@ class FwAgent(FwObject):
         serial = fwutils.get_machine_serial()
         url = fwglobals.g.cfg.MANAGEMENT_URL  + "/api/connect/register"
         cpu_info = fwsystem_checker_common.Checker().get_cpu_info()
-        version, codename = fwutils.get_linux_distro()
+        linux_version, codename = fwutils.get_linux_distro()
 
         data = {'token': self.token.rstrip(),
                 'fwagent_version' : self.versions['components']['agent']['version'],
@@ -307,7 +291,7 @@ class FwAgent(FwObject):
                 'default_dev': dr_dev,
                 'interfaces': interfaces,
                 'cpuInfo': cpu_info,
-                'distro': {'version': version, 'codename': codename},
+                'distro': {'version': linux_version, 'codename': codename},
         }
         self.log.debug("Registering to %s with: %s" % (url, json.dumps(data)))
         data.update({'interfaces': json.dumps(interfaces)})
@@ -323,38 +307,43 @@ class FwAgent(FwObject):
         try:
             resp = ureq.urlopen(req, context=ctx)
             device_token = resp.read().decode()
-            self.log.info("Registation successful with parameters:")
+            # save received token on disk to survive reboots
+            with open(fwglobals.g.DEVICE_TOKEN_FILE, 'w') as f:
+                fwutils.file_write_and_flush(f, device_token)
+            self.log.info("Registration succeeded:")
             self.log.info("  Hostname:  " + machine_name)
             self.log.info("  IP List:   " + ip_list)
             self.log.info("  Device ID: " + machine_id)
-            self.log.info("Run connect after approving device in flexiManage")
-            return device_token
+            return _return(registered=True, device_token=device_token)
 
-        except uerr.URLError as e:
-            if hasattr(e, 'code'):
-                server_response = e.read().decode()
-                latestVersion = e.headers.get('latestVersion','None')
-                self.log.error('register: got %s - %s' % (str(e.code), hsvr.BaseHTTPRequestHandler.responses[e.code][0]))
+        except uerr.URLError as _e:
+            received_error = None
+            if hasattr(_e, 'code'):
+                server_response = _e.read().decode()
+                latestVersion = _e.headers.get('latestVersion','None')
+                self.log.error('register: got %s - %s' % (str(_e.code), hsvr.BaseHTTPRequestHandler.responses[_e.code][0]))
                 self.log.error('register: Server response: %s' % server_response)
                 self.log.error('latestVersion: %s' % (latestVersion))
                 try:
                     register_response = json.loads(server_response)
                     if 'error' in register_response:
-                        self.register_error = register_response['error'].lower()
-                except:
+                        received_error = register_response['error'].lower()
+                except Exception:
                     pass
-                if e.code == 403: # version too low, try to upgrade immediately
+                if _e.code == 403: # version too low, try to upgrade immediately
                     self.log.error('Trying device auto upgrade...')
                     fwglobals.g.inject_request({'message':'upgrade-device-sw','params':{'version':latestVersion}}, f"Device auto upgrade to ({latestVersion})")
-            elif hasattr(e, 'reason'):
-                self.log.error('register: failed to connect to %s: %s' % (fwglobals.g.cfg.MANAGEMENT_URL, e.reason))
-            return None
-        except:
+                return _return(received_error=received_error)
+            elif hasattr(_e, 'reason'):
+                self.log.error('register: failed to connect to %s: %s' % (fwglobals.g.cfg.MANAGEMENT_URL, _e.reason))
+            return _return(registered=False)
+
+        except Exception:
             self.log.error('register: failed to send request to server %s: %s' % \
                         (fwglobals.g.cfg.MANAGEMENT_URL, format(sys.exc_info()[1])))
-            return None
+            return _return(registered=False)
 
-    def connect(self, machine_id=None, device_token=None):
+    def connect(self, machine_id, device_token):
         """Establishes the main WebSocket connection between device and manager,
         on which Fwagent receives manager requests, and enters into the infinite
         event loop on it.
@@ -367,19 +356,8 @@ class FwAgent(FwObject):
         """
         self.log.info("connecting to flexiManage...")
 
-        self.connection_error_code = 0
-
         try:
-            if not machine_id:
-                machine_id = fwutils.get_machine_id()
-                if machine_id == None:
-                    raise Exception("failed to retrieve UUID")
-
-            if not device_token:   # If device token was not provided, load it from file
-                with open(fwglobals.g.DEVICE_TOKEN_FILE, 'r') as fin:
-                    device_token = fin.readline()
             device_token_data = json.loads(device_token)
-
             url = "wss://%s/%s?token=%s" % (device_token_data['server'], machine_id, device_token_data['deviceToken'])
             headers = {
                 "User-Agent": "fwagent/%s" % (self.versions['components']['agent']['version'])
@@ -387,71 +365,208 @@ class FwAgent(FwObject):
             self.ws.connect(
                         url, headers = headers,
                         check_certificate=(not fwglobals.g.cfg.BYPASS_CERT))
+            return True, None
 
-            fwglobals.g.watchdog.update_connection_status(connected=True)
-
-            seconds_since_last_received = 0
-
-            while self.ws.is_connected():
-                try:
-                    received = self.ws.recv(timeout=1)  # block on recv() no more then 1 sec to probe reply queue frequently
-                    msg = json.loads(received) if received else None
-
-                    seconds_since_last_received = 0 if received else seconds_since_last_received + 1
-                    if seconds_since_last_received > fwglobals.g.WS_TIMEOUT:
-                        self.log.info(f"no request in {fwglobals.g.WS_TIMEOUT} seconds - reconnect")
-                        break
-
-                    # Suppress exception and error log prints by WebSocket on VPP start/stop
-                    # to calm down customers and QA :)
-                    #
-                    req = msg['msg']['message'] if msg else None
-                    if req == 'start-router' or req == 'stop-router':
-                        self.ws.push_logger(fwglobals.g.logger_devnull)
-                        self.start_stop_router_seq = msg['seq']
-
-                    if req == "sync-device" and fwglobals.g.loadsimulator:
-                        out_msgs = [{'seq':msg['seq'], 'msg':{'ok':1}}]
-                    else:
-                        out_msgs = fwglobals.g.message_handler.handle_incoming_message(msg)
-                    for msg in out_msgs:
-                        if msg['seq'] == self.start_stop_router_seq:
-                            self.ws.pop_logger()
-                            self.start_stop_router_seq = None
-                        msg_str = json.dumps(msg, cls=fwutils.FwJsonEncoder)
-                        sent = self.ws.send(msg_str)
-                        if not sent:
-                            self.log.info(f"probably not connected -> queue reply {msg['seq']}")
-                            fwglobals.g.db.list_insert('agent/pending_replies',msg_str, at_head=False)
-                except Exception as e:
-                    if self.start_stop_router_seq:
-                        self.ws.pop_logger()
-                        self.start_stop_router_seq = None
-                    else:
-                        self.log.error(f"failed to handle received message or to send outgoing: {str(e)}")
-                    pass
-
-            self.ws.close()
-            return True
-
-        except Exception as e:
-            error = str(e)
-            if 'status_code' in dir(e):   # see https://pypi.org/project/websocket-client/ for format of 'e'
-                self.connection_error_code = e.status_code
-                if e.status_code == fwglobals.g.WS_STATUS_ERROR_NOT_APPROVED:
-                    error  = "not approved"
-            else:
-                self.connection_error_code = fwglobals.g.WS_STATUS_ERROR_LOCAL_ERROR
-                if not self.start_stop_router_seq:  # don't panic of no connection, if VPP is being starting/stopping
-                    fwglobals.g.watchdog.update_connection_status(connected=False)
+        except Exception as _e:  # see https://pypi.org/project/websocket-client/ for format of '_e'
+            received_reject = getattr(_e, 'status_code', None)
+            error = "not approved" if received_reject == fwglobals.g.WS_STATUS_NOT_APPROVED else str(_e)
             if not self.start_stop_router_seq:
                 self.log.error(f"connect: {error}")
 
-            # Create a file to signal the upgrade process that the
-            # upgraded agent failed to connect to the management.
-            #
-            self._mark_connection_status(error)
+            # Record failure for upgrade process: if failed to connect, upgrade will be reverted
+            try:
+                with open(fwglobals.g.CONN_FAILURE_FILE, 'w') as f:
+                    fwutils.file_write_and_flush(f, f'Failed to connect to flexiManage: {error}')
+            except Exception as __e:
+                self.log.excep(f"Failed to create connection failure file:  {__e}")
+            return False, received_reject
+
+    def connect_to_management(self):
+        if not self.connection_thread:
+            self.log.debug("connect_to_management: initiated")
+            self.connection_thread = fwthread.FwThread(target=self.connection_thread_func, name='Management Listener', log=self.log)
+            self.connection_thread.start()
+        else:
+            status = "connected" if self.ws.is_connected() else "in progress"
+            self.log.debug(f"connect_to_management: {status}")
+
+    def disconnect_from_management(self):
+        if self.connection_thread:
+            self.log.debug("disconnect_from_management: initiated")
+            if self.ws.is_connected():
+                self.ws.disconnect()
+            self.connection_thread.stop()
+            self.connection_thread = None
+        else:
+            self.log.debug("disconnect_from_management: disconnected")
+
+    def _register(self, ticks):
+        '''Wrapper for the register() method that decides if the register()
+        should be called indeed. This wrapper is called from within FwThread
+        function nearly every second (aka tick).
+        '''
+        if ticks < self.register_scheduled:
             return False
+
+        if self.register_bad_token:   # no sense to register if token is bad
+            f = open(fwglobals.g.cfg.TOKEN_FILE, 'r')
+            new_token = f.readline()
+            f.close()
+            if new_token == self.register_bad_token:
+                # still same bad token, reschedule next check
+                self.register_scheduled = ticks + 10
+                return False
+
+        self.registered, received_error, _ = self.register()
+        if self.registered:
+            self.register_bad_token = None
+            return True
+
+        # If registration was rejected due to invalid authentication token,
+        # postpone registration until it is modified by user.
+        #
+        self.register_bad_token = None
+        if received_error == 'token not found' or received_error == 'invalid token':
+            self.log.debug(f'poll {fwglobals.g.cfg.TOKEN_FILE} for modification')
+            with open(fwglobals.g.cfg.TOKEN_FILE, 'r') as f:
+                self.register_bad_token = f.readline()
+            self.register_scheduled = ticks + 10
+
+        # If we got same registration reject twice - stop connection loop.
+        #
+        elif received_error:
+            if received_error == self.register_error:
+                self.log.info("stop registration trials, use 'fwagent start' to resume")
+                self.connection_thread.stop()
+                self.connection_thread = None
+            else:
+                self.register_error = received_error
+
+        # Re-schedule registration.
+        #
+        else:
+            retry_sec = random.randint(fwglobals.g.RETRY_INTERVAL_MIN, fwglobals.g.RETRY_INTERVAL_MAX)
+            self.log.info(f"retry registration in {retry_sec} seconds")
+            self.register_scheduled = ticks + retry_sec
+        return False
+
+    def _connect(self, ticks):
+        '''Wrapper for the connect() method that decides if the connect()
+        should be called indeed. This wrapper is called from within FwThread
+        function nearly every second (aka tick).
+        '''
+        if ticks < self.connect_scheduled:
+            return False
+
+        if not self.ws.is_idle():
+            self.log.debug("_connect: connecting or disconnecting in progress, return")
+            return False
+
+        machine_id = fwutils.get_machine_id()
+        if machine_id is None:
+            self.log.error("failed to retrieve UUID -> stop connection trials (restart agent to resume)")
+            self.connection_thread.stop()
+            self.connection_thread = None
+            return False
+
+        try:
+            with open(fwglobals.g.DEVICE_TOKEN_FILE, 'r') as fin:
+                device_token = fin.readline()
+        except Exception as _e:
+            self.log.error(f"failed to retrieve device token ({fwglobals.g.DEVICE_TOKEN_FILE}) -> stop connection trials (restart agent to resume)")
+            self.connection_thread.stop()
+            self.connection_thread = None
+            return False
+
+        self.connected, received_reject = self.connect(machine_id, device_token)
+        if not self.connected:
+            # Retry shortly on NOT APPROVED reject or if response was not received at all, probably
+            # due to some internal error. Otherwise go for long retransmission interval.
+            #
+            if received_reject == fwglobals.g.WS_STATUS_NOT_APPROVED or not received_reject:
+                retry_sec = random.randint(fwglobals.g.RETRY_INTERVAL_MIN, fwglobals.g.RETRY_INTERVAL_MAX)
+            else:
+                retry_sec = random.randint(fwglobals.g.RETRY_INTERVAL_LONG_MIN, fwglobals.g.RETRY_INTERVAL_LONG_MAX)
+            self.log.info(f"retry connection in {retry_sec} seconds")
+            self.connect_scheduled = ticks + retry_sec
+
+        if self.connected or not received_reject:  # if not connected update watchdog on no-response only
+            fwglobals.g.watchdog.update_connection_status(connected=self.connected)
+        return self.connected
+
+    def receive(self, timeout=0):
+        """Implements single read-write iteration on WebSocket connection to flexiManage:
+        waits for incoming request, handles it and sends back reply if available.
+        The waiting is limited by timeout.
+        Note, request handling is asynchronous - the received request is pushed into queue.
+        The reply is popped out of queue, so actually  the returned replies present responses
+        for the requests received earlier. In addition, multiple replies can be sent,
+        as this function reads all available replies from the queue and sends them.
+
+        :param timeout: how long to wait for incoming message in recv() - in seconds.
+
+        :return: True if message was received, False otherwise.
+        """
+        received = None
+        try:
+            received = self.ws.recv(timeout=timeout)
+            msg = json.loads(received) if received else None
+
+            # Suppress exception and error log prints by WebSocket on VPP start/stop
+            # to calm down customers and QA :)
+            #
+            req = msg['msg']['message'] if msg else None
+            if req == 'start-router' or req == 'stop-router':
+                self.ws.push_logger(fwglobals.g.logger_devnull)
+                self.start_stop_router_seq = msg['seq']
+
+            if req == "sync-device" and fwglobals.g.loadsimulator:
+                out_msgs = [{'seq':msg['seq'], 'msg':{'ok':1}}]
+            else:
+                out_msgs = fwglobals.g.message_handler.handle_incoming_message(msg)
+            for msg in out_msgs:
+                if msg['seq'] == self.start_stop_router_seq:
+                    self.ws.pop_logger()
+                    self.start_stop_router_seq = None
+                msg_str = json.dumps(msg, cls=fwutils.FwJsonEncoder)
+                sent = self.ws.send(msg_str)
+                if not sent:
+                    self.log.info(f"probably not connected -> queue reply {msg['seq']}")
+                    fwglobals.g.db.list_insert('agent/pending_replies',msg_str, at_head=False)
+        except Exception as _e:
+            if not self.start_stop_router_seq:
+                self.log.warning(f"failed to receive/handle/send message: {str(_e)}")
+        finally:
+            if self.start_stop_router_seq:
+                self.start_stop_router_seq = None
+                self.ws.pop_logger()
+        return received
+
+
+    def connection_thread_func(self, ticks):
+        """Implementation of the main connection loop.
+        The main connection loop keeps Fwagent registered and connected to flexiManage.
+        If connected, it reads flexiManage request from the connection and sends
+        back available responses.
+        Note this function is called by FwThread framework nearly every second.
+        """
+        if not self.is_registered():
+            if not self._register(ticks):
+                return
+
+        if not self.ws.is_connected():
+            if not self._connect(ticks):
+                return
+            self.last_received_time = 0
+
+        received = self.receive()  # run single read-write iteration
+
+        # If no request was received in some period, drop connection to cause reconnect
+        #
+        self.last_received_time = 0 if received else self.last_received_time + 1
+        if self.last_received_time > fwglobals.g.WS_TIMEOUT:
+            self.log.info(f"no request in {fwglobals.g.WS_TIMEOUT} seconds - reconnect")
+            self.ws.disconnect()
 
     def reconnect(self):
         """Closes and reestablishes the main WebSocket connection between
@@ -505,10 +620,11 @@ class FwAgent(FwObject):
 
         self.reconnecting = False
 
-        fwglobals.g.watchdog.update_connection_status(connected=True)
-
         # Update connection status file used by fwupgrade.sh.
-        self._mark_connection_status(err=None)
+        # We use 'subprocess.check_call()' to get an exception if writing into file fails.
+        # The file update is vital for the upgrade process.
+        #
+        subprocess.check_call(f'echo "success" > {fwglobals.g.CONN_FAILURE_FILE}', shell=True)
 
         # Send pending message replies to the flexiManage upon connection reopen.
         # These are replies to messages that might have cause the connection
@@ -526,14 +642,6 @@ class FwAgent(FwObject):
 
         if not fw_os_utils.vpp_does_run():
             self.log.info("connect: router is not running, start it in flexiManage")
-
-    def disconnect(self):
-        """Shutdowns the WebSocket connection.
-
-        :returns: None.
-        """
-        if self.ws:
-            self.ws.disconnect()
 
     def inject_requests(self, filename, ignore_errors=False, json_requests=None):
         """Injects requests loaded from within 'file' JSON file,
@@ -574,7 +682,6 @@ class FwAgent(FwObject):
         else:   # Take care of file with single request
             reply = _inject_single_request(requests)
             return reply
-
 
 def version():
     """Handles 'fwagent version' command.
@@ -679,7 +786,7 @@ def stop(reset_device_config, stop_router, stop_applications):
     """
     if daemon_is_alive():
         try:
-            daemon_rpc('stop_main_loop', stop_router=stop_router, stop_applications=stop_applications)
+            daemon_rpc('stop_agent', stop_router=stop_router, stop_applications=stop_applications)
         except:
             # If failed to stop, kill vpp from shell and get interfaces back to Linux
             if stop_router:
@@ -705,7 +812,7 @@ def start(start_router, start_applications):
 
     :returns: None.
     """
-    daemon_rpc_safe('start_main_loop', start_vpp=start_router, start_applications=start_applications) # if daemon runs, start connection loop and router if required
+    daemon_rpc_safe('start_agent', start_router=start_router, start_applications=start_applications) # if daemon runs, start connection loop and router if required
 
 def show(agent, configuration, database, status, networks):
     """Handles 'fwagent show' command.
@@ -806,10 +913,9 @@ class FwagentDaemon(FwObject):
         FwObject.__init__(self)
 
         self.agent                  = None
-        self.active_main_loop       = False
-        self.thread_main_loop       = None
         self.thread_rpc_loop        = None
         self.event_exit             = None
+        self.exiting                = False
 
         signal.signal(signal.SIGTERM, self._signal_handler)
         signal.signal(signal.SIGINT,  self._signal_handler)
@@ -821,10 +927,13 @@ class FwagentDaemon(FwObject):
             self.event_exit.set()
         else:
             self.log.info(f"agent initialization was not finished, exit on {sig_name}")
-            exit(1)
+            # os._exit() terminates the process with no regards to state of daemon
+            # and other threads. We need it to enforce FwagentDaemon termination
+            # when agent initialization was not finished, so its state is not defined yet.
+            #
+            os._exit(os.EX_OK)
 
     def __enter__(self):
-        self.agent = fwglobals.g.create_agent(initialize=False)
         return self
 
     def __exit__(self, exc_type, exc_value, tb):
@@ -832,7 +941,7 @@ class FwagentDaemon(FwObject):
         # caused the `with` statement execution to fail. If the `with`
         # statement finishes without an exception being raised, these
         # arguments will be `None`.
-        self.agent = fwglobals.g.destroy_agent()
+        return
 
     def _check_system(self):
         """Check system requirements.
@@ -846,100 +955,73 @@ class FwagentDaemon(FwObject):
             subprocess.check_output(['python3' , checker , '--check_only'])
             return True
         except subprocess.CalledProcessError as err:
-            self.log.excep("+====================================================")
-            self.log.excep("| System checker failed (%d)" % err.returncode)
-            self.log.excep("| Fix problems and run 'fwagent start'")
-            self.log.excep("| To check and configure system run 'fwsystem_checker'")
-            self.log.excep("+=====================================================")
+            self.log.excep( "+=====================================================")
+            self.log.excep(f"| System checker failed ({err.returncode})            ")
+            self.log.excep( "| To check and configure system run 'fwsystem_checker'")
+            self.log.excep( "+=====================================================")
             return False
 
     def ping(self):
         self.log.debug("ping: alive")
 
-    def run_agent(self):
-        fwglobals.g.initialize_agent()
+    def rpc_handler(self, func, **kwargs):
+        '''This wrapper is needed to provide central point for all kinds of validity check
+        on called functions. This is needed to avoid unfriendly exception prints.
+        So just add checks here when you see exceptions on invoking daemon/agent functions.
+        '''
+        return getattr(self, func)(**kwargs)
+
+    def start_agent(self, start_router=False, start_applications=False):
+        log_prefix = f"start_agent(start_router={start_router},start_applications={start_applications})"
+        self.log.debug(f"{log_prefix}: starting")
+
+        fwglobals.g.load_configuration_from_file()      # reload configuration on every start
+
+        if not self.agent:   # ATM we use start/stop as connect/disconnect, so no need to recreate
+            self.agent = fwglobals.g.create_agent()
 
         # Ensure system compatibility with our soft.
         # Do this after initialize_agent(), so we could use router_api.state_is_started().
         # If router was started, it is too late to check the compatibility :)
         #
         if not fwglobals.g.router_api.state_is_started():
-            if self._check_system() == False:
-                self.log.excep("system checker failed")
+            self._check_system()
 
-        if not fwglobals.g.cfg.debug['daemon']['standalone']:
-            self.start_main_loop()
-
-        # Keep agent instance on the air until SIGTERM/SIGKILL is received
-        #
-        self.event_exit = threading.Event()
-        self.event_exit.wait()
-        self.event_exit.clear()
-
-        if self.active_main_loop:
-            self.stop_main_loop(stop_router=False, stop_applications=False)  # Keep VPP running to continue packet routing. To stop is use 'fwagent stop'
-        fwglobals.g.finalize_agent()
-
-    def start_main_loop(self, start_vpp=False, start_applications=False):
-        """Starts the main daemon loop.
-        The main daemon loop keeps Fwagent connected to flexiManage.
-        To stop registration/connection retrials use the 'fwagent stop' command.
-
-        :param start_vpp:       Start router, while applying configuration to it.
-        :param check_system:    Check system requirements.
-
-        :returns: None.
-        """
-        self.log.debug(f"start_main_loop(start_vpp={start_vpp}, start_applications={start_applications}): starting")
-
-        if self.active_main_loop:
-            self.log.debug("already started, ignore")
-            return
-
-        # Reload configuration.
-        fwglobals.g.load_configuration_from_file()
-
-        if start_vpp:
+        if start_router:
             try:
                 fwglobals.g.router_api.start_router()
                 self.log.debug("vpp started")
-            except Exception as e:
-                self.log.excep("failed to start vpp: " + str(e))
+            except Exception as _e:
+                self.log.excep("failed to start vpp: " + str(_e))
                 return
 
         if start_applications:
             fwglobals.g.applications_api.start_applications()
 
-        self.active_main_loop = True
-        self.thread_main_loop = threading.Thread(target=self.main_loop, name='FwagentDaemon Main Thread')
-        self.thread_main_loop.start()
+        if not fwglobals.g.cfg.debug['daemon']['standalone']:
+            self.agent.connect_to_management()
 
-        self.log.debug(f"start_main_loop(start_vpp={start_vpp}, start_applications={start_applications}): started")
+        self.log.debug(f"{log_prefix}: started")
 
-    def stop_main_loop(self, stop_router=True, stop_applications=True):
-        """Stop main daemon loop.
-        Once stopped, no more registration or connection retrials are performed.
-        To resume registration/connection use the 'fwagent start' command.
 
-        :param stop_router: Stop router, thus cheesing the packet routing.
-        :param stop_applications
+    def stop_agent(self, stop_router=True, stop_applications=True, destroy_agent=False):
+        log_prefix = f"stop_agent(stop_router={stop_router},start_applications={stop_applications})"
+        if not self.agent:
+            self.log.debug(f"{log_prefix}: no agent to stop")
+            return
 
-        :returns: None.
-        """
-        self.log.debug(f"stop_main_loop(stop_router={stop_router}, stop_applications={stop_applications}): stopping")
+        self.log.debug(f"{log_prefix}: stopping")
 
-        # Initiate connection shutdown
-        if self.active_main_loop:
-            self.active_main_loop = False
-            self.agent.disconnect()  # Break WebSocket connection event loop to get control back to main()
-            self.log.debug("disconnect from server was initiated")
-        # Stop vpp ASAP, as no more requests can arrive on connection
+        self.agent.disconnect_from_management()  # prevent incoming requests
+        if destroy_agent:
+            self.agent = None                    # prevent RPC-s, see rpc_handler()
+
         if stop_router:
             try:
                 fwglobals.g.inject_request({'message':'stop-router'}, "Stop agent")
                 self.log.debug("router stopped")
-            except Exception as e:
-                self.log.excep("failed to stop router: " + str(e))
+            except Exception as _e:
+                self.log.excep("failed to stop router: " + str(_e))
         elif fwglobals.g.router_api.state_is_started():
             self.log.debug("vpp alive, use 'fwagent stop' to stop it")
 
@@ -948,11 +1030,12 @@ class FwagentDaemon(FwObject):
         else:
             self.log.debug("applications are alive, use 'fwagent stop' to stop it")
 
-        if self.thread_main_loop:
-            self.thread_main_loop.join()
-            self.thread_main_loop = None
+        # ATM we use start/stop as connect/disconnect, so destroy only if asked explicitly
+        if destroy_agent:
+            fwglobals.g.destroy_agent()
 
-        self.log.debug(f"stop_main_loop(stop_router={stop_router}, stop_applications={stop_applications}): stopped")
+        self.log.debug(f"{log_prefix}: stopped")
+
 
     def show(self, what=None, **args):
         if what == 'version':
@@ -971,89 +1054,6 @@ class FwagentDaemon(FwObject):
             return threads_summary_str + threads_verbose_str
         if what == 'networks':
             return fwutils.get_device_networks_json(**args)
-
-    def main_loop(self):
-        """Implementation of the main daemon loop.
-        The main daemon loop keeps Fwagent registered and connected to flexiManage.
-
-        :returns: None.
-        """
-        self.log.debug(f"tid={fwutils.get_thread_tid()}: {threading.current_thread().name}: started")
-
-        self.log.info("connection loop was started, use 'fwagent stop' to stop it if needed")
-
-        # Register with Manager if needed
-        # -------------------------------------
-        if self.agent.is_registered():
-            self.log.info("already registered, to refresh run 'fwagent reset' and retry")
-        else:
-            prev_register_error = ''
-            device_token = self.agent.register()
-            while self.active_main_loop and not device_token:
-                # If registration failed due to invalid authentication token,
-                # probe the token file in loop until it is modified.
-                # Otherwise sleep random period and retry registration.
-                if self.agent.register_error == 'token not found' or \
-                self.agent.register_error == 'invalid token':
-                    self.log.debug('poll %s for modification' % fwglobals.g.cfg.TOKEN_FILE)
-                    token   = self.agent.token
-                    elapsed = 0
-                    while token == self.agent.token and self.active_main_loop:
-                        time.sleep(1)               # Check self.active_main_loop every second to detect Ctrl-C as soon as possible
-                        elapsed += 1
-                        if (elapsed % 10) == 0:     # Check if token was updated every 10 seconds
-                            with open(fwglobals.g.cfg.TOKEN_FILE, 'r') as f:
-                                token = f.readline()
-                    self.agent.token = token
-                # If we got same registration reject twice - stop retrials
-                elif self.agent.register_error != '' and \
-                    self.agent.register_error == prev_register_error:
-                    self.log.info("stop registration trials, use 'fwagent start' to resume")
-                    self.active_main_loop = False
-                    self.log.debug(f"tid={fwutils.get_thread_tid()}: {threading.current_thread().name}: exit on registration failure")
-                    return
-                # Sleep a little bit and retry
-                else:
-                    prev_register_error = self.agent.register_error
-                    retry_sec = random.randint(fwglobals.g.RETRY_INTERVAL_MIN, fwglobals.g.RETRY_INTERVAL_MAX)
-                    self.log.info("retry registration in %d seconds" % retry_sec)
-                    time.sleep(retry_sec)
-
-                device_token = self.agent.register()
-
-            # Store device token on disk, so no registration will be performed
-            # on next daemon start.
-            # Ensure that there is token to be stored.
-            # On rare condition, like restarting daemon during registration,
-            # the self.agent.register() might return None and registration loop
-            #  exits due to self.active_main_loop False.
-            #
-            if device_token:
-                with open(fwglobals.g.DEVICE_TOKEN_FILE, 'w') as f:
-                    fwutils.file_write_and_flush(f, device_token)
-
-        # Establish main connection to Manager.
-        # That start infinite receive-send loop in Fwagent::connect().
-        # -------------------------------------
-        while self.active_main_loop:
-
-            closed_gracefully = self.agent.connect()
-            if not closed_gracefully and self.active_main_loop:
-                # If connection was closed by flexiManage because of not approved
-                # device (reject 403), retry connection in few seconds.
-                # Otherwise - in few minutes in order to prevent DoS attack.
-                #
-                if self.agent.connection_error_code in fwglobals.g.ws_reconnect_status_codes:
-                    retry_sec = random.randint(fwglobals.g.RETRY_INTERVAL_MIN, fwglobals.g.RETRY_INTERVAL_MAX)
-                else:
-                    retry_sec = random.randint(fwglobals.g.RETRY_INTERVAL_LONG_MIN, fwglobals.g.RETRY_INTERVAL_LONG_MAX)
-                self.log.info("retry connection in %d seconds" % retry_sec)
-                while retry_sec > 0 and self.active_main_loop:
-                    time.sleep(1)   # Check self.active_main_loop every second to detect Ctrl-C as soon as possible
-                    retry_sec -= 1
-
-        self.log.info("connection loop was stopped, use 'fwagent start' to start it again")
-        self.log.debug(f"tid={fwutils.get_thread_tid()}: {threading.current_thread().name}: stopped")
 
 
     def api(self, api_name, api_module=None, api_object=None, **api_args):
@@ -1149,13 +1149,29 @@ def daemon(debug_conf_filename=None):
     with FwagentDaemon() as agent_daemon:
         agent_daemon.start_rpc_service()
         try:
-            agent_daemon.run_agent()
-        except Exception as e:
-            fwglobals.log.excep(f"run_agent() failed: {str(e)}: {traceback.format_exc()}")
+            agent_daemon.start_agent()
+
+            watchdog = threading.Thread(target=agent_daemon.watchdog, name='FwagentDaemon Watchdog')
+            watchdog.start()
+
+            # Initialize 'event_exit' after start_agent()! It is needed to handle properly
+            # the Ctrl-C during agent start! See FwagentDaemon._signal_handler().
+            #
+            agent_daemon.event_exit = threading.Event()
+            agent_daemon.event_exit.wait()
+            agent_daemon.event_exit.clear()
+
+            agent_daemon.exiting = True
+            watchdog.join()
+
+            agent_daemon.stop_agent(destroy_agent=True)
+
+        except Exception as _e:
+            fwglobals.log.excep(f"{_e}: {traceback.format_exc()}")
             # The RPC service is implemented by daemon thread, so if any of our
             # threads are stuck for some reason, it will not exit, holding the FwagentDaemon
             # on the air. So, to be on safe side enforce exit.
-            sys.exit(1)
+            os._exit(os.EX_SOFTWARE)
         agent_daemon.stop_rpc_service()
 
 def daemon_rpc_safe(func, **kwargs):
@@ -1165,7 +1181,7 @@ def daemon_rpc(func, ignore_exception=False, **kwargs):
     """Wrapper for methods of the FwagentDaemon object that runs on background
     as a daemon. It is used to fullfil CLI commands that can be designated
     either to the FwagentDaemon object itself or to the Fwagent object managed
-    by the FwagentDaemon. See for example 'fwagent start' command.
+    by the FwagentDaemon.
 
     :param func:             Name of FwagentDaemon method to be called.
     :param ignore_exception: If True, the function consumes exception and returns None.
@@ -1175,11 +1191,9 @@ def daemon_rpc(func, ignore_exception=False, **kwargs):
     """
     try:
         agent_daemon = Pyro4.Proxy(fwglobals.g.FWAGENT_DAEMON_URI)
-        agent_daemon._pyroTimeout = 1.5  # seconds - avoid getattr() block if remote instance is stuck
-        remote_func = getattr(agent_daemon, func)
-        fwglobals.log.debug("invoke remote FwagentDaemon::%s(%s)" % (func, json.dumps(kwargs, cls=fwutils.FwJsonEncoder)), to_terminal=False)
         agent_daemon._pyroTimeout = 600  # seconds - avoid stuck on infinite loop in remote instance
-        return remote_func(**kwargs)
+        fwglobals.log.debug("invoke remote FwagentDaemon::%s(%s)" % (func, json.dumps(kwargs, cls=fwutils.FwJsonEncoder)), to_terminal=False)
+        return agent_daemon.rpc_handler(func, **kwargs)
     except Pyro4.errors.CommunicationError as e:
         fwglobals.log.debug("ignore FwagentDaemon::%s(%s)" % (func, str(e)))
         if ignore_exception:
@@ -1406,20 +1420,20 @@ if __name__ == '__main__':
                         help="don't print info onto screen, print into syslog only")
     parser_reset.add_argument('-p', '--pppoe', action='store_true',
                         help="clean pppoe configuration")
-    parser_stop = subparsers.add_parser('stop', help='Stop router and reset interfaces')
+    parser_stop = subparsers.add_parser('stop', help='Request daemon to stop agent (stops router and resets interfaces)')
     parser_stop.add_argument('-s', '--reset_softly', action='store_true',
                         help="reset router softly: clean router configuration")
     parser_stop.add_argument('-r', '--dont_stop_vpp', action='store_true',
-                        help="stop agent connection loop only without stopping the router")
+                        help="stop agent without stopping the router")
     parser_stop.add_argument('-a', '--dont_stop_applications', action='store_true',
-                        help="stop agent connection loop only without stopping the applications")
+                        help="stop agent without stopping the applications")
     parser_stop.add_argument('-q', '--quiet', action='store_true',
                         help="don't print info onto screen, print into syslog only")
-    parser_start = subparsers.add_parser('start', help='Resumes daemon connection loop if it was stopped by "fwagent stop"')
+    parser_start = subparsers.add_parser('start', help='Request daemon to start agent')
     parser_start.add_argument('-q', '--quiet', action='store_true',
                         help="don't print info onto screen, print into syslog only")
     parser_start.add_argument('-r', '--start_router', action='store_true',
-                        help="start router before loop is started")
+                        help="start router")
     parser_start.add_argument('-a', '--start_applications', action='store_true',
                         help="start applications")
     parser_daemon = subparsers.add_parser('daemon', help='Run agent in daemon mode: infinite register-connect loop')
