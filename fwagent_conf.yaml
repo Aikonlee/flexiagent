@@ -8,6 +8,9 @@ agent:
     probe_timeout: 1000                 # default: 1000 msec
   debug: true                           # default: true
   daemon_socket: 127.0.0.1:9090         # default: 127.0.0.1:9090
+  watchdog:
+    connection:
+      router_cfg_change_window: 180     # default: 180 sec, if 0 - disabled
 
 edgeui:
   enabled: true                         # default or omit: true

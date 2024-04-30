@@ -3776,7 +3776,7 @@ def linux_check_gateway_exist(gw):
                     return True
     return False
 
-def exec(cmd, timeout=60):
+def exec(cmd, timeout=60, logger=None):
     """Runs bash command and return result in format suitable for
     fwcfg_request_handler (see _parse_result() function for details).
 
@@ -3784,18 +3784,19 @@ def exec(cmd, timeout=60):
 
     :returns: tuple of (<boolean success>, <output/error string>)
     """
-    success = False
     try:
         p = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
         (out, err) = p.communicate(timeout=timeout)
-        if p.returncode != 0:
-            return (False, err)
-        return (True, out)
+        ok = bool(p.returncode == 0)
+        if ok:
+            err = out
     except subprocess.TimeoutExpired:
         p.kill()
-        return (False, f"timeout ({timeout} seconds) on waiting for command to return")
+        ok, err = False, f"timeout ({timeout} seconds) on waiting for command to return"
     except Exception as err:
-        return (False, str(err))
+        ok, err = False, str(err)
+    if logger:
+        logger.debug(f"{cmd}: {ok}: {err}")
 
 def exec_with_timeout(cmd, timeout=60):
     """Run bash command with timeout option

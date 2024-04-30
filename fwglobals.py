@@ -201,6 +201,7 @@ class Fwglobals(FwObject):
             DEFAULT_WAN_MONITOR_SERVERS = ['1.1.1.1','8.8.8.8']
             DEFAULT_WAN_MONITOR_PROBE_TIMEOUT = 1000  # msec
             DEFAULT_DAEMON_SOCKET_NAME  = "127.0.0.1:9090"  # Used for RPC to daemon
+            DEFAULT_WATCHDOG_CFG_CHANGE_WINDOW = 180  # If change was in last 180, VPP will be stopped
             try:
                 with open(filename, 'r') as conf_file:
                     conf = yaml.load(conf_file, Loader=yaml.SafeLoader)
@@ -214,6 +215,7 @@ class Fwglobals(FwObject):
                 self.WAN_MONITOR_SERVERS               = agent_conf.get('monitor_wan',{}).get('servers', DEFAULT_WAN_MONITOR_SERVERS)
                 self.WAN_MONITOR_PROBE_TIMEOUT         = agent_conf.get('monitor_wan',{}).get('probe_timeout', DEFAULT_WAN_MONITOR_PROBE_TIMEOUT)
                 self.DAEMON_SOCKET_NAME  = agent_conf.get('daemon_socket',  DEFAULT_DAEMON_SOCKET_NAME)
+                self.WATCHDOG_CFG_CHANGE_WINDOW        = agent_conf.get('watchdog',{}).get('connection',{}).get('router_cfg_change_window',  DEFAULT_WATCHDOG_CFG_CHANGE_WINDOW)
                 # Check if config has a valid logical device interface input
                 try:
                     device_ip = agent_conf.get('logical_interface_ip')
@@ -238,6 +240,7 @@ class Fwglobals(FwObject):
                 self.WAN_MONITOR_SERVERS               = DEFAULT_WAN_MONITOR_SERVERS
                 self.WAN_MONITOR_PROBE_TIMEOUT         = DEFAULT_WAN_MONITOR_PROBE_TIMEOUT
                 self.DAEMON_SOCKET_NAME  = DEFAULT_DAEMON_SOCKET_NAME
+                self.WATCHDOG_CFG_CHANGE_WINDOW        = DEFAULT_WATCHDOG_CFG_CHANGE_WINDOW
             if self.DEBUG and log:
                 log.set_level(FWLOG_LEVEL_DEBUG)
             self.debug = {
@@ -732,7 +735,7 @@ class Fwglobals(FwObject):
 
         except Exception as e:
             global log
-            err_str = "%s(%s): %s" % (req, format(params), str(e))
+            err_str = "%s(%s): %s" % (req, format(request.get('params')), str(e))
             if isinstance(e, fw_os_utils.CalledProcessSigTerm):
                 log.debug(err_str)
             else:

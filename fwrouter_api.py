@@ -576,12 +576,12 @@ class FWROUTER_API(FwCfgRequestHandler):
             fwglobals.g.inject_request({'message': 'start-router'}, "Start agent")
         self.log.info("start_router: started")
 
-    def stop_router(self):
+    def stop_router(self, activity="stop agent"):
         """Execute stop router command.
         """
-        self.log.info("stop_router")
+        self.log.info(f"stop_router by {activity}")
         if self.router_state == FwRouterState.STARTED or self.router_state == FwRouterState.STARTING:
-            fwglobals.g.inject_request({'message':'stop-router'}, "Stop agent")
+            fwglobals.g.inject_request({'message':'stop-router'}, activity)
         self.log.info("stop_router: stopped")
 
     def state_change(self, new_state, reason='', extended=''):

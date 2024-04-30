@@ -103,11 +103,21 @@ class FwWatchdogConnection(FwObject):
 
     def __init__(self):
         FwObject.__init__(self)
-        self.recovery           = fwrecover_connection.FwRecoverConnection()
-        self.reconnect_failures = fwglobals.g.db.fetch('watchdog/connection/reconnect_failures', default_val=0)
+        self.recovery             = fwrecover_connection.FwRecoverConnection()
+        self.reconnect_failures   = fwglobals.g.db.fetch('watchdog/connection/reconnect_failures', default_val=0)
+        self.router_cfg_signature = None
+        self.router_cfg_changed   = None
 
+    def watch(self):
+        signature = fwutils.get_device_config_signature()
+        if signature != self.router_cfg_signature:
+            self.router_cfg_signature = signature
+            self.router_cfg_changed   = time.time()
 
     def update_connection_status(self, connected):
+
+        if not connected and fwglobals.g.router_api.state_is_starting_stopping():
+            return
 
         self.reconnect_failures = 0 if connected else self.reconnect_failures + 1
         fwglobals.g.db.put('watchdog/connection/reconnect_failures', self.reconnect_failures)
@@ -130,11 +140,12 @@ class FwWatchdog():
     It runs 1 sec loop and invokes routines of specialized watchdogs.
     """
     def __init__(self):
-        self.thread_watchdog        = None
+        self.thread_watchdog = None
         self.watchdogs = [
             FwWatchdogDeadlock(),
+            FwWatchdogConnection(),
         ]
-        self.connection_watchdog = FwWatchdogConnection()
+        self.connection_watchdog = self.watchdogs[1]
 
     def start(self):
         if not self.thread_watchdog:

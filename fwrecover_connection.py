@@ -22,6 +22,7 @@
 
 import enum
 import json
+import time
 
 import fwglobals
 import fwnetplan
@@ -36,10 +37,11 @@ class FwRecoveryState(enum.Enum):
     FAILED      = 3
 
 class _RecoverAbstract(FwObject):
-    def __init__(self):
+    def __init__(self, recover):
         FwObject.__init__(self)
         self.state              = FwRecoveryState.IDLE
         self.reconnect_failures = 0
+        self.recover            = recover
         self._restore() # initialize params even if they are restored to shut-up the pylint
 
     def __str__(self):
@@ -78,11 +80,20 @@ class _RecoverAbstract(FwObject):
 
 class _RecoverRouterConfiguration(_RecoverAbstract):
     def start(self):
-        if not fwglobals.g.router_api.state_is_started():
-            self.log.debug(f"VPP does not run")
+        if not self.recover.router_cfg_changed:
             return
+
+        elapsed = time.time() - self.recover.router_cfg_changed
+        if elapsed > fwglobals.g.cfg.WATCHDOG_CFG_CHANGE_WINDOW:
+            return # probably configuration change is not related to disconnection
+
+        if not fwglobals.g.router_api.state_is_started():
+            self.log.debug("VPP does not run")
+            return
+
         _RecoverAbstract.start(self)
-        # nnoww - implement
+        fwglobals.g.router_api.stop_router("connection recovery")
+
 
 class _RecoverNetplan(_RecoverAbstract):
     '''Replaces the current netplan yaml-s with the recovery netplan yaml.
@@ -96,9 +107,7 @@ class _RecoverNetplan(_RecoverAbstract):
         _RecoverAbstract.start(self)
 
         if fwglobals.g.cfg.debug['agent']['features']['autosense']['enabled']:
-            cmd = "fwautosense -q --disable"
-            ok, error = fwutils.exec(cmd)
-            self.log.debug(f"{cmd}: {ok}: {error}")
+            fwutils.exec("fwautosense -q --disable", logger=self.log)
 
         fwnetplan.activate_recovery_netplan()
 
@@ -111,10 +120,7 @@ class _RecoverAutosense(_RecoverAbstract):
             self.log.debug("VPP runs, can't recover")
             return
         _RecoverAbstract.start(self)
-
-        cmd = "fwautosense -q --factory"
-        ok, error = fwutils.exec(cmd)
-        self.log.debug(f"{cmd}: {ok}: {error}")
+        fwutils.exec("fwautosense -q --factory", logger=self.log)
 
 class _RecoverReboot(_RecoverAbstract):
     '''Reboots the device, hoping that will fix the connection problem.
@@ -131,17 +137,18 @@ class FwRecoverConnection(FwObject):
         self.state           = FwRecoveryState.IDLE
         autosense_enabled    = fwglobals.g.cfg.debug['agent']['features']['autosense']['enabled']
         self.recoveries      = [
-            _RecoverRouterConfiguration(),
-            _RecoverNetplan(),
-            _RecoverAutosense(),
-            _RecoverReboot(),
+            _RecoverRouterConfiguration(self),
+            _RecoverNetplan(self),
+            _RecoverAutosense(self),
+            _RecoverReboot(self),
         ] \
         if autosense_enabled else \
         [
-            _RecoverRouterConfiguration(),
-            _RecoverNetplan(),
+            _RecoverRouterConfiguration(self),
+            _RecoverNetplan(self),
         ]
-        self.active_recovery = self._restore_active_recovery()
+        self.active_recovery    = self._restore_active_recovery()
+        self.router_cfg_changed = None
 
     def _change_state(self, state):
         self.log.debug(f'{self.state} -> {state}')
@@ -186,9 +193,6 @@ class FwRecoverConnection(FwObject):
         self._change_state(new_state)
 
     def update_connection_status(self, connected):
-        if self.state == FwRecoveryState.FAILED:
-            return
-
         self.log.debug(f"connected={connected}, active_recovery={self.active_recovery}")
         if connected:
             if self.active_recovery:
