@@ -91,7 +91,7 @@ class FwFrr(FwObject):
             return (False, f"failed to add OSPF network for {dev_id}")
 
         if not address:
-             address = fwutils.get_interface_address(None, dev_id)
+            address = fwutils.get_interface_address(dev_id=dev_id)
 
         if address:     # update FRR only if interface has IP (DHCP/cable is plugged/etc)
             ret, err_str =  self.run_ospf_add(address, area)

@@ -840,8 +840,8 @@ class FWROUTER_API(FwCfgRequestHandler):
                     return False
                 # Check unassigned interfaces
                 #
-                if_name = fwutils.get_interface_name(request['params']['via'], by_subnet=True)
-                if if_name:
+                address = fwutils.get_interface_address(dev_id=request['params']['dev_id'], support_unassigned_dev_id=True)
+                if address:
                     return False
                 return True
             else:
@@ -1746,6 +1746,9 @@ class FWROUTER_API(FwCfgRequestHandler):
 
         if start_dhcp_server:
             fwutils.os_system('systemctl start isc-dhcp-server', '_on_apply_router_config')
+
+    def store_assigned_dev_ids(self, dev_ids):
+        fwglobals.g.db.put('router_api/assigned_dev_ids', dev_ids)
 
     def sync(self, incoming_requests, full_sync=False):
         self.pending_cfg_db.clean()

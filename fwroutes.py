@@ -548,7 +548,7 @@ def add_remove_route(addr, via=None, metric=None, remove=False, dev_id=None, pro
     metric = int(metric) if metric else 0
 
     if dev_id and not dev:
-        dev = fwutils.dev_id_to_linux_if_name(dev_id)
+        dev = fwutils.dev_id_to_linux_if_name(dev_id, support_unassigned_dev_id=True)
         if not dev:
             return (False, f"add_remove_route: interface was not found for dev_id {str(dev_id)}")
 
