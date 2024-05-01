@@ -20,7 +20,7 @@
 
 import glob
 import os
-import re
+import subprocess
 import sys
 
 code_root = os.path.realpath(__file__).replace('\\','/').split('/tests/')[0]
@@ -29,17 +29,37 @@ sys.path.append(test_root)
 import fwtests
 
 def test(fixture_globals=None):
-    tests_path = __file__.replace('.py', '')
-    test_cases = sorted(glob.glob('%s/*.cli' % tests_path))
-    for (idx,t) in enumerate(test_cases):
-        with fwtests.TestFwagent() as agent:
+    with fwtests.TestFwagent() as agent:
+        tests_path = __file__.replace('.py', '')
+        test_cases = sorted(glob.glob('%s/*.cli' % tests_path))
 
-            if idx == 0:
-                print("")
+        print("")
+        for (idx,t) in enumerate(test_cases):
+
             print("   " + os.path.basename(t))
 
-            (ok,_) = agent.cli('-f %s' % t)
-            assert ok, "%s failed" % t
+            daemon = True if idx == 0 else False
+            (ok,_) = agent.cli(f'-f {t}', daemon=daemon)
+            assert ok, f"{t} failed"
+
+            if idx == 0:
+                # Ensure multi-hop static route worked OK (after the first CLI).
+                # After the 01_.*cli following routes are expected:
+                #   default via 10.0.0.10 dev vpp1 proto static
+                #   default via 192.168.1.1 dev enp0s3 proto dhcp src 192.168.1.208 metric 100
+                #   1.1.1.0/24 via 10.0.0.10 dev vpp1 proto static
+                #   1.1.1.0/24 proto static metric 300
+                #             nexthop via 192.168.56.102 dev vpp2 weight 1
+                #             nexthop via 10.0.0.10 dev vpp1 weight 1
+                #   10.0.0.0/24 dev vpp1 proto kernel scope link src 10.0.0.4
+                #   192.168.1.0/24 dev enp0s3 proto kernel scope link src 192.168.1.208
+                #   192.168.1.1 dev enp0s3 proto dhcp scope link src 192.168.1.208 metric 100
+                #   192.168.56.0/24 dev enp0s10 proto kernel scope link src 192.168.56.171
+                #   192.168.56.0/24 dev vpp2 proto kernel scope link src 192.168.56.101
+                #
+                cmd = 'sleep 2 && (ip r | grep "1.1.1.0/24 proto static metric 300" -A 2 | grep nexthop | wc -l)'
+                out = subprocess.check_output(cmd, shell=True).decode().strip()
+                assert out=="2", "multi-hop route with two hops was not found"
 
 if __name__ == '__main__':
     test()
