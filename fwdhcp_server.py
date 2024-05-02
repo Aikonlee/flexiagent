@@ -63,8 +63,7 @@ class FwDhcpServer(FwObject):
                         "maxsize": 10240000,
                         "maxver": 1
                     }],
-                    "severity": "DEBUG",
-                    "debuglevel": 0
+                    "severity": "INFO"
                 }],
                 'expired-leases-processing': {
                     'reclaim-timer-wait-time': 10,
@@ -96,17 +95,29 @@ class FwDhcpServer(FwObject):
     def start(self):
         cmd = 'systemctl start kea-dhcp4-server'
         self.log.debug(cmd)
-        subprocess.check_call(cmd, shell=True)
+        try:
+            subprocess.check_call(cmd, shell=True)
+        except Exception as e:
+            self.log.error(f"start() failed: {str(e)}")
+            raise e
 
     def stop(self):
         cmd = 'systemctl stop kea-dhcp4-server'
         self.log.debug(cmd)
-        subprocess.check_call(cmd, shell=True)
+        try:
+            subprocess.check_call(cmd, shell=True)
+        except Exception as e:
+            self.log.error(f"stop() failed: {str(e)}")
+            raise e
 
     def restart(self):
         cmd = 'systemctl restart kea-dhcp4-server'
         self.log.debug(cmd)
-        subprocess.check_call(cmd, shell=True)
+        try:
+            subprocess.check_call(cmd, shell=True)
+        except Exception as e:
+            self.log.error(f"restart() failed: {str(e)}")
+            raise e
 
     def _validate_config(self):
         with open(fwglobals.g.KEA_DHCP_CONFIG_FILE_TMP, 'w+') as f:
@@ -244,7 +255,7 @@ class FwDhcpServer(FwObject):
         return max_id + 1
 
     def add(self, dev_id, range_start, range_end, dns, static_assign, options, max_lease_time, default_lease_time):
-        """Modify /etc/kea/kea-dhcp4.conf configuration file.
+        """Adds an interface to the /etc/kea/kea-dhcp4.conf configuration file in order to use dhcp server on it.
         """
         interfaces = fwglobals.g.router_cfg.get_interfaces(dev_id=dev_id)
         if not interfaces:

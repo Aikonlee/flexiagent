@@ -57,6 +57,7 @@ from fw_traffic_identification import FwTrafficIdentifications
 from fwapplications_api import FWAPPLICATIONS_API, call_applications_hook
 from fwapplications_cfg import FwApplicationsCfg
 from fwcfg_request_handler import FwCfgMultiOpsWithRevert
+from fwdhcp_server import FwDhcpServer
 from fwfrr import FwFrr
 from fwikev2 import FwIKEv2
 from fwjobs import FwJobs
@@ -67,6 +68,7 @@ from fwroutes import FwLinuxRoutes
 from fwsystem_cfg import FwSystemCfg
 from fwwan_monitor import get_wan_failover_metric
 from tools.common.fw_vpp_startupconf import FwStartupConf
+
 
 libc = None
 
@@ -1737,7 +1739,10 @@ def reset_router_cfg():
     frr_clean_files()
     reset_router_api_db_sa_id() # sa_id-s are used in translations of router configuration, so clean them too.
     reset_router_api_db(enforce=True)
-    fwglobals.g.dhcp_server.restore_config()
+
+    with FwDhcpServer() as dhcp_server:
+        dhcp_server.restore_config()
+
     reset_device_config_signature("empty_router_cfg")
 
 def reset_system_cfg(reset_lte_db=True):
