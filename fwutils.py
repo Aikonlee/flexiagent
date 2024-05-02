@@ -311,13 +311,21 @@ def is_interface_assigned_to_vpp(dev_id):
 
     : return : Boolean
     """
+    is_assigned = False
     if getattr(fwglobals.g, 'router_cfg', False):
-        return len(fwglobals.g.router_cfg.get_interfaces(dev_id=dev_id)) > 0
+        is_assigned = len(fwglobals.g.router_cfg.get_interfaces(dev_id=dev_id)) > 0
 
     with FwRouterCfg(fwglobals.g.ROUTER_CFG_FILE) as router_cfg:
-        return len(router_cfg.get_interfaces(dev_id=dev_id)) > 0
+        is_assigned = len(router_cfg.get_interfaces(dev_id=dev_id)) > 0
 
-    return False
+    # Checking in "router_cfg" DB is not enough to deduce whether the interface is unassigned.
+    # in the modify-interface process, once the remove-interface part is done,
+    # the interface does not exist in the DB, but it is still assigned.
+    # To verify it, we check the another cached value to we save on start-router process.
+    if not is_assigned:
+        is_assigned = dev_id in fwglobals.g.db.fetch('router_api/assigned_dev_ids', [])
+
+    return is_assigned
 
 def get_all_interfaces():
     """ Get all interfaces from linux. For dev id with address family of AF_INET,
@@ -364,21 +372,25 @@ def get_all_interfaces():
 
     return dev_id_ip_gw, wan_ips
 
-def get_interface_address(if_name, if_dev_id=None, log=True, log_on_failure=None):
+def get_interface_address(if_name=None, dev_id=None, log=True, log_on_failure=None, support_unassigned_dev_id=False):
     """Gets IP address of interface by name found in OS.
 
-    :param if_name:     Interface name.
-    :param if_dev_id:   Bus address of the interface, address for which is returned.
-                        If provided, the 'if_name' is ignored. The name is fetched
-                        from system by a Bus address.
-    :param log:         If True the found/not found address will be logged.
-                        Errors or debug info is printed in any case.
-    :param log_on_failure: If provided, overrides the 'log' in case of not found address.
+    :param if_name:                   Interface name.
+    :param dev_id:                    Bus address of the interface, address for which is returned.
+                                        If provided, the 'if_name' is ignored. The name is fetched
+                                        from system by a Bus address.
+    :param log:                       If True the found/not found address will be logged.
+                                        Errors or debug info is printed in any case.
+    :param log_on_failure:            If provided, overrides the 'log' in case of not found address.
+    :param support_unassigned_dev_id: if True and interface is unassigned, skip the VPP query.
+                                        Use it only in case the function can be called for unassigned interfaces.
 
     :returns: IP address.
     """
-    if if_dev_id:
-        if_name = dev_id_to_tap(if_dev_id)
+    if not if_name and dev_id:
+        if_name = dev_id_to_linux_if_name(dev_id, support_unassigned_dev_id=support_unassigned_dev_id)
+    if not if_name:
+        raise Exception(f'if_name is not provided or resolved. dev_id={dev_id}')
 
     if log_on_failure == None:
         log_on_failure = log
@@ -859,14 +871,18 @@ def dev_id_to_linux_if(dev_id):
         return None
     return output.rstrip().split('/')[-1]
 
-def dev_id_to_linux_if_name(dev_id):
+def dev_id_to_linux_if_name(dev_id, support_unassigned_dev_id=False):
     """Convert device bus address into Linux interface name.
     If vpp runs, the name of tap interface if fetched, otherwise the device name is used.
 
-    :param dev_id: device bus address.
-
+    :param dev_id:                    device bus address.
+    :param support_unassigned_dev_id: if True and interface is unassigned, skip the VPP query.
+                                        Use it only in case the function can be called for unassigned interfaces.
     :returns: interface name in Linux.
     """
+    if support_unassigned_dev_id and not is_interface_assigned_to_vpp(dev_id):
+        return dev_id_to_linux_if(dev_id)
+
     if not fwglobals.g.router_api.state_is_stopped():
         tap_if_name = dev_id_to_tap(dev_id)
         if tap_if_name:
@@ -1796,6 +1812,8 @@ def reset_router_api_db(enforce=False):
         router_api_db['dhcpd'] = {}
     if not 'interfaces' in router_api_db['dhcpd'] or enforce:
         router_api_db['dhcpd']['interfaces'] = {}
+    if not 'assigned_dev_ids' in router_api_db or enforce:
+        router_api_db['assigned_dev_ids'] = []
     fwglobals.g.db['router_api'] = router_api_db
 
 def print_system_config(full=False):
@@ -3171,7 +3189,7 @@ def frr_add_remove_interface_routes_if_needed(is_add, routing, dev_id):
     :returns: (True, None) tuple on success, (False, <error string>) on failure.
     """
     try:
-        if_addr_str = get_interface_address(None, dev_id)
+        if_addr_str = get_interface_address(dev_id=dev_id)
         if not if_addr_str:
             fwglobals.log.warning(f"frr_add_remove_interface_routes_if_needed: no ip found for dev_id {dev_id}")
             return (True, None) # We do not fail add-interface if there is no IP
