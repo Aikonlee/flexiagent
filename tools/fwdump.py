@@ -243,7 +243,7 @@ g_dumpers = {
 
 class FwDump(FwObject):
     def __init__(self, temp_folder=None, quiet=False, full_dump=False,
-                 include_all_logs=False, include_vpp_core=False):
+                 include_all_logs=False, vpp_core_num=None):
 
         FwObject.__init__(self)
 
@@ -254,13 +254,13 @@ class FwDump(FwObject):
         self.hostname       = os.uname()[1]
         self.full_dump        = full_dump
         self.include_all_logs = include_all_logs
-        self.include_vpp_core = include_vpp_core
+        self.vpp_core_num     = vpp_core_num
         self.include_agent_etc = False  # include content of /etc/flexiwan/agent/ folder - *.sqlite files, configuration, etc.
 
         if full_dump:
             self.include_all_logs = True
-            self.include_vpp_core = True
             self.include_agent_etc = True
+            self.vpp_core_num = 3 if self.vpp_core_num is None else self.vpp_core_num
 
         if not temp_folder:
             timestamp = fwutils.build_timestamped_filename('')
@@ -401,10 +401,10 @@ class FwDump(FwObject):
             os.system(f'cp /var/log/syslog*.gz {self.temp_folder}/logs/ 2>/dev/null')
             os.system(f'cp /var/log/flexiwan/*.gz {self.temp_folder}/logs/ 2>/dev/null')
 
-        if self.include_vpp_core:
+        if self.vpp_core_num:
             corefile_dir = self.temp_folder + "/corefiles/"
             os.makedirs(corefile_dir)
-            vpp_coredump_copy_cores(corefile_dir, self.include_vpp_core)
+            vpp_coredump_copy_cores(corefile_dir, self.vpp_core_num)
 
         if self.include_agent_etc:
             os.system(f'mkdir -p {self.temp_folder}/fwagent')
@@ -437,7 +437,7 @@ class FwDump(FwObject):
 def main(args):
     with FwDump(temp_folder=args.temp_folder, quiet=args.quiet, full_dump=args.full_dump,
                 include_all_logs=args.include_all_logs,
-                include_vpp_core=args.include_vpp_core) as dump:
+                vpp_core_num=args.include_vpp_core) as dump:
 
         if args.feature:
             method_name = 'dump_'+ args.feature
@@ -473,8 +473,8 @@ if __name__ == '__main__':
                         help="Include all possible data, overwhelming user by size of final archive. Switches ON all -iX flags.")
     parser.add_argument('-if', '--include_all_logs', action='store_true',
                         help="Include all available logs, like archived syslog-s")
-    parser.add_argument('-ic', '--include_vpp_core', nargs='?', const=3, type=int, choices=range(1, 4),
-                        help="Include VPP coredumps to be part of fwdump")
+    parser.add_argument('-ic', '--include_vpp_core', nargs='?', const=3, type=int, choices=range(0, 4),
+                        help="Include latest VPP coredump if available. Use --include_vpp_core=X to take last X coredumps")
     parser.add_argument('-n', '--name', default='fwdump',
                         help="the name to be used for the final archive file. If not provided, 'fwdump' will be used.")
     parser.add_argument('-nh', '--no_hostname', default=False,

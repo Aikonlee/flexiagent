@@ -10,10 +10,11 @@ devices:
       gateway:      10.0.0.10
       type:         wan
     __INTERFACE_2__:
-      addr:         192.168.56.101/24
-      addr_no_mask: 192.168.56.101
+      addr:         10.10.10.254/24
+      addr_no_mask: 10.10.10.254
       type:         lan
       routing:      ospf
+      client:       10.10.10.10
     __INTERFACE_3__:
       addr:         10.72.100.1/24
       addr_no_mask: 10.72.100.1

@@ -1861,7 +1861,8 @@ def add_tunnel(params):
                 _add_loop_bridge_l2gre_ikev2(cmd_list, params, l2gre_ips, bridge0_cache_key, loop0_cache_key=loop0_cache_key, loop1_cache_key='loop1_sw_if_index')
 
     # Enable classification on tunnel interface
-    fwglobals.g.qos.get_classification_setup_commands(loop0_cache_key, params['dev_id'], cmd_list)
+    fwglobals.g.qos.get_classification_setup_commands(loop0_cache_key,
+                                                      params['dev_id'], 'tunnel', cmd_list)
 
     # --------------------------------------------------------------------------
     # Add following section to frr ospfd.conf

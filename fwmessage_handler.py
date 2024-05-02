@@ -143,23 +143,22 @@ class FwMessageHandler(FwObject):
                         outgoing_messages.append(incoming_msg)
 
             # Fetch ready-to-send replies
-            if not bypass_queue:
-                try:
-                    while not fwglobals.g.router_threads.teardown:
-                        msg = self.queue_outgoing_messages.get(block=block, timeout=self.queue_incoming_timeout)
-                        outgoing_messages.append(msg)
-                        if block:
-                            break   # prevent emptying queue in blocking mode - otherwise we will block indefinitely
-                except queue.Empty:
-                    if block and incoming_msg:
-                        self.log.error(f"handle_incoming_message: no response for {incoming_msg['request']} in {self.queue_incoming_timeout} seconds")
-                    pass
-                except Exception as e:
-                    err_str = f"handle_incoming_message: on popping replies: {str(e)}"
-                    if incoming_msg:
-                        fwglobals.g.jobs.add_record(incoming_msg.get('jobid'), {'error': err_str})
-                    self.log.error(err_str)
-                    pass
+            try:
+                while not fwglobals.g.router_threads.teardown:
+                    msg = self.queue_outgoing_messages.get(block=block, timeout=self.queue_incoming_timeout)
+                    outgoing_messages.append(msg)
+                    if block:
+                        break   # prevent emptying queue in blocking mode - otherwise we might block indefinitely as requests might come and come
+            except queue.Empty:
+                if block and incoming_msg:
+                    self.log.error(f"handle_incoming_message: no response for {incoming_msg['request']} in {self.queue_incoming_timeout} seconds")
+                pass
+            except Exception as e:
+                err_str = f"handle_incoming_message: on popping replies: {str(e)}"
+                if incoming_msg:
+                    fwglobals.g.jobs.add_record(incoming_msg.get('jobid'), {'error': err_str})
+                self.log.error(err_str)
+                pass
 
             # Log replies and convert them into format expected by flexiManage
             #

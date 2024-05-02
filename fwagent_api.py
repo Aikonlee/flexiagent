@@ -96,37 +96,6 @@ class FWAGENT_API(FwObject):
             raise Exception(reply['message'])
         return reply
 
-    def _prepare_tunnel_info(self, tunnel_ids):
-        tunnel_info = []
-        tunnels = fwglobals.g.router_cfg.get_tunnels()
-        for params in tunnels:
-            try:
-                tunnel_id = params["tunnel-id"]
-                if tunnel_id in tunnel_ids:
-                    # key1-key4 are the crypto keys stored in
-                    # the management for each tunnel
-                    key1 = ""
-                    key2 = ""
-                    key3 = ""
-                    key4 = ""
-                    if "ipsec" in params:
-                        key1 = params["ipsec"]["local-sa"]["crypto-key"]
-                        key2 = params["ipsec"]["local-sa"]["integr-key"]
-                        key3 = params["ipsec"]["remote-sa"]["crypto-key"]
-                        key4 = params["ipsec"]["remote-sa"]["integr-key"]
-                    tunnel_info.append({
-                        "id": str(tunnel_id),
-                        "key1": key1,
-                        "key2": key2,
-                        "key3": key3,
-                        "key4": key4
-                    })
-
-            except Exception as e:
-                self.log.excep("failed to create tunnel information %s" % str(e))
-                raise e
-        return tunnel_info
-
     def _get_device_info(self, params):
         """Get device information.
 
