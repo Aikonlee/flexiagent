@@ -97,9 +97,11 @@ def start_router(params=None):
     vpp_startup_conf_dev_ids = [] # only interfaces that should be in the dpdk section in startup.conf
     linux_if_name_list       = [] # dpdk and non-dpdk interfaces should be listed here
     vmxnet3_dev_id_list      = []
+    dev_ids                  = []
 
     interfaces = fwglobals.g.router_cfg.get_interfaces()
     for params in interfaces:
+        dev_ids.append(params['dev_id'])
         linux_if  = fwutils.dev_id_to_linux_if(params['dev_id'])
         if linux_if:
 
@@ -125,6 +127,19 @@ def start_router(params=None):
             vpp_startup_conf_dev_ids.append(params['dev_id'])
 
     vpp_filename = fwglobals.g.VPP_CONFIG_FILE
+
+    cmd = {}
+    cmd['cmd'] = {}
+    cmd['cmd']['func']    = "store_assigned_dev_ids"
+    cmd['cmd']['object']  = "fwglobals.g.router_api"
+    cmd['cmd']['params']  = { 'dev_ids':  dev_ids }
+    cmd['cmd']['descr']   = "store assigned dev ids in router_api DB"
+    cmd['revert'] = {}
+    cmd['revert']['func']    = "store_assigned_dev_ids"
+    cmd['revert']['object']  = "fwglobals.g.router_api"
+    cmd['revert']['params']  = { 'dev_ids':  [] }
+    cmd['revert']['descr']   = "reset assigned dev ids in router_api DB"
+    cmd_list.append(cmd)
 
     cmd = {}
     cmd['cmd'] = {}
