@@ -144,6 +144,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         self.thread_monitor_interfaces = None
         self.vpp_coredump_in_progress = False
         self.monitor_interfaces  = {}  # Interfaces that are monitored for IP changes
+        self.vrrp_state      = fwglobals.g.db.fetch('router_api/vrrp/state')
 
         pending_cfg_db = fwrouter_cfg.FwRouterCfg(pending_cfg_file)
         FwCfgRequestHandler.__init__(self, fwrouter_translators, cfg, pending_cfg_db)
@@ -157,6 +158,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         self._stop_threads()  # IMPORTANT! Do that before rest of finalizations!
         self.vpp_api.finalize()
         super().finalize()
+        fwglobals.g.db.put('router_api/vrrp/state', self.vrrp_state)
 
     def vpp_watchdog_thread_func(self, ticks):
         """Watchdog thread function.
@@ -216,6 +218,71 @@ class FWROUTER_API(FwCfgRequestHandler):
         except Exception as e:
             self.thread_monitor_interfaces.log_error(
                 f"_sync_interfaces: {str(e)} ({traceback.format_exc()})")
+
+        try:
+            self._sync_vrrp_state()
+        except Exception as e:
+            self.thread_monitor_interfaces.log_error(
+                f"_sync_vrrp_state: {str(e)} ({traceback.format_exc()})")
+
+
+    def _sync_vrrp_state(self):
+
+        if not fwglobals.g.router_cfg.get_vrrp_groups() and self.vrrp_state is None:
+            return
+
+        # Figure out the current master/backup state.
+        #
+        vrrp_dump  = fwglobals.g.router_api.vpp_api.vpp.call('vrrp_vr_dump')
+        if vrrp_dump:
+            # to deduce BACKUP state all VRRP groups should be BACKUP
+            vrrp_state = 'BACKUP'
+            for vrrp in vrrp_dump:
+                if not (vrrp.runtime.state & 1):
+                    vrrp_state = 'MASTER'
+                    break
+        else:
+            # If no VRRP was found in VPP, there is a chance user removed them.
+            # If it was removed when VR was in BACKUP state, OSPF & BGP were disabled.
+            # In this case we must enable them back. MASTER state should do the work.
+            #
+            vrrp_state = 'MASTER'
+
+        if self.vrrp_state == vrrp_state:
+            return
+
+        # Update OSPF/BGP with the new master/backup state
+        #
+        ospf_interfaces = fwglobals.g.router_api.frr.get_ospf_interfaces_json().get('interfaces', {})
+        if ospf_interfaces:
+            # As we use global 'passive-interface' flag, it should appear in all interfaces.
+            # Therefore it is enough to check one interface only.
+            passive = 'timerPassiveIface' in list(ospf_interfaces.values())[0]
+            if vrrp_state == 'BACKUP' and not passive:
+                no_passive = ""
+            elif vrrp_state == 'MASTER' and passive:
+                no_passive = "no "
+            else:
+                no_passive = None
+            if no_passive is not None:
+                self.log.debug(f"VRRP switched to {vrrp_state}: mark interfaces in OSPF as {no_passive}passive")
+                fwutils.frr_vtysh_run(['router ospf', f'{no_passive}passive-interface default', 'end', 'clear ip ospf interface'])
+
+        if fwglobals.g.router_cfg.get_bgp(): # if BGP enabled
+            bgp_neighbors = fwglobals.g.router_api.frr.get_bgp_neighbors_json()
+            for neighbor_ip, neighbor in bgp_neighbors.items():
+                active = not neighbor.get('adminShutDown')
+                if vrrp_state == 'BACKUP' and active:
+                    no_shutdown = ""
+                elif vrrp_state == 'MASTER' and not active:
+                    no_shutdown = "no "
+                else:
+                    no_shutdown = None
+                if no_shutdown is not None:
+                    self.log.debug(f"VRRP switched to {vrrp_state} - {no_shutdown}shutdown BGP neighbor {neighbor_ip}")
+                    fwutils.frr_vtysh_run(['router bgp', f'{no_shutdown}neighbor {neighbor_ip} shutdown'])
+
+        self.vrrp_state = vrrp_state
 
 
     def _get_vrrp_optional_tracked_interfaces(self):
