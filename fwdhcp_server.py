@@ -52,7 +52,7 @@ class FwDhcpServer(FwObject):
                     'lfc-interval': 3600
                 },
                 'interfaces-config': {
-                    'interfaces': [ ],
+                    'interfaces': [ '*' ],
                     'dhcp-socket-type': 'raw'
                 },
                 'subnet4': [],
@@ -293,9 +293,7 @@ class FwDhcpServer(FwObject):
         # add interface to the listen interfaces
         int_configs = self.config['Dhcp4']['interfaces-config']['interfaces']
         if not '*' in int_configs:
-            tap_name = fwutils.dev_id_to_tap(dev_id)
-            if not tap_name in int_configs:
-                int_configs.append(tap_name)
+            self.config['Dhcp4']['interfaces-config'] = ['*']
 
         # validate and write
         self._write_config_file()
@@ -319,13 +317,6 @@ class FwDhcpServer(FwObject):
             if subnet['subnet'] == f'{network}/{prefixlen}':
                 self.config['Dhcp4']['subnet4'].remove(subnet)
                 break
-
-        # add interface to the listen interfaces
-        int_configs = self.config['Dhcp4']['interfaces-config']['interfaces']
-        if not '*' in int_configs:
-            tap_name = fwutils.dev_id_to_tap(dev_id)
-            if tap_name in int_configs:
-                int_configs.remove(tap_name)
 
         self._write_config_file()
 
