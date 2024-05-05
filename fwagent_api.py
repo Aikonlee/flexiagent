@@ -179,10 +179,14 @@ class FWAGENT_API(FwObject):
         """
 
         # Make a few checks before the upgrade
-        # 1. Check that current release is bionic
+        # 1. Check that current release is bionic (OS upgrade)
+        #    or focal (kernel upgrade to HWE release)
+        script_name = 'fwupgrade_linux.sh'
         _, codename = fwutils.get_linux_distro()
         upgradeFrom = params.get('upgrade-from', 'unknown')
-        if codename != upgradeFrom:
+        if codename == 'focal':
+            script_name = 'fwupgrade_kernel.sh'
+        elif codename != upgradeFrom:
             return { 'message': f'Upgrade failed: Your current Ubuntu version is {codename}, {upgradeFrom} required', 'ok': 0 }
 
         # 2. Check that disk space has at least 2GB
@@ -192,17 +196,18 @@ class FWAGENT_API(FwObject):
 
         dir = os.path.dirname(os.path.realpath(__file__))
 
-        # Copy the fwupgrade_linux.sh file to the /tmp folder to
-        # prevent overriding it with the fwupgrade_linux.sh file
+        # Copy the {script_name} file to the /tmp folder to
+        # prevent overriding it with the {script_name} file
         # from the new version.
         try:
-            copyfile('{}/tools/fwupgrade_linux.sh'.format(dir), '/tmp/fwupgrade_linux.sh')
+            copyfile('{}/tools/{}'.format(dir, script_name), '/tmp/{}'.format(script_name))
         except Exception as e:
             return { 'message': 'Failed to copy linux upgrade file', 'ok': 0 }
 
         job_id = fwglobals.g.jobs.current_job_id
-        cmd = 'bash /tmp/fwupgrade_linux.sh {} {} >> {} 2>&1 &' \
-            .format(fwglobals.g.ROUTER_LOG_FILE, \
+        cmd = 'bash /tmp/{} {} {} >> {} 2>&1 &' \
+            .format(script_name, \
+                    fwglobals.g.ROUTER_LOG_FILE, \
                     job_id, \
                     fwglobals.g.ROUTER_LOG_FILE)
         self.log.info(f"_upgrade_linux_sw: Running Linux upgrade from {codename}, command={cmd}")
