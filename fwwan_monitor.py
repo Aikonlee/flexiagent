@@ -51,12 +51,12 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
         if self.dev_id:
             self.identifier_type = 'interface'
             return self.dev_id
-        
+
         tunnels = fwglobals.g.router_cfg.get_tunnels(remote_loopback_ip=self.via)
         if not tunnels:
             self.log.error(f"cannot find dev_id or tunnel number on {str(self)}")
             raise Exception('Failed to monitor route')
-        
+
         self.identifier_type = 'tunnel'
         return tunnels[0].get('tunnel-id')
 
@@ -172,9 +172,9 @@ class FwWanMonitor(FwObject):
             # Skip Null interface routes
             if route.dev_id == fwroutes.FRR_NULL_INTERFACE:
                 continue
-            
+
             interfaces = None
-            
+
             servers, probe_timeout, attempts, threshold = None, None, None, None
 
             # Tunnels use loopback interfaces that has no physical device, so dev_id should be None.
@@ -187,22 +187,22 @@ class FwWanMonitor(FwObject):
                 static_routes = fwglobals.g.router_cfg.get_routes(addr='0.0.0.0/0', via=route.via)
                 if not static_routes:
                     continue
-                
+
                 for static_route in static_routes:
                     route_link_monitor = static_route.get('linkMonitor')
                     route_metric       = static_route.get('metric')
 
                     if not route_link_monitor:
                         continue
-                    
+
                     if route_metric and route_metric != str(route.metric):
                         continue
-                    
+
                     servers       = route_link_monitor.get('servers')
                     probe_timeout = route_link_monitor.get('timeout')
                     attempts      = route_link_monitor.get('attempts')
                     threshold     = route_link_monitor.get('threshold')
-                
+
                 # if there is no user config for this route, do not monitor it
                 if not servers:
                     continue
@@ -400,7 +400,7 @@ class FwWanMonitor(FwObject):
 
         connected = self.is_connected(route.identifier)
         route.stats['connected'] = connected
-        
+
         # Now go and update metric of route, if connectivity was changed
         #
         new_metric = None
@@ -440,7 +440,7 @@ class FwWanMonitor(FwObject):
         new_drop_rate = 100.0 * float(failures) / float(route.attempts)
         drop_rate = round(float(old_drop_rate + new_drop_rate) / 2, 2)
         # if "old_drop_rate" > 0.0 and "new_drop_rate"  == 0.0,
-        # the average will never be 0.0 and it is always 0.01. 
+        # the average will never be 0.0 and it is always 0.01.
         # Hence, if average is lower than 1, we consider it as 0.0
         #
         drop_rate = drop_rate if drop_rate > 1 else 0.0
