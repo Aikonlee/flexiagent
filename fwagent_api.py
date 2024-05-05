@@ -97,37 +97,6 @@ class FWAGENT_API(FwObject):
             raise Exception(reply['message'])
         return reply
 
-    def _prepare_tunnel_info(self, tunnel_ids):
-        tunnel_info = []
-        tunnels = fwglobals.g.router_cfg.get_tunnels()
-        for params in tunnels:
-            try:
-                tunnel_id = params["tunnel-id"]
-                if tunnel_id in tunnel_ids:
-                    # key1-key4 are the crypto keys stored in
-                    # the management for each tunnel
-                    key1 = ""
-                    key2 = ""
-                    key3 = ""
-                    key4 = ""
-                    if "ipsec" in params:
-                        key1 = params["ipsec"]["local-sa"]["crypto-key"]
-                        key2 = params["ipsec"]["local-sa"]["integr-key"]
-                        key3 = params["ipsec"]["remote-sa"]["crypto-key"]
-                        key4 = params["ipsec"]["remote-sa"]["integr-key"]
-                    tunnel_info.append({
-                        "id": str(tunnel_id),
-                        "key1": key1,
-                        "key2": key2,
-                        "key3": key3,
-                        "key4": key4
-                    })
-
-            except Exception as e:
-                self.log.excep("failed to create tunnel information %s" % str(e))
-                raise e
-        return tunnel_info
-
     def _get_device_info(self, params):
         """Get device information.
 
@@ -159,8 +128,8 @@ class FWAGENT_API(FwObject):
                     os.system('sudo reboot')
                 elif update_vpp and fwglobals.g.router_api.state_is_started():
                     self.log.info("_set_cpu_info: Restart the router to apply changes in VPP configuration.")
-                    fwglobals.g.handle_request({'message':'stop-router'})
-                    fwglobals.g.handle_request({'message': 'start-router'})
+                    fwglobals.g.inject_request({'message':'stop-router'}, "Set CPU info")
+                    fwglobals.g.inject_request({'message': 'start-router'}, "Set CPU info")
         except Exception as e:
             reply = {'ok': 0, 'message': str(e) }
         return reply
@@ -211,10 +180,14 @@ class FWAGENT_API(FwObject):
         """
 
         # Make a few checks before the upgrade
-        # 1. Check that current release is bionic
+        # 1. Check that current release is bionic (OS upgrade)
+        #    or focal (kernel upgrade to HWE release)
+        script_name = 'fwupgrade_linux.sh'
         _, codename = fwutils.get_linux_distro()
         upgradeFrom = params.get('upgrade-from', 'unknown')
-        if codename != upgradeFrom:
+        if codename == 'focal':
+            script_name = 'fwupgrade_kernel.sh'
+        elif codename != upgradeFrom:
             return { 'message': f'Upgrade failed: Your current Ubuntu version is {codename}, {upgradeFrom} required', 'ok': 0 }
 
         # 2. Check that disk space has at least 2GB
@@ -224,17 +197,18 @@ class FWAGENT_API(FwObject):
 
         dir = os.path.dirname(os.path.realpath(__file__))
 
-        # Copy the fwupgrade_linux.sh file to the /tmp folder to
-        # prevent overriding it with the fwupgrade_linux.sh file
+        # Copy the {script_name} file to the /tmp folder to
+        # prevent overriding it with the {script_name} file
         # from the new version.
         try:
-            copyfile('{}/tools/fwupgrade_linux.sh'.format(dir), '/tmp/fwupgrade_linux.sh')
+            copyfile('{}/tools/{}'.format(dir, script_name), '/tmp/{}'.format(script_name))
         except Exception as e:
             return { 'message': 'Failed to copy linux upgrade file', 'ok': 0 }
 
         job_id = fwglobals.g.jobs.current_job_id
-        cmd = 'bash /tmp/fwupgrade_linux.sh {} {} >> {} 2>&1 &' \
-            .format(fwglobals.g.ROUTER_LOG_FILE, \
+        cmd = 'bash /tmp/{} {} {} >> {} 2>&1 &' \
+            .format(script_name, \
+                    fwglobals.g.ROUTER_LOG_FILE, \
                     job_id, \
                     fwglobals.g.ROUTER_LOG_FILE)
         self.log.info(f"_upgrade_linux_sw: Running Linux upgrade from {codename}, command={cmd}")
@@ -335,7 +309,7 @@ class FWAGENT_API(FwObject):
         :returns: Dictionary with status code.
         """
         if fwglobals.g.router_api.state_is_started():
-            fwglobals.g.handle_request({'message':'stop-router'})   # Stop VPP if it runs
+            fwglobals.g.inject_request({'message':'stop-router'}, "Device soft reset")   # Stop VPP if it runs
         fwutils.reset_device_config()
         return {'ok': 1}
 

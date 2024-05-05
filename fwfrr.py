@@ -91,7 +91,7 @@ class FwFrr(FwObject):
             return (False, f"failed to add OSPF network for {dev_id}")
 
         if not address:
-             address = fwutils.get_interface_address(None, dev_id)
+            address = fwutils.get_interface_address(dev_id=dev_id)
 
         if address:     # update FRR only if interface has IP (DHCP/cable is plugged/etc)
             ret, err_str =  self.run_ospf_add(address, area)
@@ -196,6 +196,12 @@ class FwFrr(FwObject):
             f'neighbor {ip} ebgp-multihop {ebgp_multihop}',
         ]
 
+        # If VRRP is in a backup state, BGP configuration should be adjusted to reflect that. 
+        # To do this we just reset the VRPP state, thus enforcing VRRP thread ("_sync_vrrp_state") to do the job.
+        #
+        if fwglobals.g.router_api.vrrp_state == 'BACKUP':
+            fwglobals.g.router_api.vrrp_state = None
+
         if password:
             commands.append(f'neighbor {ip} password {password}')
 
@@ -209,7 +215,7 @@ class FwFrr(FwObject):
 
         return commands
 
-    def run_ospf_remove(self, address, area, skip_if_not_exists=False):
+    def run_ospf_remove(self, address, area, skip_if_not_exists=False, wait_after=None):
         if skip_if_not_exists:
             frr_json_output = subprocess.check_output('vtysh -c "show ip ospf interface json"', shell=True).decode().strip()
             #{
@@ -225,10 +231,16 @@ class FwFrr(FwObject):
                 self.log.debug(f"run_ospf_remove({address}, {area}): removal command is unnecessary. Network non-existent")
                 return (True, None)
 
-        ret, err_str = fwutils.frr_vtysh_run(["router ospf", f"no network {address} area {area}"])
+        ret, err_str = fwutils.frr_vtysh_run(["router ospf", f"no network {address} area {area}"], wait_after=wait_after)
         return ret, err_str
 
     def run_ospf_add(self, address, area):
+        # If VRRP is in a backup state, OSPF configuration should be adjusted to reflect that. 
+        # To do this we just reset the VRPP state, thus enforcing VRRP thread ("_sync_vrrp_state") to do the job.
+        #
+        if fwglobals.g.router_api.vrrp_state == 'BACKUP':
+            fwglobals.g.router_api.vrrp_state = None
+
         ret, err_str = fwutils.frr_vtysh_run(["router ospf", f"network {address} area {area}"])
         return ret, err_str
 
@@ -562,3 +574,13 @@ class FwFrr(FwObject):
         except Exception as e:
             self.log.error(f"get_routes_json(): {str(e)}")
             raise e
+
+    def get_bgp_neighbors_json(self):
+        cmd = 'vtysh -c "show bgp neighbors json"'
+        frr_json_output = subprocess.check_output(cmd, shell=True).decode().strip()
+        return json.loads(frr_json_output)
+    
+    def get_ospf_interfaces_json(self):
+        cmd = 'vtysh -c "show ip ospf interface json"'
+        frr_json_output = subprocess.check_output(cmd, shell=True).decode().strip()
+        return json.loads(frr_json_output)

@@ -175,7 +175,7 @@ def tunnel_stats_test():
             status = fwutils.vpp_get_interface_status(sw_if_index).get('admin')
             if 'status' not in stats or ('status' in stats and stats['status'] != status):
                 stats['status'] = status
-                loss = 100 if status == 'down' else 0
+                loss = 100 if status == 'down' else stats.get('loss', 0)
                 vppctl_cmd = 'fwabf quality %s loss %u delay 0 jitter 0' % (vpp_peer_tunnel_name, loss)
                 fwutils.vpp_cli_execute([vppctl_cmd])
 

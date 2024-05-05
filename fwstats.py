@@ -349,6 +349,30 @@ class FwStatistics(FwObject):
             res_update_list[-1]['wan_monitoring'] = fwglobals.g.wan_monitor.get_stats()
         return res_update_list
 
+    def _prepare_tunnel_info(self, tunnel_ids):
+        tunnel_info = []
+        for tunnel_id in tunnel_ids:
+            try:
+                tunnel = fwglobals.g.router_cfg.get_tunnel(tunnel_id)
+                if tunnel:
+                    # key1-key4 are the crypto keys stored in the management for each tunnel
+                    key1 = tunnel.get("ipsec", {}).get("local-sa", {}).get("crypto-key","")
+                    key2 = tunnel.get("ipsec", {}).get("local-sa", {}).get("integr-key","")
+                    key3 = tunnel.get("ipsec", {}).get("remote-sa", {}).get("crypto-key","")
+                    key4 = tunnel.get("ipsec", {}).get("remote-sa", {}).get("integr-key","")
+                    tunnel_info.append({
+                        "id": str(tunnel_id),
+                        "key1": key1,
+                        "key2": key2,
+                        "key3": key3,
+                        "key4": key4
+                    })
+
+            except Exception as e:
+                self.log.excep("failed to create tunnel information %s" % str(e))
+                raise e
+        return tunnel_info
+
     def get_device_info(self, cached=True, job_ids=None, tunnel_ids=None):
 
         if not self.device_info or cached == False:

@@ -26,8 +26,10 @@ import json
 import hashlib
 import os
 import Pyro4
+import random
 import re
 import signal
+import string
 import traceback
 import yaml
 from fwqos import FwQoS
@@ -37,6 +39,7 @@ import threading
 import fw_os_utils
 import fw_vpp_coredump_utils
 import fwlte
+import ipaddress
 
 from fwsqlitedict import FwSqliteDict
 
@@ -56,7 +59,7 @@ from fwroutes import FwRoutes
 from fwstats import FwStatistics
 from fwsystem_cfg import FwSystemCfg
 from fwjobs import FwJobs
-from fwstun_wrapper import FwStunWrap
+from fwstun import FwStun
 from fwpppoe import FwPppoeClient
 from fwthread import FwRouterThreading
 from fwwan_monitor import FwWanMonitor
@@ -211,6 +214,18 @@ class Fwglobals(FwObject):
                 self.WAN_MONITOR_SERVERS               = agent_conf.get('monitor_wan',{}).get('servers', DEFAULT_WAN_MONITOR_SERVERS)
                 self.WAN_MONITOR_PROBE_TIMEOUT         = agent_conf.get('monitor_wan',{}).get('probe_timeout', DEFAULT_WAN_MONITOR_PROBE_TIMEOUT)
                 self.DAEMON_SOCKET_NAME  = agent_conf.get('daemon_socket',  DEFAULT_DAEMON_SOCKET_NAME)
+                # Check if config has a valid logical device interface input
+                try:
+                    device_ip = agent_conf.get('logical_interface_ip')
+                    if device_ip:
+                        # Validate the input logical interface IP and represent it as a prefix
+                        ipaddress.ip_address(device_ip)
+                        device_ip += '/32'
+                    self.DEVICE_LOGICAL_INTERFACE_IP = device_ip
+                except ValueError as e:
+                    log.warning('Invalid device logical IP address %s' % str(e))
+                    self.DEVICE_LOGICAL_INTERFACE_IP = None
+
             except Exception as e:
                 if log:
                     log.excep("%s, set defaults" % str(e))
@@ -264,6 +279,9 @@ class Fwglobals(FwObject):
                 },
                 'LTE': {},
                 'BLACKLIST_INTERFACES': {},
+                'SNAPSHOTS': {
+                    'threads': {}
+                },
             }
             self.lock                       = threading.RLock()
             self.linux_interfaces           = self.db['LINUX_INTERFACES']
@@ -277,6 +295,7 @@ class Fwglobals(FwObject):
             self.wan_monitor                = self.db['WAN_MONITOR']
             self.lte                        = self.db['LTE']
             self.blacklist_interfaces       = self.db['BLACKLIST_INTERFACES']
+            self.snapshots                  = self.db['SNAPSHOTS']
 
 
     def __init__(self, log=None):
@@ -348,8 +367,7 @@ class Fwglobals(FwObject):
         self.HOSTAPD_CONFIG_DIRECTORY = '/etc/hostapd/'
         self.NETPLAN_FILES       = {}
         self.NETPLAN_FILE        = '/etc/netplan/99-flexiwan.fwrun.yaml'
-        self.WS_STATUS_ERROR_NOT_APPROVED = 403
-        self.WS_STATUS_ERROR_LOCAL_ERROR  = 800 # Should be over maximal HTTP STATUS CODE - 699
+        self.WS_STATUS_NOT_APPROVED = 403
         self.WS_TIMEOUT                   = 180 # seconds, if no requests were received in X seconds - reconnect
         self.fwagent = None
         self.pppoe = None
@@ -362,8 +380,9 @@ class Fwglobals(FwObject):
         self.WAN_FAILOVER_WND_SIZE         = 20         # 20 pings, every ping waits a second for response
         self.WAN_FAILOVER_THRESHOLD        = 12         # 60% of pings lost - enter the bad state, 60% of pings are OK - restore to good state
         self.WAN_FAILOVER_METRIC_WATERMARK = 2000000000 # Bad routes will have metric above 2000000000
-        self.LOOPBACK_ID_LAN_NAT          =  16383      # Loopback id in vpp is up to 16384, so we use this range for switch feature
-        self.LOOPBACK_ID_SWITCHES          = [16300, 16382] # Loopback id in vpp is up to 16384, so we use this range for switch feature
+        self.DEVICE_LOGICAL_INTERFACE     =  16383 # Last in the range used for device logical interface configuration
+        self.LOOPBACK_ID_LAN_NAT          =  16382 # Last before used for LAN NAT loopback interface configuration
+        self.LOOPBACK_ID_SWITCHES          = [16300, 16381] # Loopback id in vpp is up to 16384, so we use this range for switch feature
         self.LOOPBACK_ID_TUNNELS           = [1, 16299]  # Loopback id in vpp is up to 16384, so we use this range for tunnels
         self.DUMP_FOLDER                   = '/var/log/flexiwan/fwdump'
         self.DEFAULT_DNS_SERVERS           = ['8.8.8.8', '8.8.4.4']
@@ -371,6 +390,8 @@ class Fwglobals(FwObject):
         self.handle_request_lock           = threading.RLock()
         self.is_gcp_vm                     = fwutils.detect_gcp_vm()
         self.default_vxlan_port            = 4789
+        self.DEADLOCK_PROBE_INTERVAL       = 5   # seconds, between snapshot-ing thread frames
+        self.DEADLOCK_THRESHOLD_PROBES     = 24  # number of probes before deadlock recovery is triggered
 
         # Config limit for QoS scheduler memory usage (limits to 'x' % of configured VPP memory)
         self.QOS_SCHED_MAX_MEMORY_PERCENT = 5
@@ -388,12 +409,6 @@ class Fwglobals(FwObject):
         self.FWAGENT_DAEMON_URI  = 'PYRO:%s@%s:%d' % (self.FWAGENT_DAEMON_NAME, self.FWAGENT_DAEMON_HOST, self.FWAGENT_DAEMON_PORT)
 
         self.db = FwSqliteDict(self.DATA_DB_FILE)  # IMPORTANT! set the db variable regardless of agent initialization
-
-        # Load websocket status codes on which agent should reconnect into a list
-        self.ws_reconnect_status_codes = []
-        for a in dir(self):
-            if re.match("WS_STATUS_", a):
-                self.ws_reconnect_status_codes.append(getattr(self, a))
 
         # Load signal to string map
         self.signal_names = dict((getattr(signal, n), n) \
@@ -444,7 +459,7 @@ class Fwglobals(FwObject):
         with open(debug_conf_file, 'r') as debug_conf_file:
             self.cfg.debug = yaml.load(debug_conf_file, Loader=yaml.SafeLoader)
 
-    def create_agent(self, initialize=True):
+    def create_agent(self):
         """Create the fwagent and the rest of supporting objects (that are globals for historical reasons).
         """
         if self.fwagent:
@@ -483,7 +498,7 @@ class Fwglobals(FwObject):
         self.os_api           = OS_API()
         self.policies         = FwPolicies(self.POLICY_REC_DB_FILE)
         self.wan_monitor      = FwWanMonitor()
-        self.stun_wrapper     = FwStunWrap()
+        self.stun_wrapper     = FwStun()
         self.ikev2            = FwIKEv2()
         self.pppoe            = FwPppoeClient()
         self.modems           = fwlte.FwModemManager()
@@ -511,8 +526,7 @@ class Fwglobals(FwObject):
         # Increase ARP table size to avoid DNS resolution failures on scale
         fwutils.set_linux_arp_table_size()
 
-        if initialize:
-            self.initialize_agent()
+        self.initialize_agent()
         return self.fwagent
 
     def destroy_agent(self):
@@ -629,6 +643,26 @@ class Fwglobals(FwObject):
 
     def _call_applications_api(self, request):
         return self.applications_api.call(request)
+
+    def inject_request(self, request, activity=""):
+        """Handle injected (not originated from flexiManage) request.
+
+        :param request:          The received request
+        :param activity:         The originating activity (e.g., restore VPP after reboot).
+
+        :returns: Dictionary with error string and status code.
+        """
+
+        system_job_id = ''.join(random.choices(string.ascii_uppercase + string.digits, k=7))
+        system_job_id = 'system_' + system_job_id
+        self.log.debug(f'===={system_job_id}: started===')
+
+        self.jobs.start_recording(system_job_id, request, activity)
+        reply = self.handle_request(request)
+        self.jobs.stop_recording(system_job_id, { 'ok': reply['ok']})
+
+        self.log.debug(f'===={system_job_id}: finished===')
+        return reply
 
     def handle_request(self, request, original_request=None, lock_system=True):
         """Handle request received from flexiManage or injected locally.

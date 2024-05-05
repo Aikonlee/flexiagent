@@ -1861,7 +1861,8 @@ def add_tunnel(params):
                 _add_loop_bridge_l2gre_ikev2(cmd_list, params, l2gre_ips, bridge0_cache_key, loop0_cache_key=loop0_cache_key, loop1_cache_key='loop1_sw_if_index')
 
     # Enable classification on tunnel interface
-    fwglobals.g.qos.get_classification_setup_commands(loop0_cache_key, params['dev_id'], cmd_list)
+    fwglobals.g.qos.get_classification_setup_commands(loop0_cache_key,
+                                                      params['dev_id'], 'tunnel', cmd_list)
 
     # --------------------------------------------------------------------------
     # Add following section to frr ospfd.conf
@@ -1905,24 +1906,23 @@ def add_tunnel(params):
         # Add network for the tunnel interface.
         cmd = {}
         cmd['cmd'] = {}
-        cmd['cmd']['func']   = "frr_vtysh_run"
-        cmd['cmd']['module'] = "fwutils"
-        cmd['cmd']['params'] = {
-                    'commands': ["router ospf", f"network {loop0_ip} area {ospf_area}"]
-        }
-        cmd['cmd']['descr']   = "add loopback interface %s to ospf" % loop0_ip
+        cmd['cmd']['func']    = "run_ospf_add"
+        cmd['cmd']['object']  = "fwglobals.g.router_api.frr"
+        cmd['cmd']['descr']   =  "add loopback interface %s to ospf" % loop0_ip
+        cmd['cmd']['params']  = { 'address': loop0_ip, 'area': ospf_area }
         cmd['revert'] = {}
-        cmd['revert']['func']   = "frr_vtysh_run"
-        cmd['revert']['module'] = "fwutils"
-        cmd['revert']['params'] = {
-                    'commands': ["router ospf", f"no network {loop0_ip} area {ospf_area}"],
+        cmd['revert']['func']   = "run_ospf_remove"
+        cmd['revert']['object']  = "fwglobals.g.router_api.frr"
+        cmd['revert']['descr']   = "remove loopback interface %s from ospf" % loop0_ip
+        cmd['revert']['params'] = { 
+                    'address': loop0_ip,
+                    'area': ospf_area,
 
                     # Use 'wait_after' to ensure that redistributed routes that might be received over tunnel
                     # are removed from kernel and from vpp FIB
                     #
                     'wait_after': 2
         }
-        cmd['revert']['descr']   = "remove loopback interface %s from ospf" % loop0_ip
         cmd_list.append(cmd)
 
     # --------------------------------------------------------------------------

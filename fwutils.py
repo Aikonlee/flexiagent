@@ -311,13 +311,21 @@ def is_interface_assigned_to_vpp(dev_id):
 
     : return : Boolean
     """
+    is_assigned = False
     if getattr(fwglobals.g, 'router_cfg', False):
-        return len(fwglobals.g.router_cfg.get_interfaces(dev_id=dev_id)) > 0
+        is_assigned = len(fwglobals.g.router_cfg.get_interfaces(dev_id=dev_id)) > 0
 
     with FwRouterCfg(fwglobals.g.ROUTER_CFG_FILE) as router_cfg:
-        return len(router_cfg.get_interfaces(dev_id=dev_id)) > 0
+        is_assigned = len(router_cfg.get_interfaces(dev_id=dev_id)) > 0
 
-    return False
+    # Checking in "router_cfg" DB is not enough to deduce whether the interface is unassigned.
+    # in the modify-interface process, once the remove-interface part is done,
+    # the interface does not exist in the DB, but it is still assigned.
+    # To verify it, we check the another cached value to we save on start-router process.
+    if not is_assigned:
+        is_assigned = dev_id in fwglobals.g.db.fetch('router_api/assigned_dev_ids', [])
+
+    return is_assigned
 
 def get_all_interfaces():
     """ Get all interfaces from linux. For dev id with address family of AF_INET,
@@ -364,21 +372,25 @@ def get_all_interfaces():
 
     return dev_id_ip_gw, wan_ips
 
-def get_interface_address(if_name, if_dev_id=None, log=True, log_on_failure=None):
+def get_interface_address(if_name=None, dev_id=None, log=True, log_on_failure=None, support_unassigned_dev_id=False):
     """Gets IP address of interface by name found in OS.
 
-    :param if_name:     Interface name.
-    :param if_dev_id:   Bus address of the interface, address for which is returned.
-                        If provided, the 'if_name' is ignored. The name is fetched
-                        from system by a Bus address.
-    :param log:         If True the found/not found address will be logged.
-                        Errors or debug info is printed in any case.
-    :param log_on_failure: If provided, overrides the 'log' in case of not found address.
+    :param if_name:                   Interface name.
+    :param dev_id:                    Bus address of the interface, address for which is returned.
+                                        If provided, the 'if_name' is ignored. The name is fetched
+                                        from system by a Bus address.
+    :param log:                       If True the found/not found address will be logged.
+                                        Errors or debug info is printed in any case.
+    :param log_on_failure:            If provided, overrides the 'log' in case of not found address.
+    :param support_unassigned_dev_id: if True and interface is unassigned, skip the VPP query.
+                                        Use it only in case the function can be called for unassigned interfaces.
 
     :returns: IP address.
     """
-    if if_dev_id:
-        if_name = dev_id_to_tap(if_dev_id)
+    if not if_name and dev_id:
+        if_name = dev_id_to_linux_if_name(dev_id, support_unassigned_dev_id=support_unassigned_dev_id)
+    if not if_name:
+        raise Exception(f'if_name is not provided or resolved. dev_id={dev_id}')
 
     if log_on_failure == None:
         log_on_failure = log
@@ -867,14 +879,18 @@ def dev_id_to_linux_if(dev_id):
         return None
     return output.rstrip().split('/')[-1]
 
-def dev_id_to_linux_if_name(dev_id):
+def dev_id_to_linux_if_name(dev_id, support_unassigned_dev_id=False):
     """Convert device bus address into Linux interface name.
     If vpp runs, the name of tap interface if fetched, otherwise the device name is used.
 
-    :param dev_id: device bus address.
-
+    :param dev_id:                    device bus address.
+    :param support_unassigned_dev_id: if True and interface is unassigned, skip the VPP query.
+                                        Use it only in case the function can be called for unassigned interfaces.
     :returns: interface name in Linux.
     """
+    if support_unassigned_dev_id and not is_interface_assigned_to_vpp(dev_id):
+        return dev_id_to_linux_if(dev_id)
+
     if not fwglobals.g.router_api.state_is_stopped():
         tap_if_name = dev_id_to_tap(dev_id)
         if tap_if_name:
@@ -1408,7 +1424,7 @@ def vpp_get_tap_mapping():
     taps = taps.splitlines()
 
     for line in taps:
-        tap_info = re.search("([/\w-]+) -> ([\S]+)", line)
+        tap_info = re.search(r"([/\w-]+) -> ([\S]+)", line)
         if tap_info:
             vpp_if_name_dst = tap_info.group(1)
             vpp_if_name_src = tap_info.group(2)
@@ -1804,6 +1820,8 @@ def reset_router_api_db(enforce=False):
         router_api_db['dhcpd'] = {}
     if not 'interfaces' in router_api_db['dhcpd'] or enforce:
         router_api_db['dhcpd']['interfaces'] = {}
+    if not 'assigned_dev_ids' in router_api_db or enforce:
+        router_api_db['assigned_dev_ids'] = []
     fwglobals.g.db['router_api'] = router_api_db
 
 def print_system_config(full=False):
@@ -2108,19 +2126,14 @@ def yaml_dump(var):
 #
 def valid_message_string(str):
     """Ensure that string contains only allowed by management characters.
-    To mitigate security risks management limits text that might be received
-    within responses to the management-to-device requests.
-    This function ensure the compliance of string to the management requirements.
+    This function ensures the compliance of string to the management requirements.
 
     :param str:        String.
 
     :returns: 'True' if valid and 'False' otherwise.
     """
-    if len(str) > 200:
-        fwglobals.log.excep("valid_message_string: string is too long")
-        return False
-    # Enable following characters only: [0-9],[a-z],[A-Z],'-','_',' ','.',':',',', etc.
-    tmp_str = re.sub(r'[-_.,:0-9a-zA-Z_" \']', '', str)
+    # Enable the following characters only: [0-9],[a-z],[A-Z],'-','_',' ','.',':',',', etc.
+    tmp_str = re.sub(r'[-_.,:0-9a-zA-Z_\"\{\}\/\'\[\]\(\) ]', '', str)
     if len(tmp_str) > 0:
         fwglobals.log.excep("valid_message_string: string has not allowed characters")
         return False
@@ -3184,7 +3197,7 @@ def frr_add_remove_interface_routes_if_needed(is_add, routing, dev_id):
     :returns: (True, None) tuple on success, (False, <error string>) on failure.
     """
     try:
-        if_addr_str = get_interface_address(None, dev_id)
+        if_addr_str = get_interface_address(dev_id=dev_id)
         if not if_addr_str:
             fwglobals.log.warning(f"frr_add_remove_interface_routes_if_needed: no ip found for dev_id {dev_id}")
             return (True, None) # We do not fail add-interface if there is no IP
@@ -4323,6 +4336,32 @@ def get_vxlan_port():
     if not vxlan_config:
         return fwglobals.g.default_vxlan_port
     return int(vxlan_config.get('port', fwglobals.g.default_vxlan_port))
+
+def get_remote_vpn_port():
+    """Utility function to return the currently configured port for remote vpn application
+
+    :return: Listening port used by remote vpn application
+    :rtype: Integer
+    """
+    remote_vpn_port = None
+    with FwApplicationsCfg() as app_cfg:
+        remote_vpn_port = app_cfg.get_application_config_param('com.flexiwan.remotevpn', 'port')
+        if remote_vpn_port:
+            remote_vpn_port = int(remote_vpn_port)
+    return remote_vpn_port
+
+def get_wan_tunnel_ports():
+    """Utility function to return all the wan ports used by tunneling features like
+    VxLAN and remote VPN
+
+    :return: Tunneling ports in use
+    :rtype: Array of integers
+    """
+    ports = [get_vxlan_port()]
+    remote_vpn_port = get_remote_vpn_port()
+    if remote_vpn_port:
+        ports.append(remote_vpn_port)
+    return ports
 
 def get_version(version_str):
     source_version = version_str.split('-')[0].split('.')

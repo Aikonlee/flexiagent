@@ -29,6 +29,7 @@ import fwikev2
 import fwutils
 import fwlte
 import fw_nat_command_helpers
+import fwtranslate_add_tunnel
 
 # start_router
 # --------------------------------------
@@ -86,7 +87,7 @@ def start_router(params=None):
     cmd['cmd'] = {}
     cmd['cmd']['func']    = "_on_start_router_before"
     cmd['cmd']['object']  = "fwglobals.g.router_api"
-    cmd['cmd']['descr']   = "fwrouter_api._on_start_router_before()"
+    cmd['cmd']['descr']   = "Prepare router VPP activities"
     cmd['revert'] = {}
     cmd['revert']['func']   = "_on_stop_router_after"
     cmd['revert']['object'] = "fwglobals.g.router_api"
@@ -96,9 +97,11 @@ def start_router(params=None):
     vpp_startup_conf_dev_ids = [] # only interfaces that should be in the dpdk section in startup.conf
     linux_if_name_list       = [] # dpdk and non-dpdk interfaces should be listed here
     vmxnet3_dev_id_list      = []
+    dev_ids                  = []
 
     interfaces = fwglobals.g.router_cfg.get_interfaces()
     for params in interfaces:
+        dev_ids.append(params['dev_id'])
         linux_if  = fwutils.dev_id_to_linux_if(params['dev_id'])
         if linux_if:
 
@@ -124,6 +127,19 @@ def start_router(params=None):
             vpp_startup_conf_dev_ids.append(params['dev_id'])
 
     vpp_filename = fwglobals.g.VPP_CONFIG_FILE
+
+    cmd = {}
+    cmd['cmd'] = {}
+    cmd['cmd']['func']    = "store_assigned_dev_ids"
+    cmd['cmd']['object']  = "fwglobals.g.router_api"
+    cmd['cmd']['params']  = { 'dev_ids':  dev_ids }
+    cmd['cmd']['descr']   = "store assigned dev ids in router_api DB"
+    cmd['revert'] = {}
+    cmd['revert']['func']    = "store_assigned_dev_ids"
+    cmd['revert']['object']  = "fwglobals.g.router_api"
+    cmd['revert']['params']  = { 'dev_ids':  [] }
+    cmd['revert']['descr']   = "reset assigned dev ids in router_api DB"
+    cmd_list.append(cmd)
 
     cmd = {}
     cmd['cmd'] = {}
@@ -335,12 +351,50 @@ def start_router(params=None):
         }
         cmd_list.append(cmd)
 
+    # Create loopback interface to be used as device logical interface
+    if fwglobals.g.cfg.DEVICE_LOGICAL_INTERFACE_IP:
+        DEVICE_LOGICAL_INTERFACE_CACHE_KEY = 'device_logical_interface'
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['descr']  = "Create logical device interface"
+        cmd['cmd']['func']   = "call_vpp_api"
+        cmd['cmd']['object'] = "fwglobals.g.router_api.vpp_api"
+        cmd['cmd']['params'] = {
+            'api':  "create_loopback_instance",
+            'args': {
+                'is_specified'  : 1,
+                'user_instance' : fwglobals.g.DEVICE_LOGICAL_INTERFACE,
+            }
+        }
+        cmd['cmd']['cache_ret_val'] = ('sw_if_index', DEVICE_LOGICAL_INTERFACE_CACHE_KEY)
+
+        cmd['revert'] = {}
+        cmd['revert']['descr']  = "Delete logical device interface"
+        cmd['revert']['func']   = 'call_vpp_api'
+        cmd['revert']['object'] = "fwglobals.g.router_api.vpp_api"
+        cmd['revert']['params'] = {
+            'api':  "delete_loopback",
+            'args': {
+                'substs': [
+                    {
+                        'add_param':'sw_if_index',
+                        'val_by_key': DEVICE_LOGICAL_INTERFACE_CACHE_KEY
+                    }
+                ]
+            },
+        }
+        cmd_list.append(cmd)
+        fwtranslate_add_tunnel.set_loopback_ip_and_bring_up \
+            (cmd_list, fwglobals.g.cfg.DEVICE_LOGICAL_INTERFACE_IP,
+             DEVICE_LOGICAL_INTERFACE_CACHE_KEY)
+
+
     # Once VPP started, apply configuration to it.
     cmd = {}
     cmd['cmd'] = {}
     cmd['cmd']['func']    = "_on_apply_router_config"
     cmd['cmd']['object']  = "fwglobals.g.router_api"
-    cmd['cmd']['descr']   = "FWROUTER_API::_on_apply_router_config()"
+    cmd['cmd']['descr']   = "Apply router configuration"
     cmd_list.append(cmd)
 
     # Finalize some stuff after VPP start / before VPP stops.

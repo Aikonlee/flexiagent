@@ -29,6 +29,7 @@ import threading
 import time
 import traceback
 
+from datetime import datetime
 from netaddr import IPAddress, IPNetwork
 
 import fw_acl_command_helpers
@@ -144,6 +145,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         self.thread_monitor_interfaces = None
         self.vpp_coredump_in_progress = False
         self.monitor_interfaces  = {}  # Interfaces that are monitored for IP changes
+        self.vrrp_state      = fwglobals.g.db.fetch('router_api/vrrp/state')
 
         pending_cfg_db = fwrouter_cfg.FwRouterCfg(pending_cfg_file)
         FwCfgRequestHandler.__init__(self, fwrouter_translators, cfg, pending_cfg_db)
@@ -157,6 +159,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         self._stop_threads()  # IMPORTANT! Do that before rest of finalizations!
         self.vpp_api.finalize()
         super().finalize()
+        fwglobals.g.db.put('router_api/vrrp/state', self.vrrp_state)
 
     def vpp_watchdog_thread_func(self, ticks):
         """Watchdog thread function.
@@ -216,6 +219,71 @@ class FWROUTER_API(FwCfgRequestHandler):
         except Exception as e:
             self.thread_monitor_interfaces.log_error(
                 f"_sync_interfaces: {str(e)} ({traceback.format_exc()})")
+
+        try:
+            self._sync_vrrp_state()
+        except Exception as e:
+            self.thread_monitor_interfaces.log_error(
+                f"_sync_vrrp_state: {str(e)} ({traceback.format_exc()})")
+
+
+    def _sync_vrrp_state(self):
+
+        if not fwglobals.g.router_cfg.get_vrrp_groups() and self.vrrp_state is None:
+            return
+
+        # Figure out the current master/backup state.
+        #
+        vrrp_dump  = fwglobals.g.router_api.vpp_api.vpp.call('vrrp_vr_dump')
+        if vrrp_dump:
+            # to deduce BACKUP state all VRRP groups should be BACKUP
+            vrrp_state = 'BACKUP'
+            for vrrp in vrrp_dump:
+                if not (vrrp.runtime.state & 1):
+                    vrrp_state = 'MASTER'
+                    break
+        else:
+            # If no VRRP was found in VPP, there is a chance user removed them.
+            # If it was removed when VR was in BACKUP state, OSPF & BGP were disabled.
+            # In this case we must enable them back. MASTER state should do the work.
+            #
+            vrrp_state = 'MASTER'
+
+        if self.vrrp_state == vrrp_state:
+            return
+
+        # Update OSPF/BGP with the new master/backup state
+        #
+        ospf_interfaces = fwglobals.g.router_api.frr.get_ospf_interfaces_json().get('interfaces', {})
+        if ospf_interfaces:
+            # As we use global 'passive-interface' flag, it should appear in all interfaces.
+            # Therefore it is enough to check one interface only.
+            passive = 'timerPassiveIface' in list(ospf_interfaces.values())[0]
+            if vrrp_state == 'BACKUP' and not passive:
+                no_passive = ""
+            elif vrrp_state == 'MASTER' and passive:
+                no_passive = "no "
+            else:
+                no_passive = None
+            if no_passive is not None:
+                self.log.debug(f"VRRP switched to {vrrp_state}: mark interfaces in OSPF as {no_passive}passive")
+                fwutils.frr_vtysh_run(['router ospf', f'{no_passive}passive-interface default', 'end', 'clear ip ospf interface'])
+
+        if fwglobals.g.router_cfg.get_bgp(): # if BGP enabled
+            bgp_neighbors = fwglobals.g.router_api.frr.get_bgp_neighbors_json()
+            for neighbor_ip, neighbor in bgp_neighbors.items():
+                active = not neighbor.get('adminShutDown')
+                if vrrp_state == 'BACKUP' and active:
+                    no_shutdown = ""
+                elif vrrp_state == 'MASTER' and not active:
+                    no_shutdown = "no "
+                else:
+                    no_shutdown = None
+                if no_shutdown is not None:
+                    self.log.debug(f"VRRP switched to {vrrp_state} - {no_shutdown}shutdown BGP neighbor {neighbor_ip}")
+                    fwutils.frr_vtysh_run(['router bgp', f'{no_shutdown}neighbor {neighbor_ip} shutdown'])
+
+        self.vrrp_state = vrrp_state
 
 
     def _get_vrrp_optional_tracked_interfaces(self):
@@ -560,10 +628,12 @@ class FWROUTER_API(FwCfgRequestHandler):
             self._clear_monitor_interfaces()
             fwpppoe.pppoe_reset()
 
-            fwglobals.g.handle_request({'message': 'start-router'})
+            fwglobals.g.inject_request({'message': 'start-router'}, "Restore VPP")
         except Exception as e:
             self.log.excep("initialize: %s" % str(e))
-            self.state_change(FwRouterState.FAILED, "failed to restore vpp configuration")
+            self.state_change(FwRouterState.FAILED,
+                "failed to restore vpp configuration",
+                str(e))
         self.log.info("====restore vpp: finished===")
 
     def start_router(self):
@@ -571,7 +641,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         """
         self.log.info("start_router")
         if self.router_state == FwRouterState.STOPPED or self.router_state == FwRouterState.STOPPING:
-            fwglobals.g.handle_request({'message': 'start-router'})
+            fwglobals.g.inject_request({'message': 'start-router'}, "Start agent")
         self.log.info("start_router: started")
 
     def stop_router(self):
@@ -579,17 +649,25 @@ class FWROUTER_API(FwCfgRequestHandler):
         """
         self.log.info("stop_router")
         if self.router_state == FwRouterState.STARTED or self.router_state == FwRouterState.STARTING:
-            fwglobals.g.handle_request({'message':'stop-router'})
+            fwglobals.g.inject_request({'message':'stop-router'}, "Stop agent")
         self.log.info("stop_router: stopped")
 
-    def state_change(self, new_state, reason=''):
-        log_reason = '' if not reason else ' (%s)' % reason
-        self.log.debug("%s -> %s%s" % (str(self.router_state), str(new_state), log_reason))
-        if self.router_state == new_state:
-            return
-        old_state = self.router_state
-        self.router_state = new_state
+    def state_change(self, new_state, reason='', extended=''):
+        if self.router_state != new_state:
+            old_state = self.router_state
+            self.router_state = new_state
+            self.log.debug(f"state_change: {old_state} -> {new_state}, reason: {reason}")
 
+        if reason and extended:
+            # convert reason and extended info to json
+            current_job_id = fwglobals.g.jobs.current_job_id
+            datetime_now = datetime.now()
+            reason = json.dumps({
+                "reason": reason,
+                "extended": extended,
+                "job_id": current_job_id,
+                "received_at": datetime_now.strftime('%b %d, %Y, %I:%M %p')
+            })
         # On failure record the failure reason into file and kill vpp.
         # The file is used to persist reboot and to update flexiManage of
         # the router state.
@@ -601,7 +679,7 @@ class FWROUTER_API(FwCfgRequestHandler):
                     if fwutils.valid_message_string(reason):
                         fwutils.file_write_and_flush(f, reason + '\n')
                     else:
-                        self.log.excep("Not valid router failure reason string: '%s'" % reason)
+                        self.log.excep("state_change: not valid router failure reason string: '%s'" % reason)
             fwutils.stop_vpp()
         elif old_state == FwRouterState.FAILED:
             if os.path.exists(fwglobals.g.ROUTER_STATE_FILE):
@@ -777,7 +855,9 @@ class FWROUTER_API(FwCfgRequestHandler):
             err_str = "FWROUTER_API::_call_simple: %s" % str(traceback.format_exc())
             self.log.error(err_str)
             if req == 'start-router':
-                self.state_change(FwRouterState.FAILED, 'failed to start router')
+                self.state_change(FwRouterState.FAILED, 
+                    "failed to start router", 
+                    str(e))
             raise e
 
         return {'ok':1}
@@ -845,8 +925,8 @@ class FWROUTER_API(FwCfgRequestHandler):
                     return False
                 # Check unassigned interfaces
                 #
-                if_name = fwutils.get_interface_name(request['params']['via'], by_subnet=True)
-                if if_name:
+                address = fwutils.get_interface_address(dev_id=request['params']['dev_id'], support_unassigned_dev_id=True)
+                if address:
                     return False
                 return True
             else:
@@ -1752,6 +1832,9 @@ class FWROUTER_API(FwCfgRequestHandler):
         if start_dhcp_server:
             fwutils.os_system('systemctl start isc-dhcp-server', '_on_apply_router_config')
 
+    def store_assigned_dev_ids(self, dev_ids):
+        fwglobals.g.db.put('router_api/assigned_dev_ids', dev_ids)
+
     def sync(self, incoming_requests, full_sync=False):
         self.pending_cfg_db.clean()
         FwCfgRequestHandler.sync(self, incoming_requests, full_sync=full_sync)
@@ -1767,14 +1850,14 @@ class FWROUTER_API(FwCfgRequestHandler):
         if self.state_is_started():
             self.log.debug("sync_full: : restart_router=True")
             restart_router = True
-            fwglobals.g.handle_request({'message':'stop-router'})
+            fwglobals.g.inject_request({'message':'stop-router'}, "Device full sync")
 
         self.pending_cfg_db.clean()
         fwutils.reset_router_cfg()
         FwCfgRequestHandler.sync_full(self, incoming_requests)
 
         if restart_router:
-            fwglobals.g.handle_request({'message': 'start-router'})
+            fwglobals.g.inject_request({'message': 'start-router'}, "Device full sync")
 
         self.log.debug("sync_full: router full sync succeeded")
 

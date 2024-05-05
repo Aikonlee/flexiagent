@@ -179,6 +179,10 @@ def add_routing_bgp(params):
         ip = network.get('ipv4')
         vtysh_commands += [f'network {ip}']
 
+    # Add logical interface IP to the network
+    if fwglobals.g.cfg.DEVICE_LOGICAL_INTERFACE_IP:
+        vtysh_commands += [f'network {fwglobals.g.cfg.DEVICE_LOGICAL_INTERFACE_IP}']
+
     vtysh_commands += ['exit-address-family']
 
     # "custom" includes a list of commands for FRR CLI (vtysh) under "router bgp"

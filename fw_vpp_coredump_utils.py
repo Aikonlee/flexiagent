@@ -222,6 +222,7 @@ def vpp_get_compressed_coredump_files_time_sorted():
     Function that returns list of compressed coredump files prepared by FlexiAgent
     """
     files = glob.glob((FW_VPP_COREDUMP_LOCATION + FW_VPP_COREDUMP_COMPRESSED_START_STR + "*"))
+    files += vpp_get_coredump_files()   # Take not compressed files too
     return sorted(files, key=lambda t: -os.stat(t).st_ctime) if files else None
 
 

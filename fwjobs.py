@@ -91,11 +91,12 @@ class FwJobs(FwObject):
         """
         self.db.close()
 
-    def start_recording(self, job_id, request):
+    def start_recording(self, job_id, request, activity=""):
         """Adds received job record into database.
 
         :param job_id:      The id of the job received from flexiManage.
         :param request:     The received request.
+        :param activity:    The originating activity for jobs (e.g., restore VPP after reboot).
 
         :returns: None.
         """
@@ -116,13 +117,16 @@ class FwJobs(FwObject):
         if len(self.db) >= self.max_stored_jobs:
             self.db.pop(self.job_ids.pop(0))
         self.job_ids.append(self.current_job_id)
-        received_at = datetime.now().strftime('%b %d, %Y, %I:%M %p')
+        datetime_now = datetime.now()
+        received_at = datetime_now.strftime('%b %d, %Y, %I:%M %p')
         request_name = request['message'] if request['message'] != 'aggregated' else "aggregated(%s)" % (str(list(map(lambda x: x['message'], request['params']['requests']))))
         self.db[self.current_job_id] = {
             'received_at': received_at,
             'request': request_name,
             'state': 'running',
             'errors': [],
+            'activity': activity,
+            'timestamp': datetime_now.timestamp()
         }
         self.log.debug(f"(start_record), job_id {self.current_job_id} added, total number of recorded jobs {len(self.job_ids)}")
 
@@ -182,7 +186,14 @@ class FwJobs(FwObject):
         if type(job_id) != str:
             job_id = str(job_id)
 
-        self._update(job_id, 'complete' if reply['ok'] == 1 else 'failed')
+        entry = self.db.get(job_id)
+        if not entry:
+            self.log.error(f"(stop_recording), job {job_id} not found")
+            return
+        # in specific scenarios, such as with device upgrade, there could be a situation where
+        # the reply is success, but the job still errors generated asynchronously. In this case,
+        # need to not set the job as complete.
+        self._update(job_id, 'complete' if reply['ok'] == 1 and len(entry['errors']) == 0 else 'failed')
         if job_id == self.current_job_id:
             self.current_job_id = None
 
@@ -205,6 +216,7 @@ class FwJobs(FwObject):
                 return
 
             entry['state'] = state
+            self.log.debug(f"(update), job_id={job_id}, state={state}, len(errors)={0 if not entry['errors'] else len(entry['errors'])}")
             if error:
                 entry['errors'].append(error)
             self.db[job_id] = entry # The underneath sqldict does not support in-memory modification, so replace whole element
@@ -228,16 +240,23 @@ class FwJobs(FwObject):
             if job_ids
             else self.job_ids )
         for job_id in sorted(db_keys):
+            # for the legacy jobs which have no timestamp, offload to
+            # timestamp generated from received_at field
+            received_at = self.db.get(job_id, {}).get('received_at', '')
+            parsed_time = datetime.strptime(received_at, '%b %d, %Y, %I:%M %p')
+            timestamp = self.db.get(job_id, {}).get('timestamp', parsed_time.timestamp())
             job = {
                 'job_id': job_id,
                 'request': self.db.get(job_id, {}).get('request', ''),
-                'received_at': self.db.get(job_id, {}).get('received_at', {}),
+                'received_at': received_at,
                 'errors': self.db.get(job_id, {}).get('errors', []),
                 'state': self.db.get(job_id, {}).get('state', ''),
+                'activity': self.db.get(job_id, {}).get('activity', ''),
+                'timestamp': timestamp,
             }
             jobs.append(job)
 
-        return jobs
+        return sorted(jobs, key=lambda x: x.get("timestamp", 0.0))
 
     def dumps(self):
         """Dumps stored jobs into printable string."""
