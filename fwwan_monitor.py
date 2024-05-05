@@ -38,14 +38,24 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
         self.ok             = True      # If True there is connectivity to internet
         self.stats          = {'ifname': '', 'rtt': 0, 'drop_rate':0, 'connected': False}    # Connectivity stats results
         self.stale          = 0         # Counter of thread iterations where route was not found in OS
-        self.servers        = servers
+        self.servers        = None
         self.current_server = 0
-        self.probe_timeout  = probe_timeout
-        self.attempts       = attempts
-        self.threshold      = threshold
+        # self.probe_timeout  = probe_timeout
+        # self.attempts       = attempts
+        # self.threshold      = threshold
 
         self.identifier_type= None
         self.identifier = self._initialize_identifier()
+
+        self.probe_timeout  = None
+        self.attempts    = None
+        self.threshold      = None
+
+        self.hysteresis_delay = 30
+        self.approx_factor = 16
+        self.hysteresis_loss = 1
+
+        self.set_monitoring_config(servers, probe_timeout, attempts, threshold)
 
     def _initialize_identifier(self):
         if self.dev_id:
@@ -60,13 +70,39 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
         self.identifier_type = 'tunnel'
         return tunnels[0].get('tunnel-id')
 
-    def _get_server(self):
+    def set_monitoring_config(self, servers, probe_timeout, attempts, threshold):
+        self.probe_timeout = probe_timeout
+
+        reset_probes = False
+
+        if attempts != self.attempts:
+            self.attempts = attempts
+            reset_probes = True
+
+        if threshold != self.threshold:
+            self.threshold = threshold
+            reset_probes = True
+
+        if servers != self.servers:
+            self.servers = servers
+            reset_probes = True
+
+        if reset_probes:
+            self.probes = {}
+            # Be optimistic and assume connectivity to all servers are OK
+            for server in servers:
+                self.probes[server] = {
+                    'probes': [True] * self.attempts,
+                    'ok': True
+                }
+
+    def get_server(self):
         if len(self.servers) <= 0:
             return None
         self.current_server = (self.current_server + 1) % len(self.servers)
         return self.servers[self.current_server]
 
-    def _is_connected(self):
+    def is_connected(self):
         # Deduce connectivity status for route based on statuses of all servers:
         # At least one responding server is enough to report positive connectivity.
         #
@@ -76,6 +112,64 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
                 connected = True
                 break
         return connected
+
+    def update_connectivity(self, server, is_ok):
+        self.probes[server]['probes'].append(is_ok)
+        del self.probes[server]['probes'][0]  # Keep WINDOWS SIZE
+
+        # Deduce connectivity status to specific server.
+        # We use following hysteresis:
+        # if connected, THRESHOLD failures is needed to deduce "no connectivity";
+        # if not connected, THRESHOLD successes is needed to deduce "connectivity is back"
+        #
+        successes = self.probes[server]['probes'].count(True)
+        failures  = self.attempts - successes
+
+        if self.probes[server]['ok'] and failures >= self.threshold:
+            self.probes[server]['ok'] = False
+        elif not self.probes[server]['ok'] and successes >= self.threshold:
+            self.probes[server]['ok'] = True
+
+        return self.is_connected()
+
+    def update_rtt_stats(self, server, new_rtt):
+        ifname = self.stats.get('ifname')
+        if not ifname:
+            ifname = fwutils.tap_to_vpp_if_name(self.dev)
+            if not ifname:
+                self.log.debug(f"WAN Monitor: Cannot get VPP interface name for {self.dev}")
+                return
+            self.stats['ifname'] = ifname
+
+        old_rtt = self.stats.get('rtt', 0.0)
+        if old_rtt > 0:
+            rtt = old_rtt + (new_rtt - old_rtt) / self.approx_factor
+        else:
+            rtt = new_rtt
+
+        failures  = self.attempts - self.probes[server]['probes'].count(True)
+
+        old_drop_rate = self.stats.get('drop_rate', 0)
+        new_drop_rate = 100.0 * float(failures) / float(self.attempts)
+        drop_rate = round(float(old_drop_rate + new_drop_rate) / 2, 2)
+        # if "old_drop_rate" > 0.0 and "new_drop_rate"  == 0.0,
+        # the average will never be 0.0 and it is always 0.01.
+        # Hence, if average is lower than 1, we consider it as 0.0
+        #
+        drop_rate = drop_rate if drop_rate > 1 else 0.0
+
+        self.stats['drop_rate'] = drop_rate
+        self.stats['rtt'] = rtt
+
+        update = False
+        if abs(round(drop_rate) - round(old_drop_rate)) >= self.hysteresis_loss:
+            update = True
+        elif abs(round(rtt) - round(old_rtt)) >= self.hysteresis_delay:
+            update = True
+
+        if update:
+            vppctl_cmd = 'fwabf quality %s loss %s delay %s jitter %s' % (ifname, round(drop_rate), round(rtt), 0)
+            fwutils.vpp_cli_execute([vppctl_cmd])
 
 class FwWanMonitor(FwObject):
     """This object monitors internet connectivity over default WAN interface,
@@ -101,18 +195,12 @@ class FwWanMonitor(FwObject):
 
         # Make few shortcuts to get more readable code
         #
-        self.SERVERS         = fwglobals.g.cfg.WAN_MONITOR_SERVERS
-        self.WINDOWS_SIZE    = fwglobals.g.WAN_FAILOVER_WND_SIZE
-        self.THRESHOLD       = fwglobals.g.WAN_FAILOVER_THRESHOLD
         self.WATERMARK       = fwglobals.g.WAN_FAILOVER_METRIC_WATERMARK
 
-        self.APPROX_FACTOR = 16
-        self.HYSTERESIS_LOSS = 1
-        self.HYSTERESIS_DELAY = 30
-
-        self.routes          = fwglobals.g.cache.wan_monitor['enabled_routes']
+        self.routes = fwglobals.g.cache.wan_monitor['enabled_routes']
         self.disabled_routes = fwglobals.g.cache.wan_monitor['disabled_routes']
         self.route_rule_re   = re.compile(r"(\w+) via ([0-9.]+) dev (\w+)(.*)") #  'default via 20.20.20.22 dev enp0s9 proto dhcp metric 100'
+        self.thread_wan_monitor = None
 
     def __enter__(self):
         return self
@@ -174,7 +262,6 @@ class FwWanMonitor(FwObject):
                 continue
 
             interfaces = None
-
             servers, probe_timeout, attempts, threshold = None, None, None, None
 
             # Tunnels use loopback interfaces that has no physical device, so dev_id should be None.
@@ -198,10 +285,10 @@ class FwWanMonitor(FwObject):
                     if route_metric and route_metric != str(route.metric):
                         continue
 
-                    servers       = route_link_monitor.get('servers')
-                    probe_timeout = route_link_monitor.get('timeout')
-                    attempts      = route_link_monitor.get('attempts')
-                    threshold     = route_link_monitor.get('threshold')
+                    servers       = route_link_monitor.get('servers', fwglobals.g.cfg.WAN_MONITOR_SERVERS)
+                    probe_timeout = route_link_monitor.get('timeout', fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT)
+                    attempts      = route_link_monitor.get('attempts', fwglobals.g.WAN_FAILOVER_WND_SIZE)
+                    threshold     = route_link_monitor.get('threshold', fwglobals.g.WAN_FAILOVER_THRESHOLD)
 
                 # if there is no user config for this route, do not monitor it
                 if not servers:
@@ -210,73 +297,77 @@ class FwWanMonitor(FwObject):
                 interfaces = fwglobals.g.router_cfg.get_interfaces(dev_id=route.dev_id)
                 if interfaces:
                     conf = interfaces[0].get('linkMonitor', {})
-                    servers       = conf.get('servers')
-                    probe_timeout = conf.get('timeout')
-                    attempts      = conf.get('attempts')
-                    threshold     = conf.get('threshold')
+                    servers       = conf.get('servers', fwglobals.g.cfg.WAN_MONITOR_SERVERS)
+                    probe_timeout = conf.get('timeout', fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT)
+                    attempts      = conf.get('attempts', fwglobals.g.WAN_FAILOVER_WND_SIZE)
+                    threshold     = conf.get('threshold', fwglobals.g.WAN_FAILOVER_THRESHOLD)
 
-            if not servers:
-                servers = self.SERVERS
-            if not probe_timeout:
-                probe_timeout = fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT
-            if not attempts:
-                attempts = self.WINDOWS_SIZE
-            if not threshold:
-                threshold = self.THRESHOLD
+            # if not servers:
+            #     servers = fwglobals.g.cfg.WAN_MONITOR_SERVERS
+            # if not probe_timeout:
+            #     probe_timeout = fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT
+            # if not attempts:
+            #     attempts = fwglobals.g.WAN_FAILOVER_WND_SIZE
+            # if not threshold:
+            #     threshold = fwglobals.g.WAN_FAILOVER_THRESHOLD
 
-            route = FwWanMonitorRoute(route, servers, probe_timeout, attempts, threshold)
+            # route = FwWanMonitorRoute(route, servers, probe_timeout, attempts, threshold)
+            # servers         = fwglobals.g.cfg.WAN_MONITOR_SERVERS
+            # probe_timeout   = fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT
+            # window_size     = fwglobals.g.WAN_FAILOVER_WND_SIZE
+            # threshold       = fwglobals.g.WAN_FAILOVER_THRESHOLD
+
+            # interfaces = fwglobals.g.router_cfg.get_interfaces(dev_id=route.dev_id)
+            # if interfaces:
+            #     servers = interfaces[0].get('monitorInternetServers', servers)
+            #     probe_timeout = interfaces[0].get('monitorInternetProbeTimeout', probe_timeout)
+            #     window_size = interfaces[0].get('monitorInternetPingsCount', window_size)
+            #     threshold = interfaces[0].get('monitorInternetThreshold', threshold)
+
+            monitor_route: FwWanMonitorRoute = self.routes.get(route.dev_id)
+            if monitor_route:
+                # ensure existing route has the most updated configuration
+                monitor_route.set_monitoring_config(servers, probe_timeout, attempts, threshold)
+            else:
+                monitor_route = FwWanMonitorRoute(route, servers, probe_timeout, attempts, threshold)
 
             # Filter out routes on interfaces where flexiManage disabled monitoring.
             # Note the 'monitorInternet' flag might not exist (in case of device
             # upgrade). In that case we enable the monitoring.
             #
             if interfaces and (interfaces[0].get('monitorInternet', True) == False):
-                if not route.identifier in self.disabled_routes:
-                    self.log.debug("disabled on %s(%s)" % (route.dev, route.dev_id))
-                    self.disabled_routes[route.identifier] = route
+                if not monitor_route.identifier in self.disabled_routes:
+                    self.log.debug("disabled on %s(%s)" % (monitor_route.dev, monitor_route.identifier))
+                    self.disabled_routes[monitor_route.identifier] = route
                 continue
             # If monitoring was enabled again, log this.
-            if interfaces and route.identifier in self.disabled_routes:
-                self.log.debug("enabled on %s(%s)" % (route.dev, route.dev_id))
-                del self.disabled_routes[route.identifier]
+            if interfaces and monitor_route.identifier in self.disabled_routes:
+                self.log.debug("enabled on %s(%s)" % (monitor_route.dev, monitor_route.identifier))
+                del self.disabled_routes[monitor_route.identifier]
 
             # Filter out unassigned interfaces, if fwagent_conf.yaml orders that.
             #
             if not interfaces and not fwglobals.g.cfg.WAN_MONITOR_UNASSIGNED_INTERFACES:
-                if not route.identifier in self.disabled_routes:
-                    self.log.debug("disabled on unassigned %s(%s)" % (route.dev, route.dev_id))
-                    self.disabled_routes[route.identifier] = route
+                if not monitor_route.identifier  in self.disabled_routes:
+                    self.log.debug(f"disabled on unassigned {monitor_route.dev}({monitor_route.identifier})")
+                    self.disabled_routes[monitor_route.identifier] = monitor_route
                 continue
             # If interface was assigned again, log this.
-            if not interfaces and route.identifier in self.disabled_routes:
-                self.log.debug("enabled on unassigned %s(%s)" % (route.dev, route.identifier))
-                del self.disabled_routes[route.identifier]
+            if not interfaces and monitor_route.identifier in self.disabled_routes:
+                self.log.debug(f"enabled on unassigned {monitor_route.dev}({monitor_route.identifier})")
+                del self.disabled_routes[monitor_route.identifier]
 
-            # if this route is known to us, update statistics from cache
-            #
-            if route.identifier in self.routes:
-                cached = self.routes[route.identifier]
-                route.probes         = cached.probes
-                route.ok             = cached.ok
-                route.current_server = cached.current_server
-                route.stats          = cached.stats
-                route.stale          = 0
-            else:
-                self.log.debug("Start WAN Monitoring on '%s'" % (str(route)))
-
-            # if user changed the servers, remove results from old servers
-            for server in dict(route.probes):
-                if not server in servers:
-                    del route.probes[server]
+            if not monitor_route.identifier in self.routes:
+                self.log.debug(f"Start WAN Monitoring on '{str(route)}'")
 
             # Finally store the route into cache.
             #
-            self.routes[route.identifier] = route
+            self.routes[monitor_route.identifier] = monitor_route
 
             # Record keys of routes fetched from OS.
             # We will use them a bit later to remove stale routes from cache.
             #
-            os_routes[route.identifier] = None
+            os_routes[monitor_route.identifier] = None
 
         # Remove stale routes from cache
         #
@@ -291,7 +382,7 @@ class FwWanMonitor(FwObject):
                 # During this renegotiation routes through these interfaces are
                 # removed from OS.
                 continue
-            self.log.debug("Stop WAN Monitoring on '%s'" % (str(self.routes[key])))
+            self.log.debug(f"Stop WAN Monitoring on '{str(self.routes[key])}'")
             del self.routes[key]
 
         return list(self.routes.values())
@@ -353,10 +444,9 @@ class FwWanMonitor(FwObject):
             del routes[key]
 
 
-    def _check_connectivity(self, route: FwWanMonitorRoute):
-
-        server_address = route._get_server()
-        cmd = "fping %s -C 1 -q -R -I %s -t %s 2>&1" % (server_address, route.dev, route.probe_timeout)
+    def _check_connectivity(self, monitor_route: FwWanMonitorRoute):
+        server_address = monitor_route.get_server()
+        cmd = f"fping {server_address} -C 1 -q -R -I {monitor_route.dev} -t {monitor_route.probe_timeout} 2>&1"
         (ok, output) = fwutils.exec(cmd)
 
         new_rtt = 0.0
@@ -373,97 +463,35 @@ class FwWanMonitor(FwObject):
             new_rtt = sum(rtts) / len(rtts) if len(rtts) > 0 else 0
 
         ok = (new_rtt > 0)
-
-        server = route.probes.get(server_address)
-        if not server:
-            # Be optimistic and assume connectivity to new server is OK
-            route.probes[server_address] = {
-                'probes': [True] * route.attempts,
-                'ok': True
-            }
-            server = route.probes[server_address]
-
-        server['probes'].append(ok)
-        del server['probes'][0]   # Keep WINDOWS SIZE
-
-        # Deduce connectivity status to specific server.
-        # We use following hysteresis:
-        # if connected (metric < watermark), THRESHOLD failures is needed to deduce "no connectivity";
-        # if not connected (metric >= watermark), THRESHOLD successes is needed to deduce "connectivity is back"
-        #
-        successes = server['probes'].count(True)
-        failures  = route.attempts - successes
-        if server['ok'] and failures >= route.threshold:
-            server['ok'] = False
-        elif not server['ok'] and successes >= route.threshold:
-            server['ok'] = True
-
-        connected = self.is_connected(route.identifier)
-        route.stats['connected'] = connected
+        is_connected = monitor_route.update_connectivity(server_address, ok)
 
         # Now go and update metric of route, if connectivity was changed
         #
         new_metric = None
-        if route.metric < self.WATERMARK and not connected:
-            new_metric = route.metric + self.WATERMARK
-            self.log.debug("WAN Monitor: Link down Metric Update - From: %d To: %d" %
-                (route.metric, new_metric))
-        elif route.metric >= self.WATERMARK and connected:
-            new_metric = route.metric - self.WATERMARK
-            self.log.debug("WAN Monitor: Link up Metric Update - From: %d To: %d" %
-                (route.metric, new_metric))
+        if monitor_route.metric < self.WATERMARK and not is_connected:
+            new_metric = monitor_route.metric + self.WATERMARK
+            self.log.debug(f"WAN Monitor: Link down Metric Update - From: {monitor_route.metric} To: {new_metric}" )
+        elif monitor_route.metric >= self.WATERMARK and is_connected:
+            new_metric = monitor_route.metric - self.WATERMARK
+            self.log.debug(f"WAN Monitor: Link up Metric Update - From: {monitor_route.metric} To: {new_metric}")
 
-        if new_metric != None:
+        if new_metric is not None:
             state = 'lost' if new_metric >= self.WATERMARK else 'restored'
-            self.log.debug("connectivity %s on %s" % (state, route.dev))
-            self._update_metric(route, new_metric)
+            self.log.debug(f"connectivity {state} on {monitor_route.dev}")
+            self._update_metric(monitor_route, new_metric)
 
         # update statistics for QBR on DIA links if VPP is started and interface is assigned
-        if not fwglobals.g.router_api.state_is_started() or not fwutils.is_interface_assigned_to_vpp(route.dev_id):
+        if not fwglobals.g.router_api.state_is_started() or not fwutils.is_interface_assigned_to_vpp(monitor_route.dev_id):
             return
 
-        ifname = route.stats.get('ifname')
-        if not ifname:
-            ifname = fwutils.tap_to_vpp_if_name(route.dev)
-            if not ifname:
-                self.log.debug(f"WAN Monitor: Cannot get VPP interface name for {route.dev}")
-                return
-            route.stats['ifname'] = ifname
-
-        old_rtt = route.stats.get('rtt', 0.0)
-        if old_rtt > 0:
-            rtt = old_rtt + (new_rtt - old_rtt) / self.APPROX_FACTOR
-        else:
-            rtt = new_rtt
-
-        old_drop_rate = route.stats.get('drop_rate', 0)
-        new_drop_rate = 100.0 * float(failures) / float(route.attempts)
-        drop_rate = round(float(old_drop_rate + new_drop_rate) / 2, 2)
-        # if "old_drop_rate" > 0.0 and "new_drop_rate"  == 0.0,
-        # the average will never be 0.0 and it is always 0.01.
-        # Hence, if average is lower than 1, we consider it as 0.0
-        #
-        drop_rate = drop_rate if drop_rate > 1 else 0.0
-
-        route.stats['drop_rate'] = drop_rate
-        route.stats['rtt'] = rtt
-
-        update = False
-        if abs(round(drop_rate) - round(old_drop_rate)) >= self.HYSTERESIS_LOSS:
-            update = True
-        elif abs(round(rtt) - round(old_rtt)) >= self.HYSTERESIS_DELAY:
-            update = True
-
-        if update:
-            vppctl_cmd = 'fwabf quality %s loss %s delay %s jitter %s' % (ifname, round(drop_rate), round(rtt), 0)
-            fwutils.vpp_cli_execute([vppctl_cmd])
+        monitor_route.update_rtt_stats(server_address, new_rtt)
 
     def is_connected(self, identifier):
-        route = self.routes.get(identifier)
+        route: FwWanMonitorRoute = self.routes.get(identifier)
         if not route:
             return False
 
-        return route._is_connected()
+        return route.is_connected()
 
     def _update_metric(self, route, new_metric):
         '''Update route in Linux and in vpp with new metric that reflects lost
@@ -472,13 +500,14 @@ class FwWanMonitor(FwObject):
         :param route:   the route to be updated with new metric
         :param new_metric:  the new metric
         '''
-        self.log.debug(f"'{str(route)}' update metric: {route.metric} -> {new_metric}")
+        old_metric = route.metric
+        self.log.debug(f"'{str(route)}' update metric: {old_metric} -> {new_metric}")
 
         # Firstly update the route status, so if get_wan_failover_metric() is called
         # from the other thread it will reflect the actual status.
         #
         prev_ok  = route.ok
-        route.ok = True if new_metric < self.WATERMARK else False
+        route.ok = new_metric < self.WATERMARK
 
         # Go and update Linux.
         # Note we do that directly by 'ip route del' command
@@ -532,26 +561,25 @@ class FwWanMonitor(FwObject):
 
                     ifc = db_if[0] if db_if else {}
                     mtu = ifc.get('mtu')
-                    dnsServers  = ifc.get('dnsServers', [])
+                    dns_servers  = ifc.get('dnsServers', [])
                     # If for any reason, static IP interface comes without static dns servers, we set the default automatically
-                    if dhcp == 'no' and len(dnsServers) == 0:
-                        dnsServers = fwglobals.g.DEFAULT_DNS_SERVERS
-                    dnsDomains  = ifc.get('dnsDomains', None)
+                    if dhcp == 'no' and len(dns_servers) == 0:
+                        dns_servers = fwglobals.g.DEFAULT_DNS_SERVERS
+                    dns_domains  = ifc.get('dnsDomains', None)
 
                     (success, err_str) = fwnetplan.add_remove_netplan_interface(\
                                         True, route.dev_id, ip, via, new_metric, dhcp,
-                                        'WAN', dnsServers, dnsDomains,
+                                        'WAN', dns_servers, dns_domains,
                                         mtu, if_name=route.dev)
 
                     if not success:
                         route.ok = prev_ok
-                        self.log.error("failed to update metric in netplan: %s" % err_str)
+                        self.log.error(f"failed to update metric in netplan: {err_str}")
                         return
                 except Exception as e:
-                    self.log.error("_update_metric failed: %s" % str(e))
+                    self.log.error(f"_update_metric failed: {str(e)}")
 
-        self.log.debug("'%s' update metric: %d -> %d - done" % \
-            (str(route), route.metric, new_metric))
+        self.log.debug(f"'{str(route)}' update metric: {old_metric} -> {new_metric} - done")
 
 def get_wan_failover_metric(identifier, metric):
     '''Fetches the metric of the default route on the device with specified dev_id.
