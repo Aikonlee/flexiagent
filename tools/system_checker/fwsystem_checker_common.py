@@ -939,7 +939,8 @@ class Checker:
                     self.log.debug('Please wait, the process might take few minutes')
                     self.modems.get(inf['dev_id']).set_mbim_mode(self.log)
                     self.modems.scan()
-                except:
+                except Exception as e:
+                    self.log.error(f"soft_check_lte_mbim_mode() failed: {str(e)}")
                     return False
         return True
 
