@@ -397,8 +397,7 @@ class FWROUTER_API(FwCfgRequestHandler):
 
         if restart_dhcpd:
             time.sleep(1)  # give a second to Linux to reconfigure interface
-            cmd = 'systemctl restart isc-dhcp-server'
-            fwutils.os_system(cmd, '_sync_link_status')
+            fwglobals.g.dhcp_server.restart()
 
         self._check_and_update_vrrp_tracked_interfaces(
             vrrp_tracked_dev_ids_by_router_id,
@@ -586,7 +585,10 @@ class FWROUTER_API(FwCfgRequestHandler):
                 # but they don't exist when they are under dpdk control and replaced by vppsb interfaces.
                 # Hence, we fill the cache with the backup in the disk
                 fwnetplan.load_netplan_filenames(read_from_disk=vpp_runs)
+                # load DHCP server cache from the config file
+                fwglobals.g.dhcp_server.load_config_from_file()
             else:
+                fwglobals.g.dhcp_server.restore_config()
                 fwnetplan.restore_linux_netplan_files_created_by_vpp()
                 fwutils.get_linux_interfaces(cached=False) # Refill global interface cache once netplan was restored
             super().initialize()
@@ -622,6 +624,9 @@ class FWROUTER_API(FwCfgRequestHandler):
             #
             self._clear_monitor_interfaces()
             fwpppoe.pppoe_reset()
+            fwutils.reset_traffic_control()
+
+            fwglobals.g.dhcp_server.restore_config()
 
             fwglobals.g.inject_request({'message': 'start-router'}, "Restore VPP")
         except Exception as e:
@@ -750,8 +755,7 @@ class FWROUTER_API(FwCfgRequestHandler):
 
             if restart_dhcp_service:
                 if not restart_router: # on router restart DHCP service is restarted as well
-                    cmd = 'systemctl restart isc-dhcp-server'
-                    fwutils.os_system(cmd, 'call')
+                    fwglobals.g.dhcp_server.restart()
 
             ########################################################################
             # Workaround for following problem:
@@ -1825,7 +1829,7 @@ class FWROUTER_API(FwCfgRequestHandler):
                 fwglobals.g.fwagent.reconnect()
 
         if start_dhcp_server:
-            fwutils.os_system('systemctl start isc-dhcp-server', '_on_apply_router_config')
+            fwglobals.g.dhcp_server.start()
 
     def store_assigned_dev_ids(self, dev_ids):
         fwglobals.g.db.put('router_api/assigned_dev_ids', dev_ids)
