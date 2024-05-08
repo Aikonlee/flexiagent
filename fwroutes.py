@@ -90,7 +90,11 @@ class FwRoute(FwObject):
         self.on_link    = on_link
 
     def __str__(self):
-        route = '%s via %s dev %s (%s)' % (self.prefix, self.via, self.dev, self.dev_id)
+        route = self.prefix
+        if self.via:
+            route += f' via {self.via}'
+        if self.dev:
+            route += f' dev {self.dev} ({self.dev_id})'
         if self.proto:
             route += (' proto ' + str(self.proto))
         if self.metric:
@@ -410,6 +414,17 @@ class FwLinuxRoutes(dict):
     def __getitem__(self, item):
         return self[item]
 
+    def __iadd__(self, src_obj):  # overriding "+=" for "self += src_obj"
+        '''Overrides the "+=" operator: adds items from 'src_obj' dict into self.
+        If item with same key exists in self, the KeyError exception is thrown.
+        If you need different approach, please add dedicated function, e.g. update().
+        '''
+        for src_key, src_route in src_obj.items():
+            if src_key in self:
+                raise KeyError(f"key {src_key} exists in destination")
+            self[src_key] = src_route
+        return self
+
     def _linux_get_routes(self, prefix=None, preference=None, via=None, proto=None):
         if not proto:
             proto_id = None
@@ -513,7 +528,7 @@ class FwLinuxRoutes(dict):
 
         return None
 
-def add_remove_route(addr, via, metric, remove, dev_id=None, proto='static', dev=None, on_link=False, condition=None):
+def add_remove_route(addr, via=None, metric=None, remove=False, dev_id=None, proto='static', dev=None, on_link=False, condition=None):
     """Add/Remove route.
 
     :param addr:            Destination network.
@@ -533,15 +548,18 @@ def add_remove_route(addr, via, metric, remove, dev_id=None, proto='static', dev
     metric = int(metric) if metric else 0
 
     if dev_id and not dev:
-        dev = fwutils.dev_id_to_linux_if_name(dev_id)
+        dev = fwutils.dev_id_to_linux_if_name(dev_id, support_unassigned_dev_id=True)
         if not dev:
             return (False, f"add_remove_route: interface was not found for dev_id {str(dev_id)}")
+
+    if not via and not dev_id:
+        return (False, "add_remove_route: interface or gateway are required")
 
     if addr == 'default':
         return (True, None)
 
     pppoe = fwpppoe.is_pppoe_interface(dev_id=dev_id)
-    if not pppoe:  # PPPoE interfaces can use any peer in the world as a GW, so escape sanity checks for it
+    if via and not pppoe:  # PPPoE interfaces can use any peer in the world as a GW, so escape sanity checks for it
         if not on_link and not fwutils.linux_check_gateway_exist(via):
             return (True, None)
         if not remove:
@@ -564,7 +582,7 @@ def add_remove_route(addr, via, metric, remove, dev_id=None, proto='static', dev
         # WAN Monitor might increase the metric to 2.000.000.000+. Check if this is the case.
         #
         metric = metric + fwglobals.g.WAN_FAILOVER_METRIC_WATERMARK
-        routes_linux   = FwLinuxRoutes(prefix=addr, preference=metric, proto=proto)
+        routes_linux  += FwLinuxRoutes(prefix=addr, preference=metric, proto=proto)
         route_in_linux = routes_linux.find(addr, metric, via)
         if remove and not route_in_linux:
             return (True, None)     # route to be removed does not exist
@@ -584,30 +602,37 @@ def add_remove_route(addr, via, metric, remove, dev_id=None, proto='static', dev
                 continue
             next_hops += ' nexthop via ' + route.via
 
-    metric = ' metric %s' % metric if metric else ' metric 0'
-    op     = 'replace'
+    if add:
+        if via and via in next_hops:
+            return (False, f"route to {addr} via {via} proto={proto} metric={metric} exists")
+        if not via and next_hops:  # remove this check if customer want to support this case
+            return (False, f"trial to replace route to {addr} via '{next_hops}' with route without VIA")
 
     if remove:
         if dev:  # If device was provided, delete specific route via this device only
-            cmd = "sudo ip route del %s%s proto %s dev %s" % (addr, metric, proto, dev)
+            cmd = f"ip route del {addr} metric {metric} proto {proto} dev {dev}"
         else:    # Else delete all routes with same prefix and metric for all devices
             if not next_hops:
-                op = 'del'
-            cmd = "sudo ip route %s %s%s proto %s %s" % (op, addr, metric, proto, next_hops)
+                cmd = f"ip route del {addr} metric {metric} proto {proto}"
+            else:
+                cmd = f"ip route replace {addr} metric {metric} proto {proto} {next_hops}"
     else:
-        if via in next_hops:
-            return (False, f"route to {addr} via {via} proto={proto} metric={metric} exists")
-        if not dev:
-            cmd = "sudo ip route %s %s%s proto %s nexthop via %s %s" % (op, addr, metric, proto, via, next_hops)
+        if via:
+            next_hops = f'nexthop via {via}' + (f' dev {dev}' if dev else '') + next_hops
+        elif dev:
+            next_hops = f'dev {dev} ' + next_hops
         else:
-            cmd = "sudo ip route %s %s%s proto %s nexthop via %s dev %s %s %s" % (op, addr, metric, proto, via, dev, next_hops, 'onlink' if on_link else '')
+            return (False, "neither VIA nor DEV was provided")
+        on_link = 'onlink' if on_link else ''
+
+        cmd = f"ip route replace {addr} metric {metric} proto {proto} {next_hops} {on_link}"
 
     try:
         fwglobals.log.debug(cmd)
         subprocess.check_call(cmd, shell=True)
     except Exception as e:
-        if op == 'del':
-            fwglobals.log.debug("'%s' failed: %s, ignore this error" % (cmd, str(e)))
+        if cmd.startswith('ip route del'):
+            fwglobals.log.debug(f"'{cmd}' failed: {e}, ignore this error")
             return (True, None)
         return (False, str(e))
 

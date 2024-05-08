@@ -60,3 +60,20 @@ class FwApplicationsCfg(FwCfgDatabase):
 
         cfg = self.dump(types=types, escape=escape, full=full, keys=True)
         return FwCfgDatabase.dumps(self, cfg, sections, full)
+
+    def get_application_config_param(self, app_identifier, app_param):
+        """Function to the get the value of the given configuration parameter
+
+        :param app_identifier: Unique value representing the application identifier
+        :type app_identifier: String
+        :param app_param: Configuration parameter name
+        :type app_param: String
+        :return: Value of the configuration parameter
+        :rtype: String
+        """
+        app_configs = self.get_requests('add-app-config')
+        if app_configs:
+            for config in app_configs:
+                if config['identifier'] == app_identifier:
+                    return config['applicationParams'].get(app_param)
+        return None

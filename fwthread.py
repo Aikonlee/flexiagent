@@ -53,18 +53,26 @@ class FwThread(threading.Thread):
         self.stop_called    = False
         self.exiting        = False
         self.name           = my_name
+        self.log_prefix     = f"{self.name}"
+
+    def _call_user_func(self, ticks, args, kwargs):
+        try:    # 'try' prevents thread to exit on exception
+            self.func(ticks, *args, **kwargs)
+        except CalledProcessSigTerm as e:
+            self.log_debug("got SIGTERM")
+        except Exception as e:
+            self.log_error(f"{e} ({traceback.format_exc()})")
+
+        snapshot = fwglobals.g.cache.snapshots['threads']
+        if self.name in snapshot:
+            snapshot[self.name]['deadlock_probes'] = 0
 
     def _thread_func(self, args, kwargs):
         ticks = 0
         while not fwglobals.g.router_threads.teardown and not self.stop_called:
             time.sleep(1)
             ticks += 1
-            try:
-                self.func(ticks, *args, **kwargs)
-            except CalledProcessSigTerm as e:
-                self.log.debug("%s: got SIGTERM" % (self.getName()))
-            except Exception as e:
-                self.log.error("%s: %s (%s)" % (self.getName(), str(e), traceback.format_exc()))
+            self._call_user_func(ticks, args, kwargs)
 
     def run(self):
         """Overrides the threading.Thread.run() function to enable calling
@@ -72,33 +80,35 @@ class FwThread(threading.Thread):
         as user can create FwThread-s with different arguments, so _thread_func()
         definition can't match all use cases if arguments are unpacked.
         """
-        self.tid = fwutils.get_thread_tid()
-        self.log.debug(f"tid={self.tid}: {self.name}: started")
+        self.tid        = fwutils.get_thread_tid()
+        self.log_prefix = f"tid={self.tid}: {self.name}"
+
+        self.log_debug("started")
 
         self.exiting = False
         self._thread_func(self._args, self._kwargs)
         self.exiting = True
 
-        self.log.debug(f"tid={self.tid}: {self.name}: stopped")
-        self.ticks = 0
+        self.log_debug("stopped")
 
-    def stop(self, block=True):
+    def stop(self):
         """Enables other threads to break the _thread_func() main loop.
         This function should be used to stop & join threads that can be started
         and stopped during agent lifecycle, as the _thread_func() break condition
         'fwglobals.g.router_threads.teardown' is still True.
-
-        :param block: if True, this function is blocked until thread function exits.
         """
         if self.exiting:
             return  # no need to print confusing 'stopping' for exited thread
-        self.log.debug(f"tid={self.tid}: {self.name}: stopping (block={str(block)})")
+        self.log_debug("stopping")
         self.stop_called = True
-        if block:
-            self.join()
+        if self.tid != fwutils.get_thread_tid():
+            self.join()     # We are not Baron Munchhausen - can't join ourself
 
     def log_error(self, log_str):
-        self.log.error(f"tid={self.tid}: {self.name}: {log_str}")
+        self.log.error(f"{self.log_prefix}: {log_str}")
+
+    def log_debug(self, log_str):
+        self.log.debug(f"{self.log_prefix}: {log_str}")
 
 class FwRouterThread(FwThread):
     """Implements variation of monitoring thread, which does not run,
@@ -122,7 +132,7 @@ class FwRouterThread(FwThread):
             if self.join_called:     # Avoid deadlock when join() is called by request processing thread
                 self.join_called = False
                 rt.request_cond_var.release()
-                self.log.debug(f"tid={self.tid}: {self.name}: exit on join()")
+                self.log_debug("exit on join()")
                 return
             if rt.handling_request:  # Avoid starvation of request thread - skip this iteration
                 rt.request_cond_var.release()
@@ -130,19 +140,14 @@ class FwRouterThread(FwThread):
             rt.thread_names.append(self.getName())
             rt.request_cond_var.release()
 
-            try:                      # 'try' prevents thread to exit on exception
-                self.func(ticks, *args, **kwargs)
-            except CalledProcessSigTerm as e:
-                self.log.debug("%s: got SIGTERM" % (self.name))
-            except Exception as e:
-                self.log.error("%s: %s (%s)" % (self.name, str(e), traceback.format_exc()))
+            self._call_user_func(ticks, args, kwargs)
 
             rt.request_cond_var.acquire()
             rt.thread_names.remove(self.getName())
             rt.request_cond_var.notify()
             rt.request_cond_var.release()
 
-    def join(self):
+    def join(self, timeout=None):
         """Overrides the threading.Thread.join() function to avoid deadlock,
         when the request processing thread calls the monitoring thread's join(),
         e.g. on handling 'stop-router' request.
@@ -158,7 +163,7 @@ class FwRouterThread(FwThread):
         if threading.current_thread().ident in fwglobals.g.router_threads.request_processing_thread_ident:
             self.join_called = True
         else:
-            FwThread.join(self)
+            FwThread.join(self, timeout)
 
 def set_request_processing_thread(ident=None):
     if not ident:

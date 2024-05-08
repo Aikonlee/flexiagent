@@ -112,6 +112,21 @@ class FwQoS(FwObject):
     tunnel-id as part of the tunnel encapsulation and this serves as the key for the map.
     When packets traverses qos-mark feature, this key is used to lookup and identify
     the subport and pipe id (hierarchy IDs) allocated to it.
+
+    Flexiwan Inbound QoS implements importance aware policing on the WAN interface ingress.
+    It takes inputs on the threshold to be configured for the medium (m-threshold) and
+    low (low-threshold) importance traffic. The thresholds are used by the policers to mark the
+    packet with the value that represents the threshold being exceeded. Traffic classifier
+    module identifies the importance of the traffic. The importance and the policer marking are
+    used to make the drop decision. If the importance of a packet is 'Medium' and if it exceeded
+    'm-threshold' then it shall be dropped. If the importance of a packet is 'Low' and if it
+    exceeded either the 'm-threshold' or the 'l-threshold' then it shall be dropped. If the
+    importance of a packet is 'High' then it shall not be dropped.
+
+    Flexiwan Inbound QoS optionally has a interface ingress policer that can be enabled based
+    on the configuration parameter. It is a non-importance aware policer similar to the one
+    that shall be used by the ISP to limit the customer bandwidth. This can be of use if
+    customer wants to allocate only a part of the available WAN bandwidth to this edge.
     """
 
     def __init__(self):
@@ -125,6 +140,8 @@ class FwQoS(FwObject):
         self.__INTERFACE_BANDWIDTH_DEFAULT_BPS = 12500000 #100Mbps in Bytes
         self.__INTERFACE_BANDWIDTH_MAX_BPS =  1250000000 #10 Gbps in Bytes
         self.__MEGA_BITS_TO_BYTES_MULTIPLIER = 125000
+        self.__BYTES_TO_KBPS_MULTIPLIER = 0.008 #Represents 1 byte/second as kbps
+        self.__CLASSIFIER_POLICER_NAME_PREFIX = "clfr-" # Classifier policer name prefix
         self.__qos_sched_max_memory_KB = 0
         self.__wan_qos_id = 0
 
@@ -135,8 +152,9 @@ class FwQoS(FwObject):
         self.__max_pipes_per_subport = 0
 
         # Default scheduling configuration
-        self.__DEFAULT_REALTIME_BANDWIDTH_LIMIT = 30
         self.__DEFAULT_WRR = [40, 30, 20, 10]
+        self.__hqos_core_enabled = 0
+        self.__total_worker_cores = 0
 
         '''
         Structure of qos_db
@@ -248,23 +266,8 @@ class FwQoS(FwObject):
         # maximum packet size as 2048 bytes
         tb_size = 128 * 2048
 
-        # Interval in millisecond after which a max size packet can be sent for the given bandwidth
-        min_tc_period = ceil((1000) / (tx_Bps / 2048))
-        if tb_size > tx_Bps:
-            tb_size = tx_Bps
-
-        # Taking tc_period as time taken to get accumulate tb_size of bytes
-        tc_period = int((tb_size * 1000) / tx_Bps)
-        if tc_period == 0:
-            # Case where tc_period is < 1ms. Set tc_period to 1ms and compute tb_size for 1ms
-            tc_period = 1
-            tb_size = int(tx_Bps / 1000)
-        else:
-            # In my current understanding, high tc_period can increase the burstiness, so bringing
-            # it down by few times. As more context is built on this topic, the reasoning or the
-            # logic of the method can be made better
-            if (tc_period > (8 * min_tc_period)):
-                tc_period = 8 * min_tc_period
+        # Taking tc_period as time taken to send 4 packets of max size
+        tc_period = ceil((1000) / (tx_Bps / ( 4 * 2048)))
         return tc_period, tb_size
 
 
@@ -558,10 +561,10 @@ class FwQoS(FwObject):
             result_cache['cache']['tc_rate'][SCHEDULER_REALTIME_TRAFFIC_CLASS_ID] =\
                 int((realtime_limit * result_cache['cache']['tb_rate'])/100)
             tc_period, tb_size = self.__get_hqos_sched_params(result_cache['cache']['tb_rate'])
-            realtime_tc_period, realtime_tb_size = self.__get_hqos_sched_params\
+            realtime_tc_period,_ = self.__get_hqos_sched_params\
                 (result_cache['cache']['tc_rate'][SCHEDULER_REALTIME_TRAFFIC_CLASS_ID])
             result_cache['cache']['tc_period'] = min (tc_period, realtime_tc_period)
-            result_cache['cache']['tb_size'] = max (tb_size, realtime_tb_size)
+            result_cache['cache']['tb_size'] = tb_size
         else:
             result_cache['cache']['tb_rate'] = self.__INTERFACE_BANDWIDTH_MAX_BPS
             result_cache['cache']['tc_rate'] =\
@@ -795,6 +798,24 @@ class FwQoS(FwObject):
         else:
             tx_Bps = self.__INTERFACE_BANDWIDTH_DEFAULT_BPS
         return tx_Bps
+
+
+    def get_interface_rx_bandwidth_Bps (self, interface_params):
+        """
+        Get the Rx bandwidth of the interface.
+        Returns the default bandwidth if not provided in the configuration
+
+        :param interface_params: Interface configuration parameters
+        :type interface_params: dict
+        :return: Rx bandwidth of the given interface
+        :rtype: Integer
+        """
+        bandwidth_mbps = interface_params.get('bandwidthMbps')
+        if bandwidth_mbps:
+            rx_Bps = int(bandwidth_mbps.get('rx') * self.__MEGA_BITS_TO_BYTES_MULTIPLIER)
+        else:
+            rx_Bps = self.__INTERFACE_BANDWIDTH_DEFAULT_BPS
+        return rx_Bps
 
 
     def construct_qos_hierarchy_id (self, parent_dev_id, dev_id, key_value_pairs):
@@ -1603,6 +1624,356 @@ class FwQoS(FwObject):
 
         return cmd_list
 
+    def __get_policer_burst_size(self, rx_Bps):
+        """
+        Calculate the burst size to be configured on the ingress policer based
+        on the given bandwidth value.
+
+        :param rx_Bps: Bandwidth value in Bytes per second
+        :type rx_Bps: Integer
+        :return: Calculated burst size
+        :rtype: Integer
+        """
+        # Taking around 100ms as max burst - Taken based on measurements
+        tb_size = int(rx_Bps * 100 / 1000)
+        # For smaller bandwidths, a lower check to ensure it does not go too low
+        min_tb_size = 128 * 2048
+        return tb_size if (min_tb_size < tb_size) else min_tb_size
+
+
+    def get_create_interface_policer_command (self, policer_name, bw_rx_Bps, cmd_list):
+        """
+        Create Policer to limit the interface Rx bandwidth
+
+        :param policer_name: Name of the policer to be configured
+        :type policer_name: String
+        :param bw_rx_Bps: Rx Bandwidth of the interface in bytes per second
+        :type bw_rx_Bps: Integer
+        :param cmd_list: Command array to be updated with commands
+        :type cmd_list: Array
+        """
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']      = "call_vpp_api"
+        cmd['cmd']['object']    = "fwglobals.g.router_api.vpp_api"
+        cmd['cmd']['descr']     = f"Create policer : {policer_name}"
+        cmd['cmd']['params']    =   {
+            'api'  : 'policer_add_del',
+            'args' : {
+                'is_add' : True,
+                'name'   : policer_name,
+                'cir'    : int(bw_rx_Bps * self.__BYTES_TO_KBPS_MULTIPLIER),
+                'cb'     : self.__get_policer_burst_size (bw_rx_Bps),
+                'conform_action' : {
+                    'type' : 1, #TRANSMIT
+                }
+            }
+        }
+
+        cmd['revert'] = {}
+        cmd['revert']['func']      = "call_vpp_api"
+        cmd['revert']['object']    = "fwglobals.g.router_api.vpp_api"
+        cmd['revert']['descr']     = f"Delete policer : {policer_name}"
+        cmd['revert']['params']    =   {
+            'api'  : 'policer_add_del',
+            'args' : {
+                'is_add' : False,
+                'name'   : policer_name
+            }
+        }
+        cmd_list.append(cmd)
+
+
+    def get_create_classification_policer_command (self, policer_name, bw_rx_Bps,
+                                                   policer_params, cmd_list):
+        """
+        Create Policer to mark low/medium priority packets that exceed the
+        configured limit
+
+        :param policer_name: Name of the policer to be configured
+        :type policer_name: String
+        :param bw_rx_Bps: Rx Bandwidth of the interface in bytes per second
+        :type bw_rx_Bps: Integer
+        :param policer_params: Configured inbound policer params
+        :type policer_params: dict
+        :param cmd_list: Command array to be updated with commands
+        :type cmd_list: Array
+        """
+        cir_bw_rx_Bps = bw_rx_Bps * (policer_params['low'] / 100)
+        eir_bw_rx_Bps = bw_rx_Bps * (policer_params['medium'] / 100)
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']      = "call_vpp_api"
+        cmd['cmd']['object']    = "fwglobals.g.router_api.vpp_api"
+        cmd['cmd']['descr']     = f"Create classification policer : {policer_name}"
+        cmd['cmd']['params']    =   {
+            'api'  : 'policer_add_del',
+            'args' : {
+                'is_add' : True,
+                'name'   : policer_name,
+                'cir'    : int(cir_bw_rx_Bps * self.__BYTES_TO_KBPS_MULTIPLIER),
+                'eir'    : int(eir_bw_rx_Bps * self.__BYTES_TO_KBPS_MULTIPLIER),
+                'cb'     : self.__get_policer_burst_size (cir_bw_rx_Bps),
+                'eb'     : self.__get_policer_burst_size (eir_bw_rx_Bps),
+                'type'   : 2, # SSE2_QOS_POLICER_TYPE_2R3C_RFC_2698
+                'conform_action' : {
+                    'type' : 1, #TRANSMIT
+                },
+                'exceed_action' : {
+                    'type' : 1, #TRANSMIT
+                },
+                'violate_action' : {
+                    'type' : 1, #TRANSMIT
+                },
+            }
+        }
+
+        cmd['revert'] = {}
+        cmd['revert']['func']      = "call_vpp_api"
+        cmd['revert']['object']    = "fwglobals.g.router_api.vpp_api"
+        cmd['revert']['descr']     = f"Delete classification policer: {policer_name}"
+        cmd['revert']['params']    =   {
+            'api'  : 'policer_add_del',
+            'args' : {
+                'is_add' : False,
+                'name'   : policer_name
+            }
+        }
+        cmd_list.append(cmd)
+
+
+    def get_modify_interface_policer_command (self, policer_name, bw_rx_Bps, cmd_list):
+        """
+        Modify the policer rate with the given interface Rx bandwidth value
+
+        :param policer_name: Name of the policer to be configured
+        :type policer_name: String
+        :param bw_rx_Bps: Rx Bandwidth of the interface in bytes per second
+        :type bw_rx_Bps: Integer
+        :param cmd_list: Command array to be updated with commands
+        :type cmd_list: Array
+        """
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']      = "call_vpp_api"
+        cmd['cmd']['object']    = "fwglobals.g.router_api.vpp_api"
+        cmd['cmd']['descr']     = f"Modify policer : {policer_name}"
+        cmd['cmd']['params']    =   {
+            'api'  : 'policer_modify_rate',
+            'args' : {
+                'name'   : policer_name,
+                'cir'    : int(bw_rx_Bps * self.__BYTES_TO_KBPS_MULTIPLIER),
+                'cb'     : self.__get_policer_burst_size (bw_rx_Bps),
+                'conform_action' : {
+                    'type' : 1, #TRANSMIT
+                }
+            }
+        }
+
+        cmd['revert'] = {}
+        cmd['revert']['func']      = "call_vpp_api"
+        cmd['revert']['object']    = "fwglobals.g.router_api.vpp_api"
+        cmd['revert']['descr']     = f"Revert modification of policer: {policer_name}"
+        cmd['revert']['params']    =   {
+            'api'  : 'policer_modify_rate',
+            'args' : {
+                'name': policer_name,
+                'cir' : int(self.__INTERFACE_BANDWIDTH_DEFAULT_BPS *
+                            self.__BYTES_TO_KBPS_MULTIPLIER),
+                'cb'  : self.__get_policer_burst_size (
+                    self.__INTERFACE_BANDWIDTH_DEFAULT_BPS),
+                'conform_action' : {
+                    'type' : 1, #TRANSMIT
+                },
+                'exceed_action' : {
+                    'type' : 1, #TRANSMIT
+                },
+                'violate_action' : {
+                    'type' : 1, #TRANSMIT
+                },
+            }
+        }
+        cmd_list.append(cmd)
+
+
+    def get_modify_classification_policer_command (self, policer_name, bw_rx_Bps,
+                                                   policer_params, cmd_list):
+        """
+        Modify the policer with the given limits
+
+        :param policer_name: Name of the policer to be configured
+        :type policer_name: String
+        :param bw_rx_Bps: Rx Bandwidth of the interface in bytes per second
+        :type bw_rx_Bps: Integer
+        :param policer_params: Configured inbound policer params
+        :type policer_params: dict
+        :param cmd_list: Command array to be updated with commands
+        :type cmd_list: Array
+        """
+
+        cir_bw_rx_Bps = bw_rx_Bps * (policer_params['low'] / 100)
+        eir_bw_rx_Bps = bw_rx_Bps * (policer_params['medium'] / 100)
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']      = "call_vpp_api"
+        cmd['cmd']['object']    = "fwglobals.g.router_api.vpp_api"
+        cmd['cmd']['descr']     = f"Modify policer : {policer_name}"
+        cmd['cmd']['params']    =   {
+            'api'  : 'policer_modify_rate',
+            'args' : {
+                'name'   : policer_name,
+                'cir'    : int(cir_bw_rx_Bps * self.__BYTES_TO_KBPS_MULTIPLIER),
+                'eir'    : int(eir_bw_rx_Bps * self.__BYTES_TO_KBPS_MULTIPLIER),
+                'cb'     : self.__get_policer_burst_size (cir_bw_rx_Bps),
+                'eb'     : self.__get_policer_burst_size (eir_bw_rx_Bps),
+                'type'      : 2, # SSE2_QOS_POLICER_TYPE_2R3C_RFC_2698
+                'conform_action' : {
+                    'type' : 1, #TRANSMIT
+                },
+                'exceed_action' : {
+                    'type' : 1, #TRANSMIT
+                },
+                'violate_action' : {
+                    'type' : 1, #TRANSMIT
+                },
+            }
+        }
+
+        cmd['revert'] = {}
+        cmd['revert']['func']      = "call_vpp_api"
+        cmd['revert']['object']    = "fwglobals.g.router_api.vpp_api"
+        cmd['revert']['descr']     = f"Revert modification of policer: {policer_name}"
+        cmd['revert']['params']    =   {
+            'api'  : 'policer_modify_rate',
+            'args' : {
+                'name': policer_name,
+                'cir' : int(self.__INTERFACE_BANDWIDTH_DEFAULT_BPS *
+                            self.__BYTES_TO_KBPS_MULTIPLIER),
+                'eir' : int(self.__INTERFACE_BANDWIDTH_DEFAULT_BPS *
+                            self.__BYTES_TO_KBPS_MULTIPLIER),
+                'cb'  : self.__get_policer_burst_size\
+                    (self.__INTERFACE_BANDWIDTH_DEFAULT_BPS),
+                'eb'  : self.__get_policer_burst_size\
+                    (self.__INTERFACE_BANDWIDTH_DEFAULT_BPS),
+                'type'      : 2, # SSE2_QOS_POLICER_TYPE_2R3C_RFC_2698
+                'conform_action' : {
+                    'type' : 1, #TRANSMIT
+                },
+                'exceed_action' : {
+                    'type' : 1, #TRANSMIT
+                },
+                'violate_action' : {
+                    'type' : 1, #TRANSMIT
+                },
+            }
+        }
+        cmd_list.append(cmd)
+
+
+    def get_interface_policer_attach_command (self, dev_id, policer_name, cmd_list):
+        """
+        Attach the policer to the interface identified by the given dev_id
+
+        :param dev_id: Unique identifier of the device
+        :type dev_id: String
+        :param policer_name: Unique name of the policer
+        :type policer_name: String
+        :param cmd_list: Command array to be updated with commands
+        :type cmd_list: Array
+        """
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']      = "call_vpp_api"
+        cmd['cmd']['object']    = "fwglobals.g.router_api.vpp_api"
+        cmd['cmd']['descr']     = f"Attach policer for dev-id: {dev_id}"
+        cmd['cmd']['params']    =   {
+            'api'  : 'ip4_policer_add_del',
+            'args' : {
+                'name'   : policer_name,
+                'is_add' : True
+            }
+        }
+        cmd['cmd']['params']['args']['substs'] = [
+            {
+                'add_param'  : 'sw_if_index',
+                'val_by_func': 'dev_id_to_vpp_sw_if_index',
+                'arg': dev_id
+            }
+        ]
+
+        cmd['revert'] = {}
+        cmd['revert']['func']      = "call_vpp_api"
+        cmd['revert']['object']    = "fwglobals.g.router_api.vpp_api"
+        cmd['revert']['descr']     = f"Revert policer attachment for dev-id: {dev_id}"
+        cmd['revert']['params']    =   {
+            'api'  : 'ip4_policer_add_del',
+            'args' : {
+                'name'   : policer_name,
+                'is_add' : False
+            }
+        }
+        cmd['revert']['params']['args']['substs'] = [
+            {
+                'add_param'  : 'sw_if_index',
+                'val_by_func': 'dev_id_to_vpp_sw_if_index',
+                'arg': dev_id
+            }
+        ]
+        cmd_list.append(cmd)
+
+
+    def get_classifier_policer_attach_command (self, dev_id, policer_name, cmd_list):
+
+        """
+        Attach the policer to the qos classifier settings
+
+        :param dev_id: Unique identifier of the device
+        :type dev_id: String
+        :param policer_name: Unique name of the policer
+        :type policer_name: String
+        :param cmd_list: Command array to be updated with commands
+        :type cmd_list: Array
+        """
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']      = "call_vpp_api"
+        cmd['cmd']['object']    = "fwglobals.g.router_api.vpp_api"
+        cmd['cmd']['descr']     = f"Attach classification policer: {dev_id}"
+        cmd['cmd']['params']    =   {
+            'api'  : 'classifier_acls_set_interface_policer',
+            'args' : {
+                'name'   : policer_name,
+                'is_add' : True
+            }
+        }
+        cmd['cmd']['params']['args']['substs'] = [
+            {
+                'add_param'  : 'sw_if_index',
+                'val_by_func': 'dev_id_to_vpp_sw_if_index',
+                'arg': dev_id
+            }
+        ]
+
+        cmd['revert'] = {}
+        cmd['revert']['func']      = "call_vpp_api"
+        cmd['revert']['object']    = "fwglobals.g.router_api.vpp_api"
+        cmd['revert']['descr']     = f"Revert classification policer attachment: {dev_id}"
+        cmd['revert']['params']    =   {
+            'api'  : 'classifier_acls_set_interface_policer',
+            'args' : {
+                'name'   : policer_name,
+                'is_add' : False
+            }
+        }
+        cmd['revert']['params']['args']['substs'] = [
+            {
+                'add_param'  : 'sw_if_index',
+                'val_by_func': 'dev_id_to_vpp_sw_if_index',
+                'arg': dev_id
+            }
+        ]
+        cmd_list.append(cmd)
+
 
     def get_add_interface_qos_commands (self, interface_params, cmd_list):
         """
@@ -1616,10 +1987,12 @@ class FwQoS(FwObject):
         :param cmd_list: Command array to be updated with commands
         :type cmd_list: Array
         """
-        if (not self.__hqos_core_enabled):
+        if not self.__hqos_core_enabled:
             return
         dev_id = interface_params.get('dev_id')
-        get_interface_classification_setup_commands(dev_id, None, cmd_list)
+        if_type = interface_params.get('type').lower()
+        get_interface_classification_setup_commands(dev_id, None, if_type, cmd_list)
+
         parent_dev_id = fwutils.dev_id_get_parent (dev_id)
         if not self.__is_qos_state_setup(parent_dev_id, dev_id):
             return
@@ -1637,6 +2010,21 @@ class FwQoS(FwObject):
         # Update bandwidth of all tunnels on this interface
         self.__get_interface_tunnel_bandwidth_update_command\
             (parent_dev_id, dev_id, interface_params, scheduling_params, cmd_list)
+
+        ##
+        ## Inbound QoS update
+        ##
+        rx_Bps = self.get_interface_rx_bandwidth_Bps (interface_params)
+        classifier_policer_name = self.__CLASSIFIER_POLICER_NAME_PREFIX + dev_id
+        policer_params = qos_policy['inbound']['policerBandwidthLimitPercent']
+
+        # Update interface policer with new bandwidth values
+        self.get_modify_interface_policer_command (dev_id, rx_Bps, cmd_list)
+
+        # Update classifier policer with new bandwidth values
+        self.get_modify_classification_policer_command \
+            (classifier_policer_name, rx_Bps, policer_params, cmd_list)
+        self.get_classifier_policer_attach_command (dev_id, classifier_policer_name, cmd_list)
 
 
     def get_add_tunnel_qos_commands (self, params, cmd_list):
@@ -1701,7 +2089,7 @@ class FwQoS(FwObject):
                 (parent_dev_id, dev_id, interface_params, params, scheduling_params, cmd_list)
 
 
-    def get_classification_setup_commands (self, sw_if_index_key, dev_id, cmd_list):
+    def get_classification_setup_commands (self, sw_if_index_key, dev_id, if_type, cmd_list):
         """
         Get commands to enable classification on the interface
 
@@ -1710,6 +2098,8 @@ class FwQoS(FwObject):
         :param sw_if_index_key: It can either be an integer representing the VPP interface or
          a key to be used to lookup the actual sw_if_index from command cache
         :type sw_if_index_key: Integer or String
+        :param if_type: Type of the interface
+        :type if_type: String
         :param cmd_list: Array of generated configuration commands
         :type cmd_list: Array
         """
@@ -1720,9 +2110,10 @@ class FwQoS(FwObject):
             qos_policy = self.__get_qos_policy(dev_id)
             # Enable if QoS is enabled and policy is applied on the WAN interface
             if qos_policy:
-               get_interface_classification_setup_commands(None, sw_if_index_key, cmd_list)
+                get_interface_classification_setup_commands(None, sw_if_index_key,
+                                                            if_type, cmd_list)
         else:
-            get_interface_classification_setup_commands(None, sw_if_index_key, cmd_list)
+            get_interface_classification_setup_commands(None, sw_if_index_key, if_type, cmd_list)
 
 
     def add_qos_policy (self, params):
@@ -1746,7 +2137,9 @@ class FwQoS(FwObject):
         for policy in policies:
             interfaces = policy.get('interfaces')
             for dev_id in interfaces:
-
+                #
+                # Outbound QoS Setup
+                #
                 scheduling_params = policy['outbound']['scheduling']
                 interface_params = fwglobals.g.router_cfg.get_interfaces('wan', dev_id)[0]
                 parent_dev_id = fwutils.dev_id_get_parent (dev_id)
@@ -1773,7 +2166,24 @@ class FwQoS(FwObject):
                 self.__get_interface_traffic_map_update_commands\
                     (parent_dev_id, dev_id, scheduling_params, cmd_list)
 
+                ##
+                ## Inbound QoS Setup
+                ##
+                rx_Bps = self.get_interface_rx_bandwidth_Bps (interface_params)
+                classifier_policer_name = self.__CLASSIFIER_POLICER_NAME_PREFIX + dev_id
+                policer_params = policy['inbound']['policerBandwidthLimitPercent']
+
+                ## Create policer interface policer - Limits interface bandwidth
+                self.get_create_interface_policer_command (dev_id, rx_Bps, cmd_list)
+                self.get_interface_policer_attach_command (dev_id, dev_id, cmd_list)
+
+                ## Create classification policer - Limits based on importance
+                self.get_create_classification_policer_command\
+                    (classifier_policer_name, rx_Bps, policer_params, cmd_list)
+                self.get_classifier_policer_attach_command (dev_id, classifier_policer_name,
+                                                            cmd_list)
         return cmd_list
+
 
 #####################################################################
 # QoS helper functions used during configuration - command generation
@@ -1869,7 +2279,7 @@ def qos_db_dumps():
         return json.dumps(dump, indent=2, sort_keys=True)
 
 
-def get_interface_classification_setup_commands(dev_id, sw_if_index_key, cmd_list):
+def get_interface_classification_setup_commands(dev_id, sw_if_index_key, if_type, cmd_list):
     """
     Generate commands to attach classification ACLs to the given interface
 
@@ -1877,22 +2287,35 @@ def get_interface_classification_setup_commands(dev_id, sw_if_index_key, cmd_lis
     :type dev_id: String
     :param sw_if_index_key: key to be used to lookup the actual sw_if_index from command cache
     :type sw_if_index_key: String
+    :param if_type: Type of the interface
+    :type if_type: String
     :param cmd_list: Array of generated configuration commands
     :type cmd_list: Array
     """
+    # If it is an WAN or tunnel interface, dropping of packets marked by the
+    # classification policer needs to be enabled.
+    enable_drop_check = True if if_type in ('wan', 'tunnel') else False
+    # If it is an WAN interface, then skip the VxLAN packets for drop checks
+    if if_type == 'wan':
+        skip_port_list = fwutils.get_wan_tunnel_ports()
+    else:
+        skip_port_list = []
     sw_if_index_by_key = False if dev_id else True
 
     cmd = {}
     cmd['cmd'] = {}
     cmd['cmd']['func']   = "call_vpp_api"
-    cmd['cmd']['descr']  = "Attach classification ACLs to interface : %s" %\
-        (sw_if_index_key if sw_if_index_by_key else dev_id)
+    cmd['cmd']['descr']  = f"Attach classification ACLs to interface :\
+        {(sw_if_index_key if sw_if_index_by_key else dev_id)}"
     cmd['cmd']['object'] = "fwglobals.g.router_api.vpp_api"
     cmd['cmd']['params'] = {
         'api' :  "classifier_acls_set_interface",
         'args': {
             'is_add': True,
             'acl_list_id': fw_traffic_identification.APP_CLASSIFICATION_ACLS_LIST_ID,
+            'enable_drop_check'  : enable_drop_check,
+            'skip_port_count'    : len(skip_port_list),
+            'skip_port_list'     : skip_port_list
         }
     }
     if sw_if_index_by_key:
@@ -1913,14 +2336,15 @@ def get_interface_classification_setup_commands(dev_id, sw_if_index_key, cmd_lis
 
     cmd['revert'] = {}
     cmd['revert']['func']   = "call_vpp_api"
-    cmd['revert']['descr']  = "Detach classification ACLs to interface : %s" %\
-        (sw_if_index_key if sw_if_index_by_key else dev_id)
+    cmd['revert']['descr']  = f"Detach classification ACLs to interface : \
+        {(sw_if_index_key if sw_if_index_by_key else dev_id)}"
     cmd['revert']['object'] = "fwglobals.g.router_api.vpp_api"
     cmd['revert']['params'] = {
         'api' : "classifier_acls_set_interface",
         'args': {
             'is_add': False,
             'acl_list_id': fw_traffic_identification.APP_CLASSIFICATION_ACLS_LIST_ID,
+            'enable_drop_check' : False
         }
     }
     if sw_if_index_by_key:
@@ -1999,7 +2423,9 @@ def get_interface_classification_setup_commands(dev_id, sw_if_index_key, cmd_lis
 
 def update_interface_qos_classification(vpp_if_name, add):
     """
-    Commands to attach / detach classification ACLs on the given interface
+    The function is called on the addition of an application interface.
+    It has commands to attach / detach classification ACLs on the given interface.
+    It also updates new tunneling port config (like remote vpn) on the WAN interface
 
     :param vpp_if_name: Interface name on which classification is to be enabled
     :type vpp_if_name: String
@@ -2007,15 +2433,26 @@ def update_interface_qos_classification(vpp_if_name, add):
     :type add: Boolean
     """
     vpp_commands = []
-    params = ' %s acl-list-id %d ' %\
-        (vpp_if_name, fw_traffic_identification.APP_CLASSIFICATION_ACLS_LIST_ID)
+    params = f' {vpp_if_name} acl-list-id \
+        {fw_traffic_identification.APP_CLASSIFICATION_ACLS_LIST_ID} '
     if not add:
-      params += ' del'
-    vpp_commands.append('classifier-acls set-interface %s' % params)
-    params = ' %s ' % (vpp_if_name)
+        params += ' del'
+    vpp_commands.append(f'classifier-acls set-interface {params}')
+    params = f' {vpp_if_name}'
     if not add:
-      params += ' del'
-    vpp_commands.append('classifier-acls enable %s' % params)
+        params += ' del'
+    vpp_commands.append(f'classifier-acls enable {params}')
+
+    wan_if_list = fwglobals.g.router_cfg.get_interfaces(type='wan')
+    port = fwutils.get_remote_vpn_port()
+    for wan_if in wan_if_list:
+        dev_id = wan_if['dev_id']
+        if has_qos_policy(dev_id):
+            params = f' {fwutils.dev_id_to_vpp_if_name(dev_id)} udp-skip-port {port}'
+            if not add:
+                params += ' del'
+            vpp_commands.append(f'classifier-acls set-interface-attr {params}')
+
     status, err = fwutils.vpp_cli_execute(vpp_commands)
     if not status:
         fwglobals.log.error('Error in enabling QoS classification on: %s (%s)' % (vpp_if_name, err))

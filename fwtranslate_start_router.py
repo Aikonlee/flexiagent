@@ -98,9 +98,11 @@ def start_router(params=None):
     linux_if_name_list       = [] # dpdk and non-dpdk interfaces should be listed here
     dpdk_if_name_list        = [] # dpdk interfaces that should be in the dpdk section in startup.conf
     vmxnet3_dev_id_list      = []
+    dev_ids                  = []
 
     interfaces = fwglobals.g.router_cfg.get_interfaces()
     for params in interfaces:
+        dev_ids.append(params['dev_id'])
         linux_if  = fwutils.dev_id_to_linux_if(params['dev_id'])
         if linux_if:
 
@@ -144,6 +146,19 @@ def start_router(params=None):
     cmd['revert']['params']  = {
         'devices' : dpdk_if_name_list,
     }
+    cmd_list.append(cmd)
+
+    cmd = {}
+    cmd['cmd'] = {}
+    cmd['cmd']['func']    = "store_assigned_dev_ids"
+    cmd['cmd']['object']  = "fwglobals.g.router_api"
+    cmd['cmd']['params']  = { 'dev_ids':  dev_ids }
+    cmd['cmd']['descr']   = "store assigned dev ids in router_api DB"
+    cmd['revert'] = {}
+    cmd['revert']['func']    = "store_assigned_dev_ids"
+    cmd['revert']['object']  = "fwglobals.g.router_api"
+    cmd['revert']['params']  = { 'dev_ids':  [] }
+    cmd['revert']['descr']   = "reset assigned dev ids in router_api DB"
     cmd_list.append(cmd)
 
     cmd = {}
@@ -293,13 +308,14 @@ def start_router(params=None):
 
     cmd = {}
     cmd['cmd'] = {}
-    cmd['cmd']['func']   = "backup_dhcpd_files"
-    cmd['cmd']['module'] = "fwutils"
-    cmd['cmd']['descr'] = "backup DHCP server files"
+    cmd['cmd']['func']   = "reset_config"
+    cmd['cmd']['object'] = "fwglobals.g.dhcp_server"
+    cmd['cmd']['params']  = { 'assigned_linux_interfaces' : linux_if_name_list }
+    cmd['cmd']['descr']  = "backup original DHCP server files and create flexiWAN config"
     cmd['revert'] = {}
-    cmd['revert']['func']   = "restore_dhcpd_files"
-    cmd['revert']['module'] = "fwutils"
-    cmd['revert']['descr'] = "restore DHCP server files"
+    cmd['revert']['func']   = "restore_config"
+    cmd['revert']['object'] = "fwglobals.g.dhcp_server"
+    cmd['revert']['descr']  = "restore original DHCP server files"
     cmd_list.append(cmd)
 
     cmd = {}
@@ -399,7 +415,7 @@ def start_router(params=None):
     cmd['cmd'] = {}
     cmd['cmd']['func']    = "_on_apply_router_config"
     cmd['cmd']['object']  = "fwglobals.g.router_api"
-    cmd['cmd']['descr']   = "FWROUTER_API::_on_apply_router_config()"
+    cmd['cmd']['descr']   = "Apply router configuration"
     cmd_list.append(cmd)
 
     # Finalize some stuff after VPP start / before VPP stops.

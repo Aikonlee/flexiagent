@@ -46,6 +46,7 @@ from fwsqlitedict import FwSqliteDict
 from fwagent import FwAgent
 from fwautosense import FwAutosense
 from fwmessage_handler import FwMessageHandler
+from fwdhcp_server import FwDhcpServer
 from fwobject import FwObject
 from fwrouter_api import FWROUTER_API
 from fwsystem_api import FWSYSTEM_API
@@ -60,7 +61,7 @@ from fwroutes import FwRoutes
 from fwstats import FwStatistics
 from fwsystem_cfg import FwSystemCfg
 from fwjobs import FwJobs
-from fwstun_wrapper import FwStunWrap
+from fwstun import FwStun
 from fwpppoe import FwPppoeClient
 from fwthread import FwRouterThreading
 from fwwan_monitor import FwWanMonitor
@@ -284,6 +285,9 @@ class Fwglobals(FwObject):
                 },
                 'LTE': {},
                 'BLACKLIST_INTERFACES': {},
+                'SNAPSHOTS': {
+                    'threads': {}
+                },
             }
             self.lock                       = threading.RLock()
             self.linux_interfaces           = self.db['LINUX_INTERFACES']
@@ -297,6 +301,7 @@ class Fwglobals(FwObject):
             self.wan_monitor                = self.db['WAN_MONITOR']
             self.lte                        = self.db['LTE']
             self.blacklist_interfaces       = self.db['BLACKLIST_INTERFACES']
+            self.snapshots                  = self.db['SNAPSHOTS']
 
 
     def __init__(self, log=None):
@@ -332,7 +337,7 @@ class Fwglobals(FwObject):
         self.HOSTAPD_LOG_FILE     = '/var/log/hostapd.log'
         self.HOSTAPD_LOG_FILE_BACKUP = '/var/log/hostapd.log.backup'
         self.SYSLOG_FILE         = '/var/log/syslog'
-        self.DHCP_LOG_FILE       = '/var/log/dhcpd.log'
+        self.DHCP_LOG_FILE       = '/var/log/kea/kea-dhcp4.log'
         self.VPP_LOG_FILE        = '/var/log/vpp/vpp.log'
         self.FRR_LOG_FILE       = '/var/log/frr/ospfd.log'
         self.VPP_CONFIG_FILE     = '/etc/vpp/startup.conf'
@@ -352,10 +357,10 @@ class Fwglobals(FwObject):
         self.FRR_BGP_ROUTE_MAP = 'fw-redist-bgp-rm'
         self.FRR_LAN_NAT_ROUTE_ACL = "fw-redist-lan-nat-acl"
         self.FRR_LAN_NAT_ROUTE_MAP = "fw-redist-lan-nat-rm"
-        self.DHCPD_CONFIG_FILE   = '/etc/dhcp/dhcpd.conf'
-        self.DHCPD_CONFIG_FILE_BACKUP = '/etc/dhcp/dhcpd.conf.fworig'
-        self.ISC_DHCP_CONFIG_FILE = '/etc/default/isc-dhcp-server'
-        self.ISC_DHCP_CONFIG_FILE_BACKUP = '/etc/default/isc-dhcp-server.fworig'
+        self.KEA_DHCP_CONFIG_FILE = '/etc/kea/kea-dhcp4.conf'
+        self.KEA_DHCP_CONFIG_FILE_BACKUP = '/etc/kea/kea-dhcp4.conf.fworig'
+        self.KEA_DHCP_CONFIG_FILE_TMP = '/tmp/kea-dhcp4.tmp'
+        self.KEA_DHCP_LEASE_DB_FILE = '/var/lib/kea/dhcp4.leases'
         self.PPPOE_CONFIG_PATH   = '/etc/ppp/'
         self.PPPOE_CONFIG_PROVIDER_FILE   = 'flexiwan-dsl-provider'
         self.FRR_DB_FILE         = self.DATA_PATH + '.frr.sqlite'
@@ -368,8 +373,7 @@ class Fwglobals(FwObject):
         self.HOSTAPD_CONFIG_DIRECTORY = '/etc/hostapd/'
         self.NETPLAN_FILES       = {}
         self.NETPLAN_FILE        = '/etc/netplan/99-flexiwan.fwrun.yaml'
-        self.WS_STATUS_ERROR_NOT_APPROVED = 403
-        self.WS_STATUS_ERROR_LOCAL_ERROR  = 800 # Should be over maximal HTTP STATUS CODE - 699
+        self.WS_STATUS_NOT_APPROVED = 403
         self.WS_TIMEOUT                   = 180 # seconds, if no requests were received in X seconds - reconnect
         self.fwagent = None
         self.pppoe = None
@@ -392,6 +396,8 @@ class Fwglobals(FwObject):
         self.handle_request_lock           = threading.RLock()
         self.is_gcp_vm                     = fwutils.detect_gcp_vm()
         self.default_vxlan_port            = 4789
+        self.DEADLOCK_PROBE_INTERVAL       = 5   # seconds, between snapshot-ing thread frames
+        self.DEADLOCK_THRESHOLD_PROBES     = 24  # number of probes before deadlock recovery is triggered
 
         # Config limit for QoS scheduler memory usage (limits to 'x' % of configured VPP memory)
         self.QOS_SCHED_MAX_MEMORY_PERCENT = 5
@@ -409,12 +415,6 @@ class Fwglobals(FwObject):
         self.FWAGENT_DAEMON_URI  = 'PYRO:%s@%s:%d' % (self.FWAGENT_DAEMON_NAME, self.FWAGENT_DAEMON_HOST, self.FWAGENT_DAEMON_PORT)
 
         self.db = FwSqliteDict(self.DATA_DB_FILE)  # IMPORTANT! set the db variable regardless of agent initialization
-
-        # Load websocket status codes on which agent should reconnect into a list
-        self.ws_reconnect_status_codes = []
-        for a in dir(self):
-            if re.match("WS_STATUS_", a):
-                self.ws_reconnect_status_codes.append(getattr(self, a))
 
         # Load signal to string map
         self.signal_names = dict((getattr(signal, n), n) \
@@ -465,7 +465,7 @@ class Fwglobals(FwObject):
         with open(debug_conf_file, 'r') as debug_conf_file:
             self.cfg.debug = yaml.load(debug_conf_file, Loader=yaml.SafeLoader)
 
-    def create_agent(self, initialize=True):
+    def create_agent(self):
         """Create the fwagent and the rest of supporting objects (that are globals for historical reasons).
         """
         if self.fwagent:
@@ -494,6 +494,7 @@ class Fwglobals(FwObject):
 
         self.autosense        = FwAutosense()
         self.notifications    = FwNotifications()
+        self.dhcp_server      = FwDhcpServer()
         self.fwagent          = FwAgent(handle_signals=False)
         self.router_cfg       = FwRouterCfg(self.ROUTER_CFG_FILE) # IMPORTANT! Initialize database at the first place!
         self.system_cfg       = FwSystemCfg(self.SYSTEM_CFG_FILE)
@@ -505,7 +506,7 @@ class Fwglobals(FwObject):
         self.os_api           = OS_API()
         self.policies         = FwPolicies(self.POLICY_REC_DB_FILE)
         self.wan_monitor      = FwWanMonitor()
-        self.stun_wrapper     = FwStunWrap()
+        self.stun_wrapper     = FwStun()
         self.ikev2            = FwIKEv2()
         self.pppoe            = FwPppoeClient()
         self.modems           = fwlte.FwModemManager()
@@ -533,8 +534,7 @@ class Fwglobals(FwObject):
         # Increase ARP table size to avoid DNS resolution failures on scale
         fwutils.set_linux_arp_table_size()
 
-        if initialize:
-            self.initialize_agent()
+        self.initialize_agent()
         return self.fwagent
 
     def destroy_agent(self):
@@ -951,6 +951,8 @@ class Fwglobals(FwObject):
                 func = getattr(self.modems, func_name)
             elif object_name == 'fwglobals.g.autosense':
                 func = getattr(self.autosense, func_name)
+            elif object_name == 'fwglobals.g.dhcp_server':
+                func = getattr(self.dhcp_server, func_name)
             else:
                 return None
         except Exception as e:
