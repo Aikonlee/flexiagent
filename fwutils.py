@@ -44,7 +44,6 @@ import yaml
 from netaddr import IPAddress, IPNetwork
 
 import fw_os_utils
-import fwdhcp_server
 import fwglobals
 import fwlte
 import fwnetplan
