@@ -176,8 +176,11 @@ class FwDhcpServer(FwObject):
 
     def load_config_from_file(self):
         try:
-            with open(fwglobals.g.KEA_DHCP_CONFIG_FILE, 'r') as json_file:
-                self.config = json.load(json_file)
+            if os.path.exists(fwglobals.g.KEA_DHCP_CONFIG_FILE):
+                with open(fwglobals.g.KEA_DHCP_CONFIG_FILE, 'r') as json_file:
+                    self.config = json.load(json_file)
+            else:
+                self.config = {}
 
             # keep some Linux config or set our default
             self.config.setdefault('Dhcp4', {})
