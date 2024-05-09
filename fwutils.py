@@ -56,7 +56,7 @@ from fw_traffic_identification import FwTrafficIdentifications
 from fwapplications_api import FWAPPLICATIONS_API, call_applications_hook
 from fwapplications_cfg import FwApplicationsCfg
 from fwcfg_request_handler import FwCfgMultiOpsWithRevert
-from fwdhcp_server import FwDhcpServer
+from fwdhcp_server import FwDhcpServer, restore_config_safe as restore_dhcp_server_config_safe
 from fwfrr import FwFrr
 from fwikev2 import FwIKEv2
 from fwjobs import FwJobs
@@ -1698,7 +1698,7 @@ def stop_vpp():
     if not restored_files:
         netplan_apply('stop_vpp')
 
-    fwdhcp_server.restore_config_safe()
+    restore_dhcp_server_config_safe()
 
     call_applications_hook('on_router_is_stopped')
 
