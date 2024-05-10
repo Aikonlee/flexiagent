@@ -56,6 +56,7 @@ from fw_traffic_identification import FwTrafficIdentifications
 from fwapplications_api import FWAPPLICATIONS_API, call_applications_hook
 from fwapplications_cfg import FwApplicationsCfg
 from fwcfg_request_handler import FwCfgMultiOpsWithRevert
+from fwdhcp_server import FwDhcpServer, restore_config_safe as restore_dhcp_server_config_safe
 from fwfrr import FwFrr
 from fwikev2 import FwIKEv2
 from fwjobs import FwJobs
@@ -66,6 +67,7 @@ from fwroutes import FwLinuxRoutes
 from fwsystem_cfg import FwSystemCfg
 from fwwan_monitor import get_wan_failover_metric
 from tools.common.fw_vpp_startupconf import FwStartupConf
+
 
 libc = None
 
@@ -311,13 +313,21 @@ def is_interface_assigned_to_vpp(dev_id):
 
     : return : Boolean
     """
+    is_assigned = False
     if getattr(fwglobals.g, 'router_cfg', False):
-        return len(fwglobals.g.router_cfg.get_interfaces(dev_id=dev_id)) > 0
+        is_assigned = len(fwglobals.g.router_cfg.get_interfaces(dev_id=dev_id)) > 0
 
     with FwRouterCfg(fwglobals.g.ROUTER_CFG_FILE) as router_cfg:
-        return len(router_cfg.get_interfaces(dev_id=dev_id)) > 0
+        is_assigned = len(router_cfg.get_interfaces(dev_id=dev_id)) > 0
 
-    return False
+    # Checking in "router_cfg" DB is not enough to deduce whether the interface is unassigned.
+    # in the modify-interface process, once the remove-interface part is done,
+    # the interface does not exist in the DB, but it is still assigned.
+    # To verify it, we check the another cached value to we save on start-router process.
+    if not is_assigned:
+        is_assigned = dev_id in fwglobals.g.db.fetch('router_api/assigned_dev_ids', [])
+
+    return is_assigned
 
 def get_all_interfaces():
     """ Get all interfaces from linux. For dev id with address family of AF_INET,
@@ -364,21 +374,25 @@ def get_all_interfaces():
 
     return dev_id_ip_gw, wan_ips
 
-def get_interface_address(if_name, if_dev_id=None, log=True, log_on_failure=None):
+def get_interface_address(if_name=None, dev_id=None, log=True, log_on_failure=None, support_unassigned_dev_id=False):
     """Gets IP address of interface by name found in OS.
 
-    :param if_name:     Interface name.
-    :param if_dev_id:   Bus address of the interface, address for which is returned.
-                        If provided, the 'if_name' is ignored. The name is fetched
-                        from system by a Bus address.
-    :param log:         If True the found/not found address will be logged.
-                        Errors or debug info is printed in any case.
-    :param log_on_failure: If provided, overrides the 'log' in case of not found address.
+    :param if_name:                   Interface name.
+    :param dev_id:                    Bus address of the interface, address for which is returned.
+                                        If provided, the 'if_name' is ignored. The name is fetched
+                                        from system by a Bus address.
+    :param log:                       If True the found/not found address will be logged.
+                                        Errors or debug info is printed in any case.
+    :param log_on_failure:            If provided, overrides the 'log' in case of not found address.
+    :param support_unassigned_dev_id: if True and interface is unassigned, skip the VPP query.
+                                        Use it only in case the function can be called for unassigned interfaces.
 
     :returns: IP address.
     """
-    if if_dev_id:
-        if_name = dev_id_to_tap(if_dev_id)
+    if not if_name and dev_id:
+        if_name = dev_id_to_linux_if_name(dev_id, support_unassigned_dev_id=support_unassigned_dev_id)
+    if not if_name:
+        raise Exception(f'if_name is not provided or resolved. dev_id={dev_id}')
 
     if log_on_failure == None:
         log_on_failure = log
@@ -859,14 +873,18 @@ def dev_id_to_linux_if(dev_id):
         return None
     return output.rstrip().split('/')[-1]
 
-def dev_id_to_linux_if_name(dev_id):
+def dev_id_to_linux_if_name(dev_id, support_unassigned_dev_id=False):
     """Convert device bus address into Linux interface name.
     If vpp runs, the name of tap interface if fetched, otherwise the device name is used.
 
-    :param dev_id: device bus address.
-
+    :param dev_id:                    device bus address.
+    :param support_unassigned_dev_id: if True and interface is unassigned, skip the VPP query.
+                                        Use it only in case the function can be called for unassigned interfaces.
     :returns: interface name in Linux.
     """
+    if support_unassigned_dev_id and not is_interface_assigned_to_vpp(dev_id):
+        return dev_id_to_linux_if(dev_id)
+
     if not fwglobals.g.router_api.state_is_stopped():
         tap_if_name = dev_id_to_tap(dev_id)
         if tap_if_name:
@@ -1680,6 +1698,8 @@ def stop_vpp():
     if not restored_files:
         netplan_apply('stop_vpp')
 
+    restore_dhcp_server_config_safe()
+
     call_applications_hook('on_router_is_stopped')
 
     with FwIKEv2() as ike:
@@ -1734,7 +1754,10 @@ def reset_router_cfg():
     frr_clean_files()
     reset_router_api_db_sa_id() # sa_id-s are used in translations of router configuration, so clean them too.
     reset_router_api_db(enforce=True)
-    restore_dhcpd_files()
+
+    with FwDhcpServer() as dhcp_server:
+        dhcp_server.restore_config()
+
     reset_device_config_signature("empty_router_cfg")
 
 def reset_system_cfg(reset_lte_db=True):
@@ -1796,6 +1819,8 @@ def reset_router_api_db(enforce=False):
         router_api_db['dhcpd'] = {}
     if not 'interfaces' in router_api_db['dhcpd'] or enforce:
         router_api_db['dhcpd']['interfaces'] = {}
+    if not 'assigned_dev_ids' in router_api_db or enforce:
+        router_api_db['assigned_dev_ids'] = []
     fwglobals.g.db['router_api'] = router_api_db
 
 def print_system_config(full=False):
@@ -2380,172 +2405,6 @@ def remove_linux_bridges():
         return True
     except:
         return True
-
-def backup_dhcpd_files():
-    try:
-        cmd = 'systemctl stop isc-dhcp-server'
-        fwglobals.log.debug(cmd)
-        subprocess.check_call(cmd, shell=True)
-
-        if not os.path.exists(fwglobals.g.DHCPD_CONFIG_FILE_BACKUP):
-            shutil.copyfile(fwglobals.g.DHCPD_CONFIG_FILE, fwglobals.g.DHCPD_CONFIG_FILE_BACKUP)
-            open(fwglobals.g.DHCPD_CONFIG_FILE, 'w').close()
-
-        if not os.path.exists(fwglobals.g.ISC_DHCP_CONFIG_FILE_BACKUP):
-            shutil.copyfile(fwglobals.g.ISC_DHCP_CONFIG_FILE, fwglobals.g.ISC_DHCP_CONFIG_FILE_BACKUP)
-            open(fwglobals.g.ISC_DHCP_CONFIG_FILE, 'w').close()
-
-    except Exception as e:
-        fwglobals.log.error("backup_dhcpd_files: %s" % str(e))
-
-def restore_dhcpd_files():
-    try:
-        if os.path.exists(fwglobals.g.DHCPD_CONFIG_FILE_BACKUP):
-            shutil.copyfile(fwglobals.g.DHCPD_CONFIG_FILE_BACKUP, fwglobals.g.DHCPD_CONFIG_FILE)
-            os.remove(fwglobals.g.DHCPD_CONFIG_FILE_BACKUP)
-
-        if os.path.exists(fwglobals.g.ISC_DHCP_CONFIG_FILE_BACKUP):
-            shutil.copyfile(fwglobals.g.ISC_DHCP_CONFIG_FILE_BACKUP, fwglobals.g.ISC_DHCP_CONFIG_FILE)
-            os.remove(fwglobals.g.ISC_DHCP_CONFIG_FILE_BACKUP)
-
-        cmd = 'systemctl restart isc-dhcp-server'
-        fwglobals.log.debug(cmd)
-        subprocess.check_call(cmd, shell=True)
-
-    except Exception as e:
-        fwglobals.log.error("restore_dhcpd_files: %s" % str(e))
-
-def modify_dhcpd_conf(is_add, dev_id, range_start, range_end, dns, mac_assign, options, max_lease_time, default_lease_time):
-    """Modify /etc/dhcp/dhcpd.conf configuration file.
-    """
-
-    def _split_ip_range(range_start, range_end, exclude_ips):
-        """Calculate and return string contains the DHCP "range" option.
-
-        DHCP doesn't exclude the IPs configured as routers from the IP pool.
-        It may offer clients the router ip itself.
-        The function removes the router IPs from the range configured
-        by the user by splitting the range into multiple ranges.
-
-        :param range_start:     String of the first ip of the range (172.16.1.100)
-        :param range_end:       String of the last ip of the range (172.16.1.200)
-        :param exclude_ips:     List contains the IPs to exclude
-
-        :returns: list of ranges
-
-        """
-
-        start_ip = ipaddress.ip_address(range_start)
-        end_ip = ipaddress.ip_address(range_end)
-        ranges = [[start_ip, end_ip]]
-
-        # convert the excluded IPs to ip_address objects.
-        # we also sort the list as the order is mandatory for below logic
-        exclude_ips = sorted(list(map(lambda x: ipaddress.ip_address(x.strip()), exclude_ips)))
-
-        for exclude_ip in exclude_ips:
-            range_start_ip, range_end_ip = ranges[-1]
-
-            if exclude_ip < range_start_ip or exclude_ip > range_end_ip:
-                continue
-
-            if exclude_ip == range_start_ip:
-                ranges[-1][0] = (exclude_ip + 1)
-                continue
-
-            if exclude_ip == range_end_ip:
-                ranges[-1][1] = (exclude_ip - 1)
-                continue
-
-            ranges[-1][1] = (exclude_ip - 1)
-            ranges.append([exclude_ip + 1, range_end_ip])
-
-        ranges = list(map(lambda range_arr: f'range {range_arr[0]} {range_arr[1]}', ranges))
-        return ranges
-
-    interfaces = fwglobals.g.router_cfg.get_interfaces(dev_id=dev_id)
-    if not interfaces:
-        return (False, "modify_dhcpd_conf: %s was not found" % (dev_id))
-
-    address = IPNetwork(interfaces[0]['addr'])
-    ifc_ip = str(address.ip)
-    subnet = str(address.network)
-    netmask = str(address.netmask)
-
-    config_file = fwglobals.g.DHCPD_CONFIG_FILE
-
-    remove_string = 'sudo sed -e "/subnet %s netmask %s {/,/}/d" ' \
-                    '-i %s; ' % (subnet, netmask, config_file)
-
-    conf_lines = []
-    if dns:
-        conf_lines.append(f'option domain-name-servers {", ".join(dns)}')
-
-    if default_lease_time:
-        conf_lines.append(f'default-lease-time {default_lease_time}')
-    if max_lease_time:
-        conf_lines.append(f'max-lease-time {max_lease_time}')
-
-    routers_dhcp_option = None
-    for option in options:
-        name = option['option']
-        value = option['value']
-        conf_lines.append(f'option {name} {value}')
-        if name == 'routers':
-            routers_dhcp_option = value
-
-    # if user didn't provide a gateway, we put the interface ip
-    if not routers_dhcp_option:
-        conf_lines.append(f'option routers {ifc_ip}')
-        routers_dhcp_option = ifc_ip
-
-    ranges_lines = _split_ip_range(range_start, range_end, routers_dhcp_option.split(','))
-    conf_lines.extend(ranges_lines)
-    subnet_string = 'subnet %s netmask %s' % (subnet, netmask)
-    dhcp_string = 'echo "' + subnet_string + ' {\n' + ';\n'.join(conf_lines) + ';\n}"' + ' | sudo tee -a %s;' % config_file
-
-    if is_add == 1:
-        exec_string = remove_string + dhcp_string
-    else:
-        exec_string = remove_string
-
-    for mac in mac_assign:
-        host = mac.get('host')
-        remove_string_2 = 'sudo sed -e "/host %s {/,/}/d" ' \
-                          '-i %s; ' % (host, config_file)
-
-        host_string = 'host %s {\n' % (host)
-        ethernet_string = 'hardware ethernet %s;\n' % (mac['mac'])
-        ip_address_string = 'fixed-address %s;\n' % (mac['ipv4'])
-
-        host_name_string = ''
-        use_host_name_as_dhcp_option = mac.get('useHostNameAsDhcpOption')
-        if use_host_name_as_dhcp_option:
-            host_name_string = f'option host-name \\"{host}\\";\n'
-
-        mac_assign_string = 'echo "' + host_string + ethernet_string + ip_address_string + host_name_string + \
-                            '}"' + ' | sudo tee -a %s;' % config_file
-
-        if is_add == 1:
-            exec_string += remove_string_2 + mac_assign_string
-        else:
-            exec_string += remove_string_2
-
-    try:
-        output = subprocess.check_output(exec_string, shell=True).decode()
-    except Exception as e:
-        return (False, str(e))
-
-    # Update persistent cache with DHCPD interface
-    #
-    router_api_db = fwglobals.g.db['router_api'] # SqlDict can't handle in-memory modifications, so we have to replace whole top level dict
-    if is_add:
-        router_api_db['dhcpd']['interfaces'].update({dev_id: None})
-    elif dev_id in router_api_db['dhcpd']['interfaces']:
-        del router_api_db['dhcpd']['interfaces'][dev_id]
-    fwglobals.g.db['router_api'] = router_api_db
-
-    return True
 
 def vpp_multilink_update_policy_rule(add, links, policy_id, fallback, order,
                                      acl_id=None, priority=None, override_default_route=False,
@@ -3171,7 +3030,7 @@ def frr_add_remove_interface_routes_if_needed(is_add, routing, dev_id):
     :returns: (True, None) tuple on success, (False, <error string>) on failure.
     """
     try:
-        if_addr_str = get_interface_address(None, dev_id)
+        if_addr_str = get_interface_address(dev_id=dev_id)
         if not if_addr_str:
             fwglobals.log.warning(f"frr_add_remove_interface_routes_if_needed: no ip found for dev_id {dev_id}")
             return (True, None) # We do not fail add-interface if there is no IP

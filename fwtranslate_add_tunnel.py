@@ -1906,24 +1906,23 @@ def add_tunnel(params):
         # Add network for the tunnel interface.
         cmd = {}
         cmd['cmd'] = {}
-        cmd['cmd']['func']   = "frr_vtysh_run"
-        cmd['cmd']['module'] = "fwutils"
-        cmd['cmd']['params'] = {
-                    'commands': ["router ospf", f"network {loop0_ip} area {ospf_area}"]
-        }
-        cmd['cmd']['descr']   = "add loopback interface %s to ospf" % loop0_ip
+        cmd['cmd']['func']    = "run_ospf_add"
+        cmd['cmd']['object']  = "fwglobals.g.router_api.frr"
+        cmd['cmd']['descr']   =  "add loopback interface %s to ospf" % loop0_ip
+        cmd['cmd']['params']  = { 'address': loop0_ip, 'area': ospf_area }
         cmd['revert'] = {}
-        cmd['revert']['func']   = "frr_vtysh_run"
-        cmd['revert']['module'] = "fwutils"
-        cmd['revert']['params'] = {
-                    'commands': ["router ospf", f"no network {loop0_ip} area {ospf_area}"],
+        cmd['revert']['func']   = "run_ospf_remove"
+        cmd['revert']['object']  = "fwglobals.g.router_api.frr"
+        cmd['revert']['descr']   = "remove loopback interface %s from ospf" % loop0_ip
+        cmd['revert']['params'] = { 
+                    'address': loop0_ip,
+                    'area': ospf_area,
 
                     # Use 'wait_after' to ensure that redistributed routes that might be received over tunnel
                     # are removed from kernel and from vpp FIB
                     #
                     'wait_after': 2
         }
-        cmd['revert']['descr']   = "remove loopback interface %s from ospf" % loop0_ip
         cmd_list.append(cmd)
 
     # --------------------------------------------------------------------------
