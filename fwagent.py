@@ -537,6 +537,7 @@ class FwAgent(FwObject):
             if self.start_stop_router_seq:
                 self.start_stop_router_seq = None
                 self.ws.pop_logger()
+            return received
 
 
     def connection_thread_func(self, ticks):
