@@ -163,7 +163,7 @@ class FwStatistics(FwObject):
         leases = []
 
         if not os.path.exists(fwglobals.g.KEA_DHCP_LEASE_DB_FILE):
-            return leases
+            return { 'leases': leases }
 
         with open(fwglobals.g.KEA_DHCP_LEASE_DB_FILE) as csv_file:
             rows = csv.DictReader(csv_file)
