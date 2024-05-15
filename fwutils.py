@@ -2132,9 +2132,9 @@ def valid_message_string(str):
     :returns: 'True' if valid and 'False' otherwise.
     """
     # Enable the following characters only: [0-9],[a-z],[A-Z],'-','_',' ','.',':',',', etc.
-    tmp_str = re.sub(r'[-_.,:0-9a-zA-Z_\"\{\}\/\'\[\]\(\) ]', '', str)
+    tmp_str = re.sub(r'[-_.,:0-9a-zA-Z_=<>\"\{\}\/\'\[\]\(\)\#\*\\ ]', '', str)
     if len(tmp_str) > 0:
-        fwglobals.log.excep("valid_message_string: string has not allowed characters")
+        fwglobals.log.excep(f"valid_message_string: string {str} has not allowed characters {tmp_str}")
         return False
     return True
 
