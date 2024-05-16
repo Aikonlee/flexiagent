@@ -560,6 +560,10 @@ def add_remove_route(addr, via, metric, remove, dev_id=None, proto='static', dev
     routes_linux = FwLinuxRoutes(prefix=addr, preference=metric, proto=proto)
     route_in_linux = routes_linux.find(addr, metric, via)
 
+    if add and route_in_linux:
+        fwglobals.log.debug(f"route exists: {route_in_linux}")
+        return (True, None)     # route to be added exist already
+
     if not route_in_linux:
         # WAN Monitor might increase the metric to 2.000.000.000+. Check if this is the case.
         #
