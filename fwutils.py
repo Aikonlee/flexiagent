@@ -459,7 +459,7 @@ def dev_id_to_full(dev_id):
     :returns: full device bus address.
     """
     (addr_type, addr) = dev_id_parse(dev_id)
-    if addr_type == 'usb':
+    if addr_type == 'usb' or is_loopback_interface(dev_id=dev_id):
         return dev_id
 
     pc = addr.split('.')
@@ -477,7 +477,7 @@ def dev_id_to_short(dev_id):
     :returns: Short PCI address.
     """
     addr_type, addr = dev_id_parse(dev_id)
-    if addr_type == 'usb':
+    if addr_type == 'usb' or is_loopback_interface(dev_id=dev_id):
         return dev_id
 
     l = addr.split('.')
@@ -911,7 +911,7 @@ def dev_id_is_vmxnet3(dev_id):
     # We get pci:0000:00:08.01 from management and not 0000:00:08.1, so convert a little bit
     dev_id = dev_id_to_short(dev_id)
     addr_type, addr = dev_id_parse(dev_id)
-    if addr_type == 'usb':
+    if addr_type == 'usb' or is_loopback_interface(dev_id=dev_id):
         return False
 
     try:
@@ -1065,6 +1065,11 @@ def _build_dev_id_to_vpp_if_name_maps(dev_id, vpp_if_name):
             vpp_if_name = sw_if.interface_name.rstrip(' \t\r\n\0')
             fwglobals.g.cache.dev_id_to_vpp_if_name[pci_addr] = vpp_if_name
             fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_if_name] = pci_addr
+
+    if is_loopback_interface(dev_id=dev_id):
+        vpp_if_name = f'loop{fwglobals.g.DEVICE_LOGICAL_INTERFACE}'
+        fwglobals.g.cache.dev_id_to_vpp_if_name[dev_id] = vpp_if_name
+        fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_if_name] = dev_id
 
     if dev_id:
         vpp_if_name = fwglobals.g.cache.dev_id_to_vpp_if_name.get(dev_id)
@@ -4217,6 +4222,14 @@ class FwJsonEncoder(json.JSONEncoder):
         except:
             serialized = o.__dict__  # As a last resort, assume complex object
         return serialized
+
+def is_loopback_interface(dev_id=None, if_name=None):
+    '''Check if dev_id/if_name stands for Edge Loopback interface.
+    '''
+    if dev_id:
+        return 'loopback' in dev_id
+    else:
+        return if_name == f'loop{fwglobals.g.DEVICE_LOGICAL_INTERFACE}'
 
 def is_vlan_interface(dev_id=None, if_name=None):
     '''Check if dev_id/if_name stands for VLAN interface.
