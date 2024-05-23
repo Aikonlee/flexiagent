@@ -505,6 +505,7 @@ class FwAgent(FwObject):
 
         :return: True if message was received, False otherwise.
         """
+        received = None
         try:
             received = self.ws.recv(timeout=timeout)
             msg = json.loads(received) if received else None
@@ -537,7 +538,7 @@ class FwAgent(FwObject):
             if self.start_stop_router_seq:
                 self.start_stop_router_seq = None
                 self.ws.pop_logger()
-            return received
+        return received
 
 
     def connection_thread_func(self, ticks):
