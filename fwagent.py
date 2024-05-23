@@ -384,7 +384,7 @@ class FwAgent(FwObject):
     def connect_to_management(self):
         if not self.connection_thread:
             self.log.debug("connect_to_management: initiated")
-            self.connection_thread = fwthread.FwThread(target=self.connection_thread_func, name='Management Listener', log=self.log)
+            self.connection_thread = fwthread.FwThread(target=self.connection_thread_func, name='Management Connection', log=self.log)
             self.connection_thread.start()
         else:
             status = "connected" if self.ws.is_connected() else "in progress"
