@@ -28,8 +28,6 @@ import time
 import traceback
 import sys
 
-from urllib import parse as uparse
-
 import fwglobals
 import fwrecover_connection
 import fwutils
@@ -109,10 +107,11 @@ class FwWatchdogConnection(FwObject):
         self.router_cfg_changed   = None
 
     def watch(self):
-        signature = fwutils.get_device_config_signature()
-        if signature != self.router_cfg_signature:
-            self.router_cfg_signature = signature
-            self.router_cfg_changed   = time.time()
+        if fwglobals.g.cfg.WATCHDOG_ROUTER_CFG_WINDOW > 0:
+            signature = fwutils.get_device_config_signature()
+            if signature != self.router_cfg_signature:
+                self.router_cfg_signature = signature
+                self.router_cfg_changed   = time.time()
 
     def update_connection_status(self, connected):
 
@@ -123,14 +122,11 @@ class FwWatchdogConnection(FwObject):
         fwglobals.g.db.put('watchdog/connection/reconnect_failures', self.reconnect_failures)
 
         if self.recovery.is_idle():
-            if self.reconnect_failures >= 2:  # Ignore the first failure - give it one more chance
-                # Check internet. If it is OK, recovery will not help, flexiManage is down probably.
-                parsed_url = uparse.urlparse(fwglobals.g.cfg.MANAGEMENT_URL)
-                location   = parsed_url.netloc.split(':')[0]  # get rid of port if exists
-                if fwutils.check_internet(fwglobals.g.cfg.WAN_MONITOR_SERVERS, location):
-                    self.log.debug("network looks OK, check routes and flexiManage availability")
-                    return
-                self.recovery.start()
+            if self.reconnect_failures < 2:
+                return      # Ignore the first failure - give it one more chance
+            if fwglobals.g.wan_monitor.get_alive_routes():
+                return      # If WAN Monitor has at least one not dead WAN interface, don't recover
+            self.recovery.start()
         else:
             self.recovery.update_connection_status(connected)
 
@@ -141,30 +137,38 @@ class FwWatchdog():
     """
     def __init__(self):
         self.thread_watchdog = None
+        self.thread_deadlock = None  # Use separate thread for the Deadlock watchdog to ensure no locks
         self.watchdogs = [
-            FwWatchdogDeadlock(),
             FwWatchdogConnection(),
         ]
-        self.connection_watchdog = self.watchdogs[1]
+        self.connection_watchdog = self.watchdogs[0]
+        self.deadlock_watchdog   = FwWatchdogDeadlock()
+
 
     def start(self):
+        if not self.thread_deadlock:
+            self.thread_deadlock = threading.Thread(target=self._watchdog, name='FwWatchdogDeadlock', args=([self.deadlock_watchdog]))
+            self.thread_deadlock.start()
         if not self.thread_watchdog:
-            self.thread_watchdog = threading.Thread(target=self._watchdog, name='FwWatchdog')
+            self.thread_watchdog = threading.Thread(target=self._watchdog, name='FwWatchdog', args=([self.watchdogs]))
             self.thread_watchdog.start()
 
     def stop(self):
         if self.thread_watchdog:
             self.thread_watchdog.join()
             self.thread_watchdog = None
+        if self.thread_deadlock:
+            self.thread_deadlock.join()
+            self.thread_deadlock = None
 
     def update_connection_status(self, connected):
         if self.thread_watchdog:   # ensure the watchdog was started
             self.connection_watchdog.update_connection_status(connected)
 
-    def _watchdog(self):
+    def _watchdog(self, watchdogs):
         seconds = 0
         while fwglobals.g.router_threads.teardown:
-            for wd in self.watchdogs:
+            for wd in watchdogs:
                 try:
                     wd.watch(seconds)
                 except Exception as e:

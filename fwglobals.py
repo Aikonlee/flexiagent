@@ -202,7 +202,7 @@ class Fwglobals(FwObject):
             DEFAULT_WAN_MONITOR_SERVERS = ['1.1.1.1','8.8.8.8']
             DEFAULT_WAN_MONITOR_PROBE_TIMEOUT = 1000  # msec
             DEFAULT_DAEMON_SOCKET_NAME  = "127.0.0.1:9090"  # Used for RPC to daemon
-            DEFAULT_WATCHDOG_CFG_CHANGE_WINDOW = 180  # If change was in last 180, VPP will be stopped
+            DEFAULT_WATCHDOG_ROUTER_CFG_WINDOW = 180  # If change was in last 180, VPP will be stopped
             try:
                 with open(filename, 'r') as conf_file:
                     conf = yaml.load(conf_file, Loader=yaml.SafeLoader)
@@ -216,7 +216,7 @@ class Fwglobals(FwObject):
                 self.WAN_MONITOR_SERVERS               = agent_conf.get('monitor_wan',{}).get('servers', DEFAULT_WAN_MONITOR_SERVERS)
                 self.WAN_MONITOR_PROBE_TIMEOUT         = agent_conf.get('monitor_wan',{}).get('probe_timeout', DEFAULT_WAN_MONITOR_PROBE_TIMEOUT)
                 self.DAEMON_SOCKET_NAME  = agent_conf.get('daemon_socket',  DEFAULT_DAEMON_SOCKET_NAME)
-                self.WATCHDOG_CFG_CHANGE_WINDOW        = agent_conf.get('watchdog',{}).get('connection',{}).get('router_cfg_change_window',  DEFAULT_WATCHDOG_CFG_CHANGE_WINDOW)
+                self.WATCHDOG_ROUTER_CFG_WINDOW        = agent_conf.get('watchdog',{}).get('connection',{}).get('router_cfg_window',  DEFAULT_WATCHDOG_ROUTER_CFG_WINDOW)
                 # Check if config has a valid logical device interface input
                 try:
                     device_ip = agent_conf.get('logical_interface_ip')
@@ -403,7 +403,7 @@ class Fwglobals(FwObject):
         self.is_gcp_vm                     = fwutils.detect_gcp_vm()
         self.default_vxlan_port            = 4789
         self.DEADLOCK_PROBE_INTERVAL       = 5   # seconds, between snapshot-ing thread frames
-        self.DEADLOCK_THRESHOLD_PROBES     = 24  # number of probes before deadlock recovery is triggered
+        self.DEADLOCK_THRESHOLD_PROBES     = 60  # number of probes before deadlock recovery is triggered
 
         # Config limit for QoS scheduler memory usage (limits to 'x' % of configured VPP memory)
         self.QOS_SCHED_MAX_MEMORY_PERCENT = 5

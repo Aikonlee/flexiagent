@@ -41,7 +41,9 @@ import zlib
 
 import psutil
 import yaml
+
 from netaddr import IPAddress, IPNetwork
+from urllib import parse as uparse
 
 import fw_os_utils
 import fwglobals
@@ -4459,19 +4461,39 @@ def allocate_bridge_id(object_id, type, result_cache=None):
 
     return bridge_id
 
-def check_internet(addresses=['8.8.8.8'], url='manage.flexiwan.com'):
+def check_internet(addresses=None, url=None):
     '''Pings some public network and checks if DNS resolution works.
-    If all is right, returns True. Otherwise - False.
+
+    :param addresses: addresses to be pinged.
+                      If None, fwglobals.g.cfg.WAN_MONITOR_SERVERS will be used.
+                      To suppress ping check use empty list: addresses=[].
+    :param url: the FQDN to be used for resolution check.
+                      If None, fwglobals.g.cfg.MANAGEMENT_URL will be used.
+                      To suppress resolution check use empty string: url="".
+
+    :returns: True if both checkes succeeded, False otherwise.
     '''
+    if addresses is None:
+        addresses = fwglobals.g.cfg.WAN_MONITOR_SERVERS
+
+    if url is None:
+        parsed_url = uparse.urlparse(fwglobals.g.cfg.MANAGEMENT_URL)
+        url = parsed_url.netloc.split(':')[0]  # get rid of port if exists
+
     ping_ok = True
-    for ip in addresses:
-        ping_ok, _ = fwutils.exec(f"ping -c 1 {ip} > /dev/null")
-        if ping_ok:
-            break
-    nslookup_ok, _ = fwutils.exec(f"nslookup {url} > /dev/null")
+    if addresses:
+        for ip in addresses:
+            ping_ok, _ = fwutils.exec(f"ping -c 1 {ip} > /dev/null")
+            if ping_ok:
+                break
+
+    nslookup_ok = True
+    if url:
+        nslookup_ok, _ = fwutils.exec(f"nslookup {url} > /dev/null")
+
     internet_ok = ping_ok and nslookup_ok
     if internet_ok:
-        fwglobals.log.debug(f"check_internet: ping({ip}) and nslookup({url}) succeeded")
+        fwglobals.log.debug(f"check_internet: ping({addresses}) and nslookup({url}) succeeded")
     return internet_ok
 
 def get_kernel_interfaces():

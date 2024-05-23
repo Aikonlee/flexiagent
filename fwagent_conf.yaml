@@ -10,7 +10,7 @@ agent:
   daemon_socket: 127.0.0.1:9090         # default: 127.0.0.1:9090
   watchdog:
     connection:
-      router_cfg_change_window: 180     # default: 180 sec, if 0 - disabled
+      router_cfg_window: 180            # default: 180 sec, if 0 - disabled
 
 edgeui:
   enabled: true                         # default or omit: true

@@ -116,6 +116,18 @@ class FwWanMonitor(FwObject):
                     continue
                 self._check_connectivity(r, server)
 
+    def get_alive_routes(self):
+        '''Fetch dev_id-s of WAN interfaces that are monitored by the WAN Monitor object,
+        and that are alive, i.e. have internet connectivity, so the metric of routes through
+        these interfaces is less than 2B.
+        '''
+        alive  = []
+        routes = list(self.routes.values())  # get a snapshot to work on it without locks
+        for r in routes:
+            if r.ok and not r.stale and r.self.metric < fwglobals.g.WAN_FAILOVER_METRIC_WATERMARK:
+                alive.insert(r)
+        return alive
+
     def _get_server(self):
         if self.num_servers <= 0:
             return None
@@ -471,3 +483,4 @@ def get_wan_failover_metric(dev_id, metric):
     if not route or route.ok or metric >= fwglobals.g.WAN_FAILOVER_METRIC_WATERMARK:
         return metric
     return (metric + fwglobals.g.WAN_FAILOVER_METRIC_WATERMARK)
+r.

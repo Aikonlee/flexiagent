@@ -35,6 +35,7 @@ class FwRecoveryState(enum.Enum):
     IDLE        = 1
     IN_PROGRESS = 2
     FAILED      = 3
+    DISABLED    = 4
 
 class _RecoverAbstract(FwObject):
     def __init__(self, recover):
@@ -42,7 +43,7 @@ class _RecoverAbstract(FwObject):
         self.state              = FwRecoveryState.IDLE
         self.reconnect_failures = 0
         self.recover            = recover
-        self._restore() # initialize params even if they are restored to shut-up the pylint
+        self._restore()
 
     def __str__(self):
         return self.name
@@ -84,11 +85,24 @@ class _RecoverRouterConfiguration(_RecoverAbstract):
             return
 
         elapsed = time.time() - self.recover.router_cfg_changed
-        if elapsed > fwglobals.g.cfg.WATCHDOG_CFG_CHANGE_WINDOW:
+        if elapsed > fwglobals.g.cfg.WATCHDOG_ROUTER_CFG_WINDOW and \
+           fwglobals.g.cfg.WATCHDOG_ROUTER_CFG_WINDOW > 0:
             return # probably configuration change is not related to disconnection
 
         if not fwglobals.g.router_api.state_is_started():
             self.log.debug("VPP does not run")
+            return
+
+        # In contradiction to other types of recovery cases, there is no need
+        # to check internet reachability, as there are good chances user screwed up
+        # vRouter configuration - by improper policies, bad static routes, etc.
+        # And if user don't want us to stop VPP, so the bad configuration will persist,
+        # other types of recovery will not help. To prevent agent to run other types of
+        # recovery we mark this recovery as 'disabled' and we will check this flag
+        # while picking up next recovery type.
+        #
+        if fwglobals.g.cfg.WATCHDOG_ROUTER_CFG_WINDOW == 0:   # '0' means 'disabled by user'
+            self._change_state(FwRecoveryState.DISABLED)
             return
 
         _RecoverAbstract.start(self)
@@ -104,6 +118,10 @@ class _RecoverNetplan(_RecoverAbstract):
         if fwglobals.g.router_api.state_is_started():
             self.log.debug("VPP runs, can't recover")
             return
+        if fwutils.check_internet():  # if internet is reachable, there is nothing to recover
+            self.log.debug("network is OK, flexiManage either down or not reachable due to routes")
+            return
+
         _RecoverAbstract.start(self)
 
         if fwglobals.g.cfg.debug['agent']['features']['autosense']['enabled']:
@@ -119,6 +137,9 @@ class _RecoverAutosense(_RecoverAbstract):
         if fwglobals.g.router_api.state_is_started():
             self.log.debug("VPP runs, can't recover")
             return
+        if fwutils.check_internet():  # if internet is reachable, there is nothing to recover
+            self.log.debug("network is OK, flexiManage either down or not reachable due to routes")
+            return
         _RecoverAbstract.start(self)
         fwutils.exec("fwautosense -q --factory", logger=self.log)
 
@@ -126,12 +147,22 @@ class _RecoverReboot(_RecoverAbstract):
     '''Reboots the device, hoping that will fix the connection problem.
     '''
     def start(self):
+        if fwutils.check_internet():  # if internet is reachable, there is nothing to recover
+            self.log.debug("network is OK, flexiManage either down or not reachable due to routes")
+            return
         _RecoverAbstract.start(self)
         fwutils.exec("reboot now")
 
 
 class FwRecoverConnection(FwObject):
-
+    '''Encapsulates and manages various types of recovery that run when connection of agent
+    to flexiManage is disconnected. For example, if netplan was broken at some stage,
+    tries to use recovery netplan yaml.
+    When all types of recovery were tried and all of them failed to recover the connection,
+    the FwRecoverConnection moves to the FAILED state. Otherwise - to the IDLE state.
+    Can be restarted by calling 'start()' method. Calling 'start()' moves the object
+    to the IN_PROGRESS state.
+    '''
     def __init__(self):
         FwObject.__init__(self)
         self.state           = FwRecoveryState.IDLE
@@ -179,7 +210,7 @@ class FwRecoverConnection(FwObject):
         return (self.state == FwRecoveryState.IDLE)
 
     def start(self):
-        self.log.debug(f"start recovery")
+        self.log.debug("start recovery")
         if self.active_recovery:
             self.active_recovery.stop(recovered=False)
             self.active_recovery = None
@@ -188,7 +219,24 @@ class FwRecoverConnection(FwObject):
             if recovery.state == FwRecoveryState.IN_PROGRESS:
                 self.active_recovery = recovery
                 break
-            self.log.debug(f"skip {recovery}")
+            if recovery.state == FwRecoveryState.DISABLED and \
+               isinstance(recovery, _RecoverRouterConfiguration):
+                # Take a special care of the case, where Recovery of bad Router Configuration
+                # would run (and would stop VPP in order to try to recover),
+                # but it was disabled by user. In this case we should stop trials to recover
+                # connection by any type of recovery, as any type of recovery assumes change
+                # of device configuration, either vRouter configuration or Linux configuration.
+                # The latest has no impact when VPP runs, and the former should be not modified,
+                # as any modification will cause out of sync between vRouter configuration
+                # stored on device and vRouter configuration stored on flexiManage.
+                # This is forbidden state and flexiManage will try to fix it (using 'sync-device'
+                # request). Therefore, we are going to stop whole recovery process.
+                #
+                self.log.debug(f"disabling recovery was encountered: {recovery} -> stop recovering")
+                break
+            else:
+                self.log.debug(f"skip {recovery}")
+
         new_state = FwRecoveryState.IN_PROGRESS if self.active_recovery else FwRecoveryState.FAILED
         self._change_state(new_state)
 
