@@ -82,6 +82,8 @@ class FwDhcpServer(FwObject):
             }
         }
 
+        self.load_config_from_file()
+
     def __enter__(self):
         return self
 
