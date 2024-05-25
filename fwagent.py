@@ -1015,8 +1015,8 @@ class FwagentDaemon(FwObject):
         self.log.debug(f"{log_prefix}: started")
 
 
-    def stop_agent(self, stop_router=True, stop_applications=True, destroy_agent=False):
-        log_prefix = f"stop_agent(stop_router={stop_router},start_applications={stop_applications})"
+    def stop_agent(self, stop_router=False, stop_applications=False, destroy_agent=False):
+        log_prefix = f"stop_agent(stop_router={stop_router},stop_applications={stop_applications})"
         if not self.agent:
             self.log.debug(f"{log_prefix}: no agent to stop")
             return
