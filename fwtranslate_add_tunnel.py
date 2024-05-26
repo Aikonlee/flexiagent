@@ -1813,13 +1813,17 @@ def add_tunnel(params):
 
     if 'peer' in params:
         _add_peer(cmd_list, params, loop0_cache_key, bridge0_cache_key)
-        loop0_ip  = params['peer']['addr']
-        routing = params['peer'].get('routing')
-        ospf_cost = params['peer'].get('ospf-cost')
-        ospf_area = params['peer'].get('ospf-area', '0.0.0.0')
+        loop0_ip         = params['peer']['addr']
+        routing          = params['peer'].get('routing')
+        ospf_cost        = params['peer'].get('ospf-cost')
+        ospf_area        = params['peer'].get('ospf-area', '0.0.0.0')
+        ospf_hello_timer = params['peer'].get('ospf-hello-timer')
+        ospf_dead_timer  = params['peer'].get('ospf-dead-timer')
     else:
         routing                 = params['loopback-iface'].get('routing')
         ospf_cost               = params['loopback-iface'].get('ospf-cost')
+        ospf_hello_timer        = params['loopback-iface'].get('ospf-hello-timer')
+        ospf_dead_timer         = params['loopback-iface'].get('ospf-dead-timer')
         ospf_area               = params['loopback-iface'].get('ospf-area', '0.0.0.0')
         encryption_mode         = params.get("encryption-mode", "psk")
         loop0_ip                = params['loopback-iface']['addr']
@@ -1883,6 +1887,12 @@ def add_tunnel(params):
         if ospf_cost :
             ospf_if_commands_cmd.append(f"ip ospf cost {ospf_cost}")
             ospf_if_commands_revert.append('no ip ospf cost')
+        if ospf_hello_timer:
+            ospf_if_commands_cmd.append(f"ip ospf hello-interval {ospf_hello_timer}")
+            ospf_if_commands_revert.append(f"no ip ospf hello-interval {ospf_hello_timer}")
+        if ospf_dead_timer:
+            ospf_if_commands_cmd.append(f"ip ospf dead-interval {ospf_dead_timer}")
+            ospf_if_commands_revert.append(f"no ip ospf dead-interval {ospf_dead_timer}")
 
         cmd = {}
         cmd['cmd'] = {}
