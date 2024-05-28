@@ -276,7 +276,7 @@ class FwDhcpServer(FwObject):
 
         # remove current config for the subnet if exists
         for subnet in list(self.config['Dhcp4']['subnet4']):
-            if subnet['subnet'] == f'{network}/{prefixlen}':
+            if IPNetwork(subnet['subnet']) in address:
                 self.config['Dhcp4']['subnet4'].remove(subnet)
 
         subnet_config = {
@@ -315,11 +315,9 @@ class FwDhcpServer(FwObject):
             return (True, f"{dev_id} was not found")
 
         address = IPNetwork(interfaces[0]['addr'])
-        network = str(address.network)
-        prefixlen = str(address.prefixlen)
 
         for subnet in list(self.config['Dhcp4']['subnet4']):
-            if subnet['subnet'] == f'{network}/{prefixlen}':
+            if IPNetwork(subnet['subnet']) in address:
                 self.config['Dhcp4']['subnet4'].remove(subnet)
                 break
 
