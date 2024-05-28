@@ -32,10 +32,13 @@ import warnings
 
 warnings.filterwarnings(action="ignore", message="ignoring.*/sys/class/hwmon/hwmon", category=RuntimeWarning, module=".*psutil")
 import copy
+import csv
 import math
 import time
 import os
 import psutil
+import re
+import subprocess
 import sys
 import yaml
 
@@ -85,6 +88,7 @@ class FwStatistics(FwObject):
             'alerts':               {},
             'alerts_hash':          '',
             'wan_monitoring':       {},
+            'dhcp':                 {},
         }
 
     def __enter__(self):
@@ -156,6 +160,34 @@ class FwStatistics(FwObject):
 
         return states
 
+    def _get_dhcp_status(self):
+        leases = []
+
+        if not os.path.exists(fwglobals.g.KEA_DHCP_LEASE_DB_FILE):
+            return { 'leases': leases }
+
+        with open(fwglobals.g.KEA_DHCP_LEASE_DB_FILE) as csv_file:
+            rows = csv.DictReader(csv_file)
+            latest_leases = {} #"rows" might contain multiple entries for same mac address. Only the latest is the updated
+            for row in rows:
+                mac = row.get('hwaddr', '')
+                latest_leases[mac] = {
+                    'address':          row.get('address', ''),
+                    'hwaddr':           mac,
+                    'client_id':        row.get('client_id', ''),
+                    'valid_lifetime':   row.get('valid_lifetime', ''),
+                    'expire':           row.get('expire', ''),
+                    'subnet_id':        row.get('subnet_id', ''),
+                    'fqdn_fwd':         row.get('fqdn_fwd', ''),
+                    'fqdn_rev':         row.get('fqdn_rev', ''),
+                    'hostname':         row.get('hostname', ''),
+                    'state':            row.get('state', ''),
+                    'user_context':     row.get('user_context'),
+                }
+            leases += list(latest_leases.values())
+
+        return { 'leases': leases }
+
     def _update_stats(self, renew_lte_wifi_stats=True, add_bgp_stats=False):
         """Update statistics dictionary using values retrieved from VPP interfaces.
 
@@ -223,6 +255,7 @@ class FwStatistics(FwObject):
                     self.stats['period'] = self.stats['time'] - prev_stats['time']
                     self.stats['running'] = True if fw_os_utils.vpp_does_run() else False
                     self.stats['vrrp'] = self._get_vrrp_status()
+                    self.stats['dhcp'] = self._get_dhcp_status()
 
         if renew_lte_wifi_stats:
             self.stats['lte_stats'] = fwglobals.g.modems.get_stats()
@@ -256,6 +289,7 @@ class FwStatistics(FwObject):
                 'alerts': fwglobals.g.notifications.calculate_alerts(stats['tunnel_stats'], system_health),
                 'alerts_hash': fwglobals.g.notifications.get_alerts_hash(),
                 'wan_monitoring': fwglobals.g.wan_monitor.get_stats(),
+                'dhcp': stats['dhcp'],
             })
 
     def _get_system_health(self):
@@ -335,7 +369,8 @@ class FwStatistics(FwObject):
                 'reconfig': reconfig,
                 'alerts': fwglobals.g.notifications.alerts,
                 'alerts_hash': fwglobals.g.notifications.get_alerts_hash(),
-                'wan_monitoring': fwglobals.g.wan_monitor.get_stats()
+                'wan_monitoring': fwglobals.g.wan_monitor.get_stats(),
+                'dhcp': {},
             }
             res_update_list.append(info)
         else:

@@ -786,6 +786,7 @@ class FwLinuxModem(FwObject):
 
             lte_driver = self.driver
             if lte_driver == 'cdc_mbim':
+                log.debug(f'Modem is already in MBIM mode')
                 return
 
             log.debug(f'Modem Vendor: {self.vendor}. Modem Model: {self.model}')
