@@ -1471,7 +1471,8 @@ if __name__ == '__main__':
             stop_applications=(not args.dont_stop_applications)),
         'start': lambda args: start(start_router=args.start_router, start_applications=args.start_applications),
         'daemon': lambda args: daemon(debug_conf_filename=args.debug_conf_filename),
-        'simulate': lambda args: loadsimulator.simulate(count=int(args.count)),
+        'simulate': lambda args: loadsimulator.simulate(count=int(args.count) if args.count is not None else 1,
+                                                        reconnect=args.reconnect),
         'dump': lambda args: dump(filename=args.filename, path=args.path, clean_log=args.clean_log, full=args.full),
         'show': lambda args: show(
             agent=args.agent,
@@ -1526,6 +1527,8 @@ if __name__ == '__main__':
     parser_simulate = subparsers.add_parser('simulate', help='register and connect many fake devices with flexiManage')
     parser_simulate.add_argument('-c', '--count', dest='count',
                         help="How many devices to simulate")
+    parser_simulate.add_argument('-r', '--reconnect', dest='reconnect', nargs='?', const=True,
+                        help="reconnect to simulated devices")
 
     parser_show = subparsers.add_parser('show', help='Prints various information to stdout')
     parser_show.add_argument('--agent', choices=['version', 'cache', 'threads'],

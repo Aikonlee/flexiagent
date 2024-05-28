@@ -31,6 +31,7 @@ import fwagent
 
 from fwstats import UPDATE_LIST_MAX_SIZE
 from fwobject import FwObject
+from fwsqlitedict import FwSqliteDict
 
 class LoadSimulator(FwObject):
     """This is a load simulator class.
@@ -48,6 +49,7 @@ class LoadSimulator(FwObject):
         self.interface_wan = '0000:00:03.00'
         self.interface_lan = '0000:00:08.00'
         self.thread_statistics = None
+        self.db = FwSqliteDict(fwglobals.g.DATA_PATH + '.simulate_device_info.sqlite')
 
         signal.signal(signal.SIGTERM, self._signal_handler)
         signal.signal(signal.SIGINT,  self._signal_handler)
@@ -74,7 +76,7 @@ class LoadSimulator(FwObject):
 
 
 
-    def start(self, count):
+    def start(self, count, reconnect=None):
         """Starts the simulation.
 
         :param count: number of the simulated devices.
@@ -83,45 +85,62 @@ class LoadSimulator(FwObject):
         # All the rest of simulated agents should be not initialized but created.
         #
         agent = fwglobals.g.create_agent()
-
         self.started = True
-        for id in range(count):
+        if reconnect:
+            devices_info = self.db.fetch('devices_info', [])
+            if not devices_info:
+                self.log.error("No simulate devices are registered to reconnect")
+                return
 
-            simulated_agent = agent if id==0 else None
-            machine_id      = str(uuid.uuid1())
+            for device_info in devices_info:
+                    t = threading.Thread(
+                            target=self.device_thread,
+                            name='Simulate Device Thread',
+                            args=(None, device_info['machine_id'], device_info['device_token'], True))
+                    self.simulate_threads.append(t)
+                    t.start()
+        else:
+            for id in range(count):
+                simulated_agent = agent if id == 0 else None
+                machine_id = str(uuid.uuid1())
 
-            t = threading.Thread(
-                        target=self.device_thread,
-                        name='Simulate Device Thread ' + str(id),
-                        args=(simulated_agent, id, machine_id, ))
-            self.simulate_threads.append(t)
-            t.start()
+                t = threading.Thread(
+                            target=self.device_thread,
+                            name='Simulate Device Thread ' + str(id),
+                            args=(simulated_agent, machine_id, "", False))
+                self.simulate_threads.append(t)
+                t.start()
+                time.sleep(1)
 
         while self.started:
             time.sleep(1)
 
 
-    def device_thread(self, simulated_agent, id, machine_id):
+    def device_thread(self, simulated_agent, machine_id, device_token, is_reconnect):
         """Simulates device - constructs agent, if not provided yet and runs register & connect loop.
         """
         agent = simulated_agent if simulated_agent else fwagent.FwAgent(handle_signals=False)
-
         self.simulate_agents.append(agent)
 
-        registered, _, device_token = agent.register(machine_id)
-        while not registered:
-            retry_sec = random.randint(fwglobals.g.RETRY_INTERVAL_MIN, fwglobals.g.RETRY_INTERVAL_MAX)
-            self.log.info(f"agent {id}: retry registration in {retry_sec} seconds")
-            time.sleep(retry_sec)
-            if not self.started:
-                return
+        if not is_reconnect:
             registered, _, device_token = agent.register(machine_id)
+            while not registered:
+                retry_sec = random.randint(fwglobals.g.RETRY_INTERVAL_MIN, fwglobals.g.RETRY_INTERVAL_MAX)
+                self.log.info(f"agent {machine_id}: retry registration in {retry_sec} seconds")
+                time.sleep(retry_sec)
+                if not self.started:
+                    return
+                registered, _, device_token = agent.register(machine_id)
 
-        self.log.info(f"agent {id}: registered")
+            self.log.info(f"agent {machine_id}: registered")
+            # Update device information in the database
+            device_info_list = self.db.fetch('devices_info', [])
+            device_info_list.append({"machine_id": machine_id, "device_token": device_token})
+            self.db.put('devices_info', device_info_list)
 
         while not agent.connect(machine_id, device_token)[0] and self.started:
             retry_sec = random.randint(fwglobals.g.RETRY_INTERVAL_MIN, fwglobals.g.RETRY_INTERVAL_MAX)
-            self.log.info(f"agent {id}: retry connection in {retry_sec} seconds")
+            self.log.info(f"agent {machine_id}: retry connection in {retry_sec} seconds")
             time.sleep(retry_sec)
 
         while agent.ws.is_connected():
@@ -189,8 +208,8 @@ class LoadSimulator(FwObject):
             'utc': time.time()
         })
 
-def simulate(count=1):
+def simulate(count, reconnect):
     fwglobals.g.loadsimulator = LoadSimulator()
-    fwglobals.g.loadsimulator.start(count)
+    fwglobals.g.loadsimulator.start(count, reconnect)
     # Press CTRL-C to stop the simulation
 
