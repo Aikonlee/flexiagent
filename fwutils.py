@@ -175,7 +175,8 @@ def get_linux_distro():
         cmd = 'lsb_release -rscs'
         distro = subprocess.check_output(cmd, shell=True).decode().strip().split('\n')
         return (str(distro[0]), str(distro[1]))
-    except:
+    except Exception as e:
+        fwglobals.log.excep(f'get_linux_distro: {e}')
         return ('','')
 
 def get_vpp_tap_interface_mac_addr(dev_id):
