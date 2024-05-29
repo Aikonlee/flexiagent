@@ -3850,6 +3850,11 @@ def map_keys_to_acl_ids(keys, cmd_cache):
         out_keys.append(cmd_cache[key])
     return out_keys
 
+def build_tunnel_tum_by_loopback_ip(loopback_ip):
+    split_ip = loopback_ip.split('.')
+    l = int(split_ip[2])
+    h = int(split_ip[3])
+    return (l * 127) + (h / 2 - 1)
 
 def build_timestamped_filename(filename, ext='', separator='_'):
     '''Incorporates date and time into the filename in format "%Y%M%d_%H%M%S".

@@ -84,6 +84,7 @@ class FwRouterCfg(FwCfgDatabase):
                 'add-qos-policy',
                 'add-vrrp-group',
                 'add-routing-general',
+                'add-link-monitor',
             ]
 
         return FwCfgDatabase.dump(self, types, escape, full, keys)
@@ -116,6 +117,7 @@ class FwRouterCfg(FwCfgDatabase):
             'add-qos-policy':       "============= QOS POLICY =============",
             'add-vrrp-group':       "============= VRRP =============",
             'add-routing-general':  "============= ROUTING CONFIG =============",
+            'add-link-monitor':     "============= LINK MONITORS =============",
         }
 
         cfg = self.dump(types=types, escape=escape, full=full, keys=True)
@@ -179,7 +181,7 @@ class FwRouterCfg(FwCfgDatabase):
             if r.get('condition'):
                 # metric can be changed by WAN Monitoring
                 metric = get_linux_route_metric(r['addr'], r['via'], 'static')
-                
+
                 result.append(FwConditionalRoute(
                                 r['condition'],
                                 r['addr'],
@@ -199,7 +201,7 @@ class FwRouterCfg(FwCfgDatabase):
         tunnels = self.get_requests('add-tunnel')
         if not routing and not remote_loopback_ip:
             return tunnels
-        
+
         result = []
         for tunnel in tunnels:
             loopback_ifc = tunnel.get('loopback-iface', {})
@@ -267,6 +269,19 @@ class FwRouterCfg(FwCfgDatabase):
         if 'add-lan-nat-policy' in self:
             return self['add-lan-nat-policy']['params']
         return None
+
+    def get_link_monitor(self, dev_id=None, tunnel_num=None):
+        link_monitors = self.get_requests('add-link-monitor')
+        if not dev_id and not tunnel_num:
+            return link_monitors
+        result = []
+        for link_monitor in link_monitors:
+            if dev_id and dev_id != params['object']['devId']:
+                continue
+            elif tunnel_num and and tunnel_num != params['object']['tunnelId']::
+                continue
+            result.append(params)
+        return result
 
     def get_sync_list(self, requests):
         """Intersects requests provided within 'requests' argument against

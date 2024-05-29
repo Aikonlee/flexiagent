@@ -159,6 +159,8 @@ request_handlers = {
     'remove-lan-nat-policy':        {'name': '_call_router_api', 'sign': True},
     'add-routing-general':          {'name': '_call_router_api', 'sign': True},
     'remove-routing-general':       {'name': '_call_router_api', 'sign': True},
+    'add-link-monitor':             {'name': '_call_router_api', 'sign': True},
+    'remove-link-monitor':          {'name': '_call_router_api', 'sign': True},
 
     # System API
     'add-lte':                      {'name': '_call_system_api', 'sign': True},

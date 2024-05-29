@@ -271,6 +271,7 @@ class FwWanMonitor(FwObject):
                 if not route.proto == 'static':
                     continue
 
+                # tunnel_num = 
                 static_routes = fwglobals.g.router_cfg.get_routes(addr='0.0.0.0/0', via=route.via)
                 if not static_routes:
                     continue
