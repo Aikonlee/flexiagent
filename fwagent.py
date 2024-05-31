@@ -1075,7 +1075,8 @@ class FwagentDaemon(FwObject):
         """
         seconds = 0
         while not self.exiting:
-            if seconds % fwglobals.g.DEADLOCK_PROBE_INTERVAL == 0:
+            if fwglobals.g.cfg.WATCHDOG_DEADLOCK_ENABLED and \
+               seconds % fwglobals.g.DEADLOCK_PROBE_INTERVAL == 0:
                 self._watchdog_deadlock()
             seconds += 1
             time.sleep(1)   # Check self.active_main_loop every second to detect Ctrl-C ASAP
