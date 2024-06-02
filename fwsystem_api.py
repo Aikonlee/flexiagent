@@ -41,6 +41,8 @@ fwsystem_translators = {
     'add-link-monitor':            {'module': __import__('fwtranslate_add_link_monitor'), 'api':'add_link_monitor'},
     'modify-link-monitor':         {'module': __import__('fwtranslate_add_link_monitor'), 'api':'modify_link_monitor', 'supported_params':'modify_link_monitor_supported_params'},
     'remove-link-monitor':         {'module': __import__('fwtranslate_revert'),           'api':'revert'},
+    'add-pppoe-config':                 {'module': __import__('fwtranslate_add_pppoe_config'),    'api':'add_pppoe_config'},
+    'remove-pppoe-config':              {'module': __import__('fwtranslate_revert'),    'api':'revert'},
 }
 
 class FWSYSTEM_API(FwCfgRequestHandler):

@@ -109,11 +109,6 @@ fwrouter_translators = {
     'add-lan-nat-policy':       {'module': __import__('fwtranslate_add_lan_nat_policy'), 'api':'add_lan_nat_policy'},
     'remove-lan-nat-policy':    {'module': __import__('fwtranslate_revert'),   'api':'revert'},
 
-    'add-pppoe-config':         {'module': __import__('fwtranslate_add_pppoe_config'), 'api':'add_pppoe_config'},
-    'remove-pppoe-config':      {'module': __import__('fwtranslate_revert'),           'api':'revert'},
-    'modify-pppoe-config':      {'module': __import__('fwtranslate_add_pppoe_config'), 'api':'modify_pppoe_config',
-                                    'supported_params': 'modify_pppoe_config_supported_params'
-                                },
 }
 
 class FwRouterState(enum.Enum):
