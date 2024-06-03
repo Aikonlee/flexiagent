@@ -22,10 +22,8 @@
 
 import datetime
 import json
-import filecmp
 import os
 import psutil
-import pytest
 import re
 import subprocess
 import sys
@@ -50,6 +48,7 @@ class TestFwagent:
     def __init__(self):
         self.fwagent_py = 'python3 ' + os.path.join(CODE_ROOT, 'fwagent.py')
         self.fwkill_py  = 'python3 ' + os.path.join(CODE_ROOT, 'tools', 'common', 'fwkill.py')
+        self.template   = fwutils.get_template_data_by_hw(template_path)
         self.set_log_start_marker()
 
     def __enter__(self):
@@ -216,6 +215,42 @@ class TestFwagent:
 
         return (True, ret)
 
+    def inject_requests(self, requests):
+        '''Wrapper for the 'fwagent cli --api inject_request "json_requests=...' call.
+
+        :param requests: string formatted as a JSON that contains one or more router configuration request.
+                         Examples:
+                           '{"message": "get-device-stats"}'
+                           '[ {"message": "get-device-stats"}, {"message": "get-device-info"} ]'
+                         If you watn to get reply for multiple requests, use aggregated request:
+                           '{"message": "aggregated", "params": { "requests": [ ... ] } }'
+
+        :returns: reply returned by agent inject_request() function.
+        '''
+        requests_str = json.dumps(requests).replace("\"", "\\\"")
+
+        cmd = f'{self.fwagent_py} cli --api inject_requests "json_requests={requests_str}"'
+        out = subprocess.check_output(cmd, shell=True).decode().strip()
+
+        # deserialize reply: ".... return-value-start <reply> return-value-end" -> reply
+        try:
+            m = re.search('return-value-start (.*) return-value-end', out)
+            reply = json.loads(m.group(1))
+        except Exception as e:
+            reply = { 'ok': 0, 'error': str(e) }
+        return reply
+
+    def get_template_parameter(self, name):
+        '''Fetches parameter from the fwtemplates.yaml file by name.
+
+        :param name: path to parameter in format "__INTERFACE_<num>__<parameter name>.
+                     For example, "__INTERFACE_1__gateway".
+
+        :returns: parameter value, e.g. "10.0.0.10"
+        '''
+        m = re.search('(__.*__)(.*)', name)
+        interface, parameter = m.group(1), m.group(2)
+        return self.template[interface][parameter]
 
     def show(self, args):
         cmd = '%s show %s' % (self.fwagent_py, args)

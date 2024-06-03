@@ -56,6 +56,26 @@ class FwWatchdogDeadlock(FwObject):
                     prev_frame = snapshot.get(thd.name, {}).get('frame')
                     counter = 0 if curr_frame != prev_frame else counter + 1
 
+                    # If Message Handler thread is blocked because there is undergoing configuration
+                    # modification, which is being performed by one of monitoring threads,
+                    # e.g. start-router initiated by VPP watchdog, we reset probe counter to prevent
+                    # false alarm. The latest might happen if undergoing configuration is so heavy,
+                    # that it takes more time then the deadlock detection threshold.
+                    # In this case the backtrace looks like:
+                    #     "frame": [
+                    #       "  File \"/usr/lib/python3.8/threading.py\", line 890, in _bootstrap\n                                  self._bootstrap_inner()\n",
+                    #       "  File \"/usr/lib/python3.8/threading.py\", line 932, in _bootstrap_inner\n                            self.run()\n",
+                    #       "  File \"/usr/share/flexiwan/agent/fwthread.py\", line 89, in run\n                                    self._thread_func(self._args, self._kwargs)\n",
+                    #       "  File \"/usr/share/flexiwan/agent/fwthread.py\", line 75, in _thread_func\n                           self._call_user_func(ticks, args, kwargs)\n",
+                    #       "  File \"/usr/share/flexiwan/agent/fwthread.py\", line 60, in _call_user_func\n                        self.func(ticks, *args, **kwargs)\n",
+                    #       "  File \"/usr/share/flexiwan/agent/fwmessage_handler.py\", line 191, in thread_handle_messages_func\n  msg['reply'] = self._handle_received_request(msg['request'], msg['msg'])\n",
+                    #       "  File \"/usr/share/flexiwan/agent/fwmessage_handler.py\", line 239, in _handle_received_request\n     rt.request_cond_var.wait_for(rt.is_no_active_threads)\n",
+                    #       "  File \"/usr/lib/python3.8/threading.py\", line 337, in wait_for\n                                    self.wait(waittime)\n",
+                    #       "  File \"/usr/lib/python3.8/threading.py\", line 302, in wait\n                                        waiter.acquire()\n"
+                    #     ]
+                    if [s for s in curr_frame if re.search(r'rt\.request_cond_var.wait_for',s)]:
+                        counter = 0
+
                     fwglobals.g.cache.snapshots['threads'] = {}
                     fwglobals.g.cache.snapshots['threads'].update({
                         thd.name: {
@@ -146,7 +166,7 @@ class FwWatchdog():
 
 
     def start(self):
-        if not self.thread_deadlock:
+        if not self.thread_deadlock and fwglobals.g.cfg.WATCHDOG_DEADLOCK_ENABLED:
             self.thread_deadlock = threading.Thread(target=self._watchdog, name='FwWatchdogDeadlock', args=([self.deadlock_watchdog]))
             self.thread_deadlock.start()
         if not self.thread_watchdog:

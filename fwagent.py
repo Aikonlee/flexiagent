@@ -384,7 +384,7 @@ class FwAgent(FwObject):
     def connect_to_management(self):
         if not self.connection_thread:
             self.log.debug("connect_to_management: initiated")
-            self.connection_thread = fwthread.FwThread(target=self.connection_thread_func, name='Management Listener', log=self.log)
+            self.connection_thread = fwthread.FwThread(target=self.connection_thread_func, name='Management Connection', log=self.log)
             self.connection_thread.start()
         else:
             status = "connected" if self.ws.is_connected() else "in progress"
@@ -643,7 +643,15 @@ class FwAgent(FwObject):
         if not fw_os_utils.vpp_does_run():
             self.log.info("connect: router is not running, start it in flexiManage")
 
-    def inject_requests(self, filename, ignore_errors=False, json_requests=None):
+    def disconnect(self):
+        """Shutdowns the WebSocket connection.
+
+        :returns: None.
+        """
+        if self.ws:
+            self.ws.disconnect()
+
+    def inject_requests(self, filename=None, ignore_errors=False, json_requests=None):
         """Injects requests loaded from within 'file' JSON file,
         thus simulating receiving requests over network from the flexiManage.
         This function is used for Unit Testing.
@@ -653,7 +661,13 @@ class FwAgent(FwObject):
         :param ignore_errors: if False, failure to inject some of the loaded
                               requests will cause this function to return, so
                               rest of loaded requests will be not executed.
-        :returns: N/A.
+        :param json_requests: string with one request or with list of requests
+                              formatted as json. E.g.
+                                '[ {"message": "get-device-stats"}, {"message": "get-device-info"} ]'
+                              String format is exactly same as a content of 'filename'.
+                              The 'filename' is ignored, if 'json_requests' is provided.
+        :returns: reply if one request only was injected. 'None' otherwise.
+                  Note, to get reply for multiple requests you can inject aggregated request.
         """
         def _inject_single_request(request, seq=1, ignore_errors=False):
                 incoming_message = {
@@ -1004,8 +1018,8 @@ class FwagentDaemon(FwObject):
         self.log.debug(f"{log_prefix}: started")
 
 
-    def stop_agent(self, stop_router=True, stop_applications=True, destroy_agent=False):
-        log_prefix = f"stop_agent(stop_router={stop_router},start_applications={stop_applications})"
+    def stop_agent(self, stop_router=False, stop_applications=False, destroy_agent=False):
+        log_prefix = f"stop_agent(stop_router={stop_router},stop_applications={stop_applications})"
         if not self.agent:
             self.log.debug(f"{log_prefix}: no agent to stop")
             return
@@ -1468,9 +1482,9 @@ if __name__ == '__main__':
     parser_cli.add_argument('-c', '--clean', action='store_true',
                         help="clean request database on exit")
     parser_cli.add_argument('-i', '--api', dest='api', default=None, nargs='+',
-                        help="fwagent API to be invoked with space separated arguments, e.g. '--api inject_requests request.json'")
-                        # If arguments include spaces escape them with slash, e.g. "--api inject_requests my\ request.json"
-                        # or surround argument with single quotes, e.g. "--api inject_requests 'my request.json'"
+                        help="fwagent API to be invoked with space separated arguments, e.g. '--api inject_requests filename=request.json'")
+                        # If arguments include spaces escape them with slash, e.g. "--api inject_requests filename=my\ request.json"
+                        # or surround argument with single quotes, e.g. "--api inject_requests 'filename=my request.json'"
                         # Note we don't use circle brackets, e.g. "--api inject_requests(request.json)" to avoid bash confuse
     parser_dump = subparsers.add_parser('dump', help='Dump various system info into x.tar.gz file')
     parser_dump.add_argument('-f', '--file', dest='filename', default=None,

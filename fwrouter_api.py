@@ -589,8 +589,6 @@ class FWROUTER_API(FwCfgRequestHandler):
                 # but they don't exist when they are under dpdk control and replaced by vppsb interfaces.
                 # Hence, we fill the cache with the backup in the disk
                 fwnetplan.load_netplan_filenames(read_from_disk=vpp_runs)
-                # load DHCP server cache from the config file
-                fwglobals.g.dhcp_server.load_config_from_file()
             else:
                 fwglobals.g.dhcp_server.restore_config()
                 fwnetplan.restore_linux_netplan_files_created_by_vpp()
@@ -662,16 +660,6 @@ class FWROUTER_API(FwCfgRequestHandler):
             self.router_state = new_state
             self.log.debug(f"state_change: {old_state} -> {new_state}, reason: {reason}")
 
-        if reason and extended:
-            # convert reason and extended info to json
-            current_job_id = fwglobals.g.jobs.current_job_id
-            datetime_now = datetime.now()
-            reason = json.dumps({
-                "reason": reason,
-                "extended": extended,
-                "job_id": current_job_id,
-                "received_at": datetime_now.strftime('%b %d, %Y, %I:%M %p')
-            })
         # On failure record the failure reason into file and kill vpp.
         # The file is used to persist reboot and to update flexiManage of
         # the router state.
@@ -679,11 +667,27 @@ class FWROUTER_API(FwCfgRequestHandler):
         #
         if new_state == FwRouterState.FAILED:
             if not os.path.exists(fwglobals.g.ROUTER_STATE_FILE):
+                if reason and extended:
+                    # generate detailed reason information
+                    current_job_id = fwglobals.g.jobs.current_job_id
+                    datetime_now = datetime.now()
+                    reason = json.dumps({
+                        "reason": reason,
+                        "extended": extended,
+                        "job_id": current_job_id,
+                        "received_at": datetime_now.strftime('%b %d, %Y, %I:%M %p')
+                    })
+                if not fwutils.valid_message_string(reason):
+                    self.log.excep("state_change: not valid router failure reason string: '%s'" % reason)
+                    # regenerate detailed reason information, this time with validation error
+                    reason = json.dumps({
+                                    "reason": "Validation error",
+                                    "extended": "The error string has not allowed characters, please see the job for more details",
+                                    "job_id": current_job_id,
+                                    "received_at": datetime_now.strftime('%b %d, %Y, %I:%M %p')
+                                })
                 with open(fwglobals.g.ROUTER_STATE_FILE, 'w') as f:
-                    if fwutils.valid_message_string(reason):
-                        fwutils.file_write_and_flush(f, reason + '\n')
-                    else:
-                        self.log.excep("state_change: not valid router failure reason string: '%s'" % reason)
+                    fwutils.file_write_and_flush(f, reason + '\n')
             fwutils.stop_vpp()
         elif old_state == FwRouterState.FAILED:
             if os.path.exists(fwglobals.g.ROUTER_STATE_FILE):
@@ -855,11 +859,10 @@ class FWROUTER_API(FwCfgRequestHandler):
             FwCfgRequestHandler._call_simple(self, request, execute, filter)
 
         except Exception as e:
-            err_str = "FWROUTER_API::_call_simple: %s" % str(traceback.format_exc())
-            self.log.error(err_str)
+            self.log.error(f"FWROUTER_API::_call_simple {req}: {str(traceback.format_exc())}")
             if req == 'start-router':
-                self.state_change(FwRouterState.FAILED, 
-                    "failed to start router", 
+                self.state_change(FwRouterState.FAILED,
+                    "failed to start router",
                     str(e))
             raise e
 
