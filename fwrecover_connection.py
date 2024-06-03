@@ -22,6 +22,7 @@
 
 import enum
 import json
+import os
 import time
 
 import fwglobals
@@ -115,6 +116,9 @@ class _RecoverNetplan(_RecoverAbstract):
     the minimal possible interface configuration to provide access to internet.
     '''
     def start(self):
+        if not os.path.exists(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY):
+            self.log.debug(f"recovery yaml was found: {fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY}")
+            return
         if fwglobals.g.router_api.state_is_started():
             self.log.debug("VPP runs, can't recover")
             return

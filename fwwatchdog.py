@@ -124,14 +124,13 @@ class FwWatchdogConnection(FwObject):
         self.recovery             = fwrecover_connection.FwRecoverConnection()
         self.reconnect_failures   = fwglobals.g.db.fetch('watchdog/connection/reconnect_failures', default_val=0)
         self.router_cfg_signature = None
-        self.router_cfg_changed   = None
 
     def watch(self):
         if fwglobals.g.cfg.WATCHDOG_ROUTER_CFG_WINDOW > 0:
             signature = fwutils.get_device_config_signature()
             if signature != self.router_cfg_signature:
                 self.router_cfg_signature = signature
-                self.router_cfg_changed   = time.time()
+                self.recovery.router_cfg_changed = time.time()
 
     def update_connection_status(self, connected):
 

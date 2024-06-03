@@ -483,4 +483,3 @@ def get_wan_failover_metric(dev_id, metric):
     if not route or route.ok or metric >= fwglobals.g.WAN_FAILOVER_METRIC_WATERMARK:
         return metric
     return (metric + fwglobals.g.WAN_FAILOVER_METRIC_WATERMARK)
-r.

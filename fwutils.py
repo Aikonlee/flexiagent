@@ -2995,6 +2995,8 @@ def is_non_dpdk_interface(dev_id):
         return True
     if fwlte.is_lte_interface_by_dev_id(dev_id):
         return True
+    if fwpppoe.is_pppoe_interface(dev_id=dev_id):
+        return True
     if fwutils.is_vlan_interface(dev_id=dev_id):
         return True
 

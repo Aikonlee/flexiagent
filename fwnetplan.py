@@ -858,10 +858,17 @@ def generate_recovery_netplan():
     The WAN interface is figured out of the default routing rule.
     More sophisticated logic will be implemented on demand :)
     '''
+    # ensure no stale file in system if this function fails for any reason
+    os.system(f'rm -f {fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY}')
+
     via, dev, dev_id, _, _ = fwutils.get_default_route()
+    if fwutils.is_non_dpdk_interface(dev_id):
+        fwglobals.log.error(f"generate_recovery_netplan: {dev_id} is not dpdk, not supported yet")
+        return
     linux_dev = fwglobals.g.cache.dev_id_to_linux_name.get(dev_id)
     if not linux_dev:
         fwglobals.log.error(f"generate_recovery_netplan: no linux name for {dev_id}")
+        return
     address = fwutils.get_interface_address(dev, log_on_failure=True)
     config = ( \
              r"network:\n"
@@ -893,7 +900,7 @@ def generate_recovery_netplan():
     fwutils.os_system(cmd, log_prefix="generate_recovery_netplan")
 
 def activate_recovery_netplan():
-    fwglobals.log.debug(f"activate_recovery_netplan: suppress all netplan yaml-s and apply recovery yaml")
+    fwglobals.log.debug("activate_recovery_netplan: replace all yaml-s with recovery one")
     for filepath in glob.glob("/etc/netplan/*.yaml"):
         shutil.move(filepath, f"{filepath}{fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT}")
     shutil.copy(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY, fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE)
