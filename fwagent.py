@@ -99,13 +99,6 @@ class FwAgent(FwObject):
         self.reconnecting         = False
         self.start_stop_router_seq = None
         self.connection_thread    = None
-        self.registered           = False
-        self.register_error       = None
-        self.register_bad_token   = None
-        self.register_scheduled   = 0  # in ticks
-        self.connected            = False
-        self.connect_scheduled    = 0  # in ticks
-        self.last_received_time   = 0  # in ticks
 
         self.ws = fwwebsocket.FwWebSocketClient(
                                     on_open    = self._on_open,
@@ -383,6 +376,14 @@ class FwAgent(FwObject):
 
     def connect_to_management(self):
         if not self.connection_thread:
+            self.registered           = False
+            self.register_error       = None
+            self.register_bad_token   = None
+            self.register_scheduled   = 0  # in ticks
+            self.connected            = False
+            self.connect_scheduled    = 0  # in ticks
+            self.last_received_time   = 0  # in ticks
+
             self.log.debug("connect_to_management: initiated")
             self.connection_thread = fwthread.FwThread(target=self.connection_thread_func, name='Management Connection', log=self.log)
             self.connection_thread.start()
