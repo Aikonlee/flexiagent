@@ -1066,11 +1066,6 @@ def _build_dev_id_to_vpp_if_name_maps(dev_id, vpp_if_name):
             fwglobals.g.cache.dev_id_to_vpp_if_name[pci_addr] = vpp_if_name
             fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_if_name] = pci_addr
 
-    if is_loopback_interface(dev_id=dev_id):
-        vpp_if_name = f'loop{fwglobals.g.DEVICE_LOGICAL_INTERFACE}'
-        fwglobals.g.cache.dev_id_to_vpp_if_name[dev_id] = vpp_if_name
-        fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_if_name] = dev_id
-
     if dev_id:
         vpp_if_name = fwglobals.g.cache.dev_id_to_vpp_if_name.get(dev_id)
         if vpp_if_name: return vpp_if_name
@@ -1800,6 +1795,11 @@ def reset_router_api_db(enforce=False):
         min_id, max_id = fwglobals.g.LOOPBACK_ID_SWITCHES
         router_api_db['switch_bridges'] = {
             'vacant_ids': list(range(min_id, max_id, 2))
+        }
+    if not 'logical_interfaces' in fwglobals.g.db['router_api'] or enforce:
+        min_id, max_id = fwglobals.g.LOOPBACK_ID_LOGICAL_INTERFACE
+        router_api_db['logical_interfaces'] = {
+            'vacant_ids': list(range(min_id, max_id, 1))
         }
     if not 'tunnel_bridges' in fwglobals.g.db['router_api'] or enforce:
         min_id, max_id = fwglobals.g.LOOPBACK_ID_TUNNELS
@@ -2936,6 +2936,8 @@ def get_interface_link_state(if_name, dev_id, device_type=None):
     if not fwglobals.g.router_api.state_is_started():
         # no need to check for tap if router is not running
         return _return_ethtool_value(if_name)
+    elif device_type == 'loopback':
+        return 'up'
 
     if not is_interface_assigned_to_vpp(dev_id):
         # no need to check for tap if interface is not assigned to vpp
@@ -4228,8 +4230,11 @@ def is_loopback_interface(dev_id=None, if_name=None):
     '''
     if dev_id:
         return 'loopback' in dev_id
-    else:
-        return if_name == f'loop{fwglobals.g.DEVICE_LOGICAL_INTERFACE}'
+    elif if_name:
+        if_id = if_name.replace('loop', '')
+        if if_id.isdigit():
+            return int(if_id) in fwglobals.g.LOOPBACK_ID_LOGICAL_INTERFACE
+    return False
 
 def is_vlan_interface(dev_id=None, if_name=None):
     '''Check if dev_id/if_name stands for VLAN interface.
@@ -4372,6 +4377,12 @@ def allocate_bridge_id(object_id, type, result_cache=None):
     # SqlDict can't handle in-memory modifications, so we have to replace whole top level dict
     router_api_db[type][object_id] = bridge_id
     fwglobals.g.db['router_api'] = router_api_db
+
+    if type == 'logical_interfaces':
+        vpp_if_name = f'loop{bridge_id}'
+        fwglobals.log.debug("allocate_bridge_id: dev_id=%s if_name=%s" % (object_id, vpp_if_name))
+        fwglobals.g.cache.dev_id_to_vpp_if_name[object_id] = vpp_if_name
+        fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_if_name] = object_id
 
     # Store 'bridge_id' in cache if provided by caller.
     #

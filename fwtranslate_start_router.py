@@ -101,10 +101,6 @@ def start_router(params=None):
 
     interfaces = fwglobals.g.router_cfg.get_interfaces()
     for params in interfaces:
-        if fwutils.is_loopback_interface(dev_id=params['dev_id']):
-            # override configured IP when a virtual loopback was added in manage
-            fwglobals.g.cfg.DEVICE_LOGICAL_INTERFACE_IP = params['addr']
-            continue
         dev_ids.append(params['dev_id'])
         linux_if  = fwutils.dev_id_to_linux_if(params['dev_id'])
         if linux_if:

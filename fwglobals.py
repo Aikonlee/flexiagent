@@ -383,7 +383,8 @@ class Fwglobals(FwObject):
         self.DEVICE_LOGICAL_INTERFACE     =  16383 # Last in the range used for device logical interface configuration
         self.LOOPBACK_ID_LAN_NAT          =  16382 # Last before used for LAN NAT loopback interface configuration
         self.LOOPBACK_ID_SWITCHES          = [16300, 16381] # Loopback id in vpp is up to 16384, so we use this range for switch feature
-        self.LOOPBACK_ID_TUNNELS           = [1, 16299]  # Loopback id in vpp is up to 16384, so we use this range for tunnels
+        self.LOOPBACK_ID_LOGICAL_INTERFACE = [16290, 16299] # Loopback ids for Edge virtual/logical interfaces
+        self.LOOPBACK_ID_TUNNELS           = [1, 16289]  # Loopback id in vpp is up to 16289, so we use this range for tunnels
         self.DUMP_FOLDER                   = '/var/log/flexiwan/fwdump'
         self.DEFAULT_DNS_SERVERS           = ['8.8.8.8', '8.8.4.4']
         self.router_threads                = FwRouterThreading() # Primitives used for synchronization of router configuration and monitoring threads

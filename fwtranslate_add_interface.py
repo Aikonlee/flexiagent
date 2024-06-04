@@ -29,6 +29,7 @@ import fwutils
 import fwwifi
 import fw_nat_command_helpers
 import fwqos
+import fwtranslate_add_tunnel
 
 # add_interface
 # --------------------------------------
@@ -117,6 +118,7 @@ def add_interface(params):
     is_lte = fwlte.is_lte_interface_by_dev_id(dev_id) if not is_wifi else False
     is_pppoe = fwpppoe.is_pppoe_interface(dev_id=dev_id)
     is_vlan = fwutils.is_vlan_interface(dev_id=dev_id)
+    is_loopback = fwutils.is_loopback_interface(dev_id=dev_id)
     add_to_netplan = True
     if is_pppoe:
         # PPPoE interface is not added into netplan config.
@@ -331,6 +333,66 @@ def add_interface(params):
         cmd['revert']['descr']  = "Down interface %s in Linux" % iface_name
         cmd['revert']['params'] = { 'cmd': f"sudo ip link set dev {iface_name} down && sudo ip addr flush dev {iface_name}" }
         cmd_list.append(cmd)
+
+    elif is_loopback:
+        # add a virtual/logical loopback interface
+        add_to_netplan = False
+        dhcp = 'no'
+        addr = params['addr']
+        bridge_ret_attr = 'bridge_id'
+        bridge_cache_key = 'bridge_id_0'
+        loopback_ret_attr = 'sw_if_index'
+        loopback_cache_key = 'loop_edge_%s' % dev_id
+
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['descr']     = "Get loopback interface id for address %s" % dev_id
+        cmd['cmd']['func']      = "allocate_bridge_id"
+        cmd['cmd']['module']    = "fwutils"
+        cmd['cmd']['cache_ret_val'] = (bridge_ret_attr, bridge_cache_key)
+        cmd['cmd']['params']    = { 'object_id': dev_id, 'type': 'logical_interfaces' }
+
+        cmd['revert'] = {}
+        cmd['revert']['func']   = "release_bridge_id"
+        cmd['revert']['module'] = "fwutils"
+        cmd['revert']['descr']  = "remove loopback interface id for address %s" % dev_id
+        cmd['revert']['params'] = { 'object_id': dev_id, 'type': 'logical_interfaces' }
+        cmd_list.append(cmd)
+
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['descr']  = "Create logical device interface"
+        cmd['cmd']['func']   = "call_vpp_api"
+        cmd['cmd']['object'] = "fwglobals.g.router_api.vpp_api"
+        cmd['cmd']['params'] = {
+            'api':  "create_loopback_instance",
+            'args': {
+                'is_specified'  : 1,
+                'substs': [ { 'add_param':'user_instance', 'val_by_key':bridge_cache_key} ]
+            }
+        }
+        cmd['cmd']['cache_ret_val'] = (loopback_ret_attr, loopback_cache_key)
+
+        cmd['revert'] = {}
+        cmd['revert']['descr']  = "Delete logical device interface"
+        cmd['revert']['func']   = 'call_vpp_api'
+        cmd['revert']['object'] = "fwglobals.g.router_api.vpp_api"
+        cmd['revert']['params'] = {
+            'api':  "delete_loopback",
+            'args': {
+                'substs': [
+                    {
+                        'add_param': loopback_ret_attr,
+                        'val_by_key': loopback_cache_key
+                    }
+                ]
+            },
+        }
+        cmd_list.append(cmd)
+
+        fwtranslate_add_tunnel.set_loopback_ip_and_bring_up \
+            (cmd_list, addr, loopback_cache_key)
+
 
     # enable DHCP packets detection in VPP
     if dhcp == 'yes':
