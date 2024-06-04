@@ -630,6 +630,7 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
             is_wifi = fwwifi.is_wifi_interface(if_name)
             is_lte = fwlte.is_lte_interface(if_name)
             is_vlan = is_vlan_interface(dev_id=dev_id)
+            is_loopback = is_loopback_interface(dev_id=dev_id)
 
             if is_lte:
                 interface['deviceType'] = 'lte'
@@ -640,6 +641,8 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
             elif is_vlan:
                 interface['deviceType'] = 'vlan'
                 interface['driver'] = 'vlan'
+            elif is_loopback:
+                interface['deviceType'] = 'loopback'
             else:
                 interface['deviceType'] = 'dpdk'
 
