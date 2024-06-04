@@ -1813,13 +1813,17 @@ def add_tunnel(params):
 
     if 'peer' in params:
         _add_peer(cmd_list, params, loop0_cache_key, bridge0_cache_key)
-        loop0_ip  = params['peer']['addr']
-        routing = params['peer'].get('routing')
-        ospf_cost = params['peer'].get('ospf-cost')
-        ospf_area = params['peer'].get('ospf-area', '0.0.0.0')
+        loop0_ip         = params['peer']['addr']
+        routing          = params['peer'].get('routing')
+        ospf_cost        = params['peer'].get('ospf-cost')
+        ospf_area        = params['peer'].get('ospf-area', '0.0.0.0')
+        ospf_hello_timer = params['peer'].get('ospf-hello-timer')
+        ospf_dead_timer  = params['peer'].get('ospf-dead-timer')
     else:
         routing                 = params['loopback-iface'].get('routing')
         ospf_cost               = params['loopback-iface'].get('ospf-cost')
+        ospf_hello_timer        = params['loopback-iface'].get('ospf-hello-timer')
+        ospf_dead_timer         = params['loopback-iface'].get('ospf-dead-timer')
         ospf_area               = params['loopback-iface'].get('ospf-area', '0.0.0.0')
         encryption_mode         = params.get("encryption-mode", "psk")
         loop0_ip                = params['loopback-iface']['addr']
@@ -1883,6 +1887,12 @@ def add_tunnel(params):
         if ospf_cost :
             ospf_if_commands_cmd.append(f"ip ospf cost {ospf_cost}")
             ospf_if_commands_revert.append('no ip ospf cost')
+        if ospf_hello_timer:
+            ospf_if_commands_cmd.append(f"ip ospf hello-interval {ospf_hello_timer}")
+            ospf_if_commands_revert.append(f"no ip ospf hello-interval")
+        if ospf_dead_timer:
+            ospf_if_commands_cmd.append(f"ip ospf dead-interval {ospf_dead_timer}")
+            ospf_if_commands_revert.append(f"no ip ospf dead-interval")
 
         cmd = {}
         cmd['cmd'] = {}
@@ -2056,10 +2066,33 @@ def modify_peer_tunnel(new_params, old_params):
     return cmd_list
 
 def modify_tunnel(new_params, old_params):
-    if 'peer' in new_params:
-        return modify_peer_tunnel(new_params, old_params)
-
     cmd_list = []
+
+    old_ospf_hello = old_params.get('loopback-iface', {}).get('ospf-hello-timer')
+    old_ospf_dead  = old_params.get('loopback-iface', {}).get('ospf-dead-timer')
+    new_ospf_hello = new_params.get('loopback-iface', {}).get('ospf-hello-timer')
+    new_ospf_dead  = new_params.get('loopback-iface', {}).get('ospf-dead-timer')
+    if old_ospf_hello != new_ospf_hello or old_ospf_dead != new_ospf_dead:
+        dev_id = old_params.get('dev_id')
+
+        ospf_timers_commands = ["interface DEV-STUB"]
+        ospf_timers_commands.append(f"ip ospf hello-interval {new_ospf_hello}")
+        ospf_timers_commands.append(f"ip ospf dead-interval {new_ospf_dead}")
+
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']   = "frr_vtysh_run"
+        cmd['cmd']['module'] = "fwutils"
+        cmd['cmd']['params'] = {
+                'commands': ospf_timers_commands,
+                'substs': [ {'replace':'DEV-STUB', 'key': 'commands', 'val_by_func':'tunnel_to_tap', 'arg':new_params['tunnel-id']} ]
+        }
+        cmd['cmd']['descr']   = f"set ospf timers for tunnel loopback interface {dev_id}"
+        cmd_list.append(cmd)
+
+    if 'peer' in new_params:
+        cmd_list += modify_peer_tunnel(new_params, old_params)
+        return cmd_list
 
     if old_params.get('ikev2'):
         remote_device_id = str(old_params['ikev2']['remote-device-id'])
@@ -2121,7 +2154,11 @@ modify_tunnel_supported_params = {
         'tx' : None,
         'rx' : None
     },
-    'notificationsSettings': {}
+    'notificationsSettings': {},
+    'loopback-iface': {
+        'ospf-hello-timer': None,
+        'ospf-dead-timer': None
+    }
 }
 
 def get_request_key(params):

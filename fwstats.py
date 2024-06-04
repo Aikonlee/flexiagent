@@ -167,10 +167,12 @@ class FwStatistics(FwObject):
 
         with open(fwglobals.g.KEA_DHCP_LEASE_DB_FILE) as csv_file:
             rows = csv.DictReader(csv_file)
+            latest_leases = {} #"rows" might contain multiple entries for same mac address. Only the latest is the updated
             for row in rows:
-                leases.append({
+                mac = row.get('hwaddr', '')
+                latest_leases[mac] = {
                     'address':          row.get('address', ''),
-                    'hwaddr':           row.get('hwaddr', ''),
+                    'hwaddr':           mac,
                     'client_id':        row.get('client_id', ''),
                     'valid_lifetime':   row.get('valid_lifetime', ''),
                     'expire':           row.get('expire', ''),
@@ -180,7 +182,8 @@ class FwStatistics(FwObject):
                     'hostname':         row.get('hostname', ''),
                     'state':            row.get('state', ''),
                     'user_context':     row.get('user_context'),
-                })
+                }
+            leases += list(latest_leases.values())
 
         return { 'leases': leases }
 

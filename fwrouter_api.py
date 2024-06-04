@@ -585,8 +585,6 @@ class FWROUTER_API(FwCfgRequestHandler):
                 # but they don't exist when they are under dpdk control and replaced by vppsb interfaces.
                 # Hence, we fill the cache with the backup in the disk
                 fwnetplan.load_netplan_filenames(read_from_disk=vpp_runs)
-                # load DHCP server cache from the config file
-                fwglobals.g.dhcp_server.load_config_from_file()
             else:
                 fwglobals.g.dhcp_server.restore_config()
                 fwnetplan.restore_linux_netplan_files_created_by_vpp()
