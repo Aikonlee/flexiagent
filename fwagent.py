@@ -1472,7 +1472,7 @@ if __name__ == '__main__':
         'start': lambda args: start(start_router=args.start_router, start_applications=args.start_applications),
         'daemon': lambda args: daemon(debug_conf_filename=args.debug_conf_filename),
         'simulate': lambda args: loadsimulator.simulate(count=int(args.count) if args.count is not None else 1,
-                                                        reconnect=args.reconnect),
+                                                        reconnect=args.reconnect, reset=args.reset),
         'dump': lambda args: dump(filename=args.filename, path=args.path, clean_log=args.clean_log, full=args.full),
         'show': lambda args: show(
             agent=args.agent,
@@ -1529,7 +1529,8 @@ if __name__ == '__main__':
                         help="How many devices to simulate")
     parser_simulate.add_argument('-r', '--reconnect', dest='reconnect', nargs='?', const=True,
                         help="reconnect to simulated devices")
-
+    parser_simulate.add_argument('-reset', '--reset', dest='reset', nargs='?', const=True,
+                        help="reset the devices list from database")
     parser_show = subparsers.add_parser('show', help='Prints various information to stdout')
     parser_show.add_argument('--agent', choices=['version', 'cache', 'threads'],
                         help="show various agent parameters")
