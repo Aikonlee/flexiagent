@@ -1800,9 +1800,9 @@ def reset_router_api_db(enforce=False):
         router_api_db['switch_bridges'] = {
             'vacant_ids': list(range(min_id, max_id, 2))
         }
-    if not 'logical_interfaces' in fwglobals.g.db['router_api'] or enforce:
+    if not 'loopback_interfaces' in fwglobals.g.db['router_api'] or enforce:
         min_id, max_id = fwglobals.g.LOOPBACK_ID_LOGICAL_INTERFACE
-        router_api_db['logical_interfaces'] = {
+        router_api_db['loopback_interfaces'] = {
             'vacant_ids': list(range(min_id, max_id, 1))
         }
     if not 'tunnel_bridges' in fwglobals.g.db['router_api'] or enforce:
@@ -4382,12 +4382,6 @@ def allocate_bridge_id(object_id, type, result_cache=None):
     router_api_db[type][object_id] = bridge_id
     fwglobals.g.db['router_api'] = router_api_db
 
-    if type == 'logical_interfaces':
-        vpp_if_name = f'loop{bridge_id}'
-        fwglobals.log.debug("allocate_bridge_id: dev_id=%s if_name=%s" % (object_id, vpp_if_name))
-        fwglobals.g.cache.dev_id_to_vpp_if_name[object_id] = vpp_if_name
-        fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_if_name] = object_id
-
     # Store 'bridge_id' in cache if provided by caller.
     #
     if result_cache and result_cache['result_attr'] == 'bridge_id':
@@ -4395,3 +4389,55 @@ def allocate_bridge_id(object_id, type, result_cache=None):
         result_cache['cache']['bridge_id_1'] = bridge_id+1
 
     return bridge_id
+
+def release_loopback_id(object_id):
+    router_api_db = fwglobals.g.db['router_api']
+    loopbacks_db = router_api_db['loopback_interfaces']
+
+    loopback_id = get_loopback_id(object_id)
+    if not loopback_id:
+        return (True, None)
+    del loopbacks_db[object_id]
+    loopbacks_db['vacant_ids'].append(loopback_id)
+    loopbacks_db['vacant_ids'].sort()
+
+    # SqlDict can't handle in-memory modifications, so we have to replace whole top level dict
+    fwglobals.g.db['router_api'] = router_api_db
+
+def get_loopback_id(object_id):
+    router_api_db = fwglobals.g.db['router_api']
+    loopbacks_db = router_api_db['loopback_interfaces']
+    return loopbacks_db.get(object_id)
+
+def allocate_loopback_id(object_id, result_cache):
+    """Get a loopback identifier.
+
+    :returns: A loopback identifier.
+    """
+    router_api_db = fwglobals.g.db['router_api']
+    loopbacks_db = router_api_db['loopback_interfaces']
+
+    # Check if loopback id already created for this address
+    loopback_id = get_loopback_id(object_id)
+
+    # Allocate a new id
+    if not loopback_id:
+        if loopbacks_db['vacant_ids']:
+            loopback_id = loopbacks_db['vacant_ids'].pop(0)
+        else:
+            raise Exception(f'Failed to allocate loopback_id, vacant_ids is empty')
+
+    # SqlDict can't handle in-memory modifications, so we have to replace whole top level dict
+    router_api_db['loopback_interfaces'][object_id] = loopback_id
+    fwglobals.g.db['router_api'] = router_api_db
+
+    vpp_if_name = f'loop{loopback_id}'
+    fwglobals.g.cache.dev_id_to_vpp_if_name[object_id] = vpp_if_name
+    fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_if_name] = object_id
+
+    # Store 'loopback_id' in cache if provided by caller
+    #
+    if result_cache and result_cache['result_attr'] == 'loopback_id':
+        result_cache['cache']['loopback_id'] = loopback_id
+
+    return loopback_id
