@@ -1145,7 +1145,7 @@ class FwagentDaemon(FwObject):
             prev_frame = snapshot.get(thd.name, {}).get('frame')
             if curr_frame != prev_frame:
                 snapshot.update({thd.name: {'frame': curr_frame, 'deadlock_probes': 0}})
-            elif re.search(r'ssl|time.sleep', curr_frame[-1]):
+            elif re.search(r'ssl|time\.sleep|sock\.sendto', curr_frame[-1]):
                 # ignore waiting on sockets, timers and queues
                 snapshot[thd.name]['deadlock_probes'] = 0
             else:
