@@ -99,13 +99,6 @@ class FwAgent(FwObject):
         self.reconnecting         = False
         self.start_stop_router_seq = None
         self.connection_thread    = None
-        self.registered           = False
-        self.register_error       = None
-        self.register_bad_token   = None
-        self.register_scheduled   = 0  # in ticks
-        self.connected            = False
-        self.connect_scheduled    = 0  # in ticks
-        self.last_received_time   = 0  # in ticks
 
         self.ws = fwwebsocket.FwWebSocketClient(
                                     on_open    = self._on_open,
@@ -383,6 +376,14 @@ class FwAgent(FwObject):
 
     def connect_to_management(self):
         if not self.connection_thread:
+            self.registered           = False
+            self.register_error       = None
+            self.register_bad_token   = None
+            self.register_scheduled   = 0  # in ticks
+            self.connected            = False
+            self.connect_scheduled    = 0  # in ticks
+            self.last_received_time   = 0  # in ticks
+
             self.log.debug("connect_to_management: initiated")
             self.connection_thread = fwthread.FwThread(target=self.connection_thread_func, name='Management Connection', log=self.log)
             self.connection_thread.start()
@@ -1075,7 +1076,8 @@ class FwagentDaemon(FwObject):
         """
         seconds = 0
         while not self.exiting:
-            if seconds % fwglobals.g.DEADLOCK_PROBE_INTERVAL == 0:
+            if fwglobals.g.cfg.WATCHDOG_DEADLOCK_ENABLED and \
+               seconds % fwglobals.g.DEADLOCK_PROBE_INTERVAL == 0:
                 self._watchdog_deadlock()
             seconds += 1
             time.sleep(1)   # Check self.active_main_loop every second to detect Ctrl-C ASAP
@@ -1100,6 +1102,26 @@ class FwagentDaemon(FwObject):
                     prev_frame = snapshot.get(thd.name, {}).get('frame')
                     counter = 0 if curr_frame != prev_frame else counter + 1
 
+                    # If thread is blocked because there is undergoing configuration modification,
+                    # e.g. start-router initiated by VPP watchdog, reset probe counter to prevent
+                    # false alarm. The latest might happen if undergoing configuration is so heavy,
+                    # that it takes more time then the deadlock detection threshold.
+                    # In this case the backtrace should look like:
+                    #     "frame": [
+                    #       "  File \"/usr/lib/python3.8/threading.py\", line 890, in _bootstrap\n    self._bootstrap_inner()\n",
+                    #       "  File \"/usr/lib/python3.8/threading.py\", line 932, in _bootstrap_inner\n    self.run()\n",
+                    #       "  File \"/usr/share/flexiwan/agent/fwthread.py\", line 89, in run\n    self._thread_func(self._args, self._kwargs)\n",
+                    #       "  File \"/usr/share/flexiwan/agent/fwthread.py\", line 75, in _thread_func\n    self._call_user_func(ticks, args, kwargs)\n",
+                    #       "  File \"/usr/share/flexiwan/agent/fwthread.py\", line 60, in _call_user_func\n    self.func(ticks, *args, **kwargs)\n",
+                    #       "  File \"/usr/share/flexiwan/agent/fwmessage_handler.py\", line 191, in thread_handle_messages_func\n    msg['reply'] = self._handle_received_request(msg['request'], msg['msg'])\n",
+                    #       "  File \"/usr/share/flexiwan/agent/fwmessage_handler.py\", line 239, in _handle_received_request\n    rt.request_cond_var.wait_for(rt.is_no_active_threads)\n",
+                    #       "  File \"/usr/lib/python3.8/threading.py\", line 337, in wait_for\n    self.wait(waittime)\n",
+                    #       "  File \"/usr/lib/python3.8/threading.py\", line 302, in wait\n    waiter.acquire()\n"
+                    #     ]
+                    #
+                    if [s for s in curr_frame if re.search(r'rt\.request_cond_var.wait_for',s)]:
+                        counter = 0
+
                     fwglobals.g.cache.snapshots['threads'] = {}
                     fwglobals.g.cache.snapshots['threads'].update({
                         thd.name: {
@@ -1123,7 +1145,7 @@ class FwagentDaemon(FwObject):
             prev_frame = snapshot.get(thd.name, {}).get('frame')
             if curr_frame != prev_frame:
                 snapshot.update({thd.name: {'frame': curr_frame, 'deadlock_probes': 0}})
-            elif re.search(r'ssl|time.sleep', curr_frame[-1]):
+            elif re.search(r'ssl|time\.sleep|sock\.sendto', curr_frame[-1]):
                 # ignore waiting on sockets, timers and queues
                 snapshot[thd.name]['deadlock_probes'] = 0
             else:

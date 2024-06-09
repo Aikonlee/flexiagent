@@ -362,6 +362,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         for interface in interfaces:
             dev_id = interface['dev_id']
             if (fwutils.is_vlan_interface(dev_id=dev_id) or
+               fwutils.is_loopback_interface(dev_id=dev_id) or
                fwpppoe.is_pppoe_interface(dev_id=dev_id)):
                 continue
             tap_name = fwutils.dev_id_to_tap(dev_id)
@@ -547,6 +548,9 @@ class FWROUTER_API(FwCfgRequestHandler):
         if not self.monitor_interfaces:
             for interface in fwglobals.g.router_cfg.get_interfaces():
                 dev_id  = interface['dev_id']
+                if fwutils.is_loopback_interface(dev_id=dev_id):
+                    # no need to monitor virtual loopback interfaces
+                    continue
                 if_name = fwutils.dev_id_to_tap(dev_id)
                 cached_interface = {}
                 cached_interface['if_name'] = if_name

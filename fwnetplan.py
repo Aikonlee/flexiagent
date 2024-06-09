@@ -382,6 +382,10 @@ def add_remove_netplan_interface(is_add, dev_id, ip, gw, metric, dhcp, type, dns
     old_ethernets = {}
     type = type.upper()
 
+    # no need to add the virtual loopback interface to netplan
+    if fwutils.is_loopback_interface(dev_id=dev_id):
+        return (True, None)
+
     if fwutils.is_vlan_interface(dev_id=dev_id):
         return add_remove_netplan_vlan(is_add, dev_id, ip, gw, metric, dhcp, type)
 
