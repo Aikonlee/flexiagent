@@ -34,10 +34,13 @@ import fw_os_utils
 import fwwifi
 
 fwsystem_translators = {
-    'add-lte':                          {'module': __import__('fwtranslate_add_lte'),    'api':'add_lte'},
-    'remove-lte':                       {'module': __import__('fwtranslate_revert'),    'api':'revert'},
-    'add-notifications-config':         {'module': __import__('fwtranslate_add_notifications_config'),  'api':'add_notifications_config'},
-    'remove-notifications-config':      {'module':  __import__('fwtranslate_revert'),  'api':'revert'}
+    'add-lte':                     {'module': __import__('fwtranslate_add_lte'),          'api':'add_lte'},
+    'remove-lte':                  {'module': __import__('fwtranslate_revert'),           'api':'revert'},
+    'add-notifications-config':    {'module': __import__('fwtranslate_add_notifications_config'),  'api':'add_notifications_config'},
+    'remove-notifications-config': {'module': __import__('fwtranslate_revert'),           'api':'revert'},
+    'add-link-monitor':            {'module': __import__('fwtranslate_add_link_monitor'), 'api':'add_link_monitor'},
+    'modify-link-monitor':         {'module': __import__('fwtranslate_add_link_monitor'), 'api':'modify_link_monitor', 'supported_params':'modify_link_monitor_supported_params'},
+    'remove-link-monitor':         {'module': __import__('fwtranslate_revert'),           'api':'revert'},
 }
 
 class FWSYSTEM_API(FwCfgRequestHandler):

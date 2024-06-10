@@ -45,7 +45,8 @@ class FwSystemCfg(FwCfgDatabase):
         if not types:
             types = [
                 'add-lte',
-                'add-notifications-config'
+                'add-notifications-config',
+                'add-link-monitor',
             ]
 
         return FwCfgDatabase.dump(self, types, escape, full, keys)
@@ -62,6 +63,7 @@ class FwSystemCfg(FwCfgDatabase):
                                     #
             'add-lte':                          "======= LTE =======",
             'add-notifications-config':         "======= NOTIFICATIONS CONFIG =======",
+            'add-link-monitor':                 "======= LINK MONITORS =======",
         }
 
         cfg = self.dump(types=types, escape=escape, full=full, keys=True)
@@ -77,3 +79,10 @@ class FwSystemCfg(FwCfgDatabase):
 
     def get_add_lte(self):
         return self.get_requests('add-lte')
+
+    def get_link_monitor(self, id):
+        link_monitors = self.get_requests('add-link-monitor')
+        for link_monitor in link_monitors:
+            if id == link_monitor.get('_id'):
+                return link_monitor
+        return None

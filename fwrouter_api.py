@@ -106,8 +106,6 @@ fwrouter_translators = {
     'remove-vrrp-group':        {'module': __import__('fwtranslate_revert'),   'api':'revert'},
     'add-lan-nat-policy':       {'module': __import__('fwtranslate_add_lan_nat_policy'), 'api':'add_lan_nat_policy'},
     'remove-lan-nat-policy':    {'module': __import__('fwtranslate_revert'),   'api':'revert'},
-    'add-link-monitor':         {'module': __import__('fwtranslate_add_link_monitor'), 'api':'add_link_monitor'},
-    'remove-link-monitor':      {'module': __import__('fwtranslate_revert'),   'api':'revert'},
 }
 
 class FwRouterState(enum.Enum):

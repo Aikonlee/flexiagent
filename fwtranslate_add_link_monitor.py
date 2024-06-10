@@ -25,35 +25,18 @@ import fwglobals
 #   "entity": "agent",
 #   "message": "add-link-monitor",
 #   "params": {
-#     "object": {
-#       "devId": "pci:0000:00:08.00",
-#       "tunnelId": null
-#     },
-#     "servers": [
-#       "8.8.8.8",
-#       "1.1.1.1"
-#     ],
-#     "timeout": 1000,
-#     "attempts": 20,
-#     "threshold": 12
-#   }
-# }
-# OR (for tunnel):
-# {
-#   "entity": "agent",
-#   "message": "add-link-monitor",
-#   "params": {
-#     "object": {
-#       "devId": null,
-#       "tunnelId": 23
-#     },
-#     "servers": [
-#       "8.8.8.8",
-#       "1.1.1.1"
-#     ],
-#     "timeout": 1000,
-#     "attempts": 20,
-#     "threshold": 12
+#     "_id": "6665bbff9c180f8bc4c0f322",
+#     "name": "WAN Monitoring",
+#     "type": "icmp",
+#     "icmp": {
+#       "servers": [
+#         "8.8.8.8",
+#         "1.1.1.1"
+#       ],
+#       "timeout": 1000,
+#       "attempts": 20,
+#       "threshold": 12
+#     }
 #   }
 # }
 def add_link_monitor(params):
@@ -65,6 +48,15 @@ def add_link_monitor(params):
     """
     return [] # no need execution, just to have in DB (:
 
+def modify_link_monitor(new_params, old_params):
+    return []
+
+modify_link_monitor_supported_params = {
+    "name": None,
+    "icmp": None,
+    "url": None
+}
+
 def get_request_key(params):
     """Get add-link-monitor key.
 
@@ -72,12 +64,4 @@ def get_request_key(params):
 
     :returns: request key for add-link-monitor request.
     """
-    key = 'add-link-monitor'
-    identifier_object = params.get('object', {})
-    dev_id = identifier_object.get('devId')
-    tunnel_num = identifier_object.get('tunnelId')
-    if dev_id:
-        key += f'-{dev_id}'
-    elif tunnel_num:
-        key += f'-{tunnel_num}'
-    return key
+    return 'add-link-monitor-' + params['_id']

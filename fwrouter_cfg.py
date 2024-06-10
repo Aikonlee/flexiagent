@@ -25,6 +25,8 @@ import re
 import traceback
 import copy
 
+from netaddr import IPNetwork
+
 from fwcfg_database import FwCfgDatabase
 from fwroutes       import FwRoute, FwConditionalRoute, get_linux_route_metric
 
@@ -84,7 +86,6 @@ class FwRouterCfg(FwCfgDatabase):
                 'add-qos-policy',
                 'add-vrrp-group',
                 'add-routing-general',
-                'add-link-monitor',
             ]
 
         return FwCfgDatabase.dump(self, types, escape, full, keys)
@@ -117,7 +118,6 @@ class FwRouterCfg(FwCfgDatabase):
             'add-qos-policy':       "============= QOS POLICY =============",
             'add-vrrp-group':       "============= VRRP =============",
             'add-routing-general':  "============= ROUTING CONFIG =============",
-            'add-link-monitor':     "============= LINK MONITORS =============",
         }
 
         cfg = self.dump(types=types, escape=escape, full=full, keys=True)
@@ -197,9 +197,9 @@ class FwRouterCfg(FwCfgDatabase):
     def get_routing_filters(self):
         return self.get_requests('add-routing-filter')
 
-    def get_tunnels(self, routing=None, remote_loopback_ip=None):
+    def get_tunnels(self, routing=None, loopback_ip=None):
         tunnels = self.get_requests('add-tunnel')
-        if not routing and not remote_loopback_ip:
+        if not routing and not loopback_ip:
             return tunnels
 
         result = []
@@ -207,9 +207,13 @@ class FwRouterCfg(FwCfgDatabase):
             loopback_ifc = tunnel.get('loopback-iface', {})
             if routing and routing != loopback_ifc.get('routing'):
                 continue
-            if remote_loopback_ip:
-                tunnel_remote_ip = fwutils.build_tunnel_remote_loopback_ip(loopback_ifc.get('addr'))
-                if remote_loopback_ip != tunnel_remote_ip:
+            if loopback_ip:
+                if 'peer' in tunnel:
+                    network = IPNetwork(tunnel.get('peer').get('addr'))
+                else:
+                    network = IPNetwork(tunnel.get('loopback-iface', {}).get('addr'))
+
+                if not IPNetwork(loopback_ip) in network:
                     continue
             result.append(tunnel)
         return result
@@ -269,19 +273,6 @@ class FwRouterCfg(FwCfgDatabase):
         if 'add-lan-nat-policy' in self:
             return self['add-lan-nat-policy']['params']
         return None
-
-    def get_link_monitor(self, dev_id=None, tunnel_num=None):
-        link_monitors = self.get_requests('add-link-monitor')
-        if not dev_id and not tunnel_num:
-            return link_monitors
-        result = []
-        for link_monitor in link_monitors:
-            if dev_id and dev_id != params['object']['devId']:
-                continue
-            elif tunnel_num and and tunnel_num != params['object']['tunnelId']::
-                continue
-            result.append(params)
-        return result
 
     def get_sync_list(self, requests):
         """Intersects requests provided within 'requests' argument against

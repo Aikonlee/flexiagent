@@ -159,14 +159,15 @@ request_handlers = {
     'remove-lan-nat-policy':        {'name': '_call_router_api', 'sign': True},
     'add-routing-general':          {'name': '_call_router_api', 'sign': True},
     'remove-routing-general':       {'name': '_call_router_api', 'sign': True},
-    'add-link-monitor':             {'name': '_call_router_api', 'sign': True},
-    'remove-link-monitor':          {'name': '_call_router_api', 'sign': True},
 
     # System API
     'add-lte':                      {'name': '_call_system_api', 'sign': True},
     'remove-lte':                   {'name': '_call_system_api', 'sign': True},
     'add-notifications-config':     {'name': '_call_system_api', 'sign': True},
     'remove-notifications-config':  {'name': '_call_system_api', 'sign': True},
+    'add-link-monitor':             {'name': '_call_system_api', 'sign': True},
+    'modify-link-monitor':          {'name': '_call_system_api', 'sign': True},
+    'remove-link-monitor':          {'name': '_call_system_api', 'sign': True},
 
     # Applications api
     'add-app-install':             {'name': '_call_applications_api', 'sign': True},
@@ -203,6 +204,8 @@ class Fwglobals(FwObject):
             DEFAULT_WAN_MONITOR_UNASSIGNED_INTERFACES = True
             DEFAULT_WAN_MONITOR_SERVERS = ['1.1.1.1','8.8.8.8']
             DEFAULT_WAN_MONITOR_PROBE_TIMEOUT = 1000  # msec
+            DEFAULT_WAN_MONITOR_WINDOW_SIZE = 20
+            DEFAULT_WAN_MONITOR_THRESHOLD = 12
             DEFAULT_DAEMON_SOCKET_NAME  = "127.0.0.1:9090"  # Used for RPC to daemon
             DEFAULT_WATCHDOG_DEADLOCK_ENABLED = True
             try:
@@ -214,11 +217,16 @@ class Fwglobals(FwObject):
                 self.MANAGEMENT_URL = agent_conf.get('server', DEFAULT_MANAGEMENT_URL)
                 self.TOKEN_FILE     = agent_conf.get('token',  DEFAULT_TOKEN_FILE)
                 self.UUID           = agent_conf.get('uuid',   DEFAULT_UUID)
+                self.DAEMON_SOCKET_NAME  = agent_conf.get('daemon_socket',  DEFAULT_DAEMON_SOCKET_NAME)
+                self.WATCHDOG_DEADLOCK_ENABLED         = agent_conf.get('watchdog',{}).get('deadlock',{}).get('enabled',  DEFAULT_WATCHDOG_DEADLOCK_ENABLED)
+
+                # WAN Monitoring
                 self.WAN_MONITOR_UNASSIGNED_INTERFACES = agent_conf.get('monitor_wan',{}).get('monitor_unassigned_interfaces', DEFAULT_WAN_MONITOR_UNASSIGNED_INTERFACES)
                 self.WAN_MONITOR_SERVERS               = agent_conf.get('monitor_wan',{}).get('servers', DEFAULT_WAN_MONITOR_SERVERS)
                 self.WAN_MONITOR_PROBE_TIMEOUT         = agent_conf.get('monitor_wan',{}).get('probe_timeout', DEFAULT_WAN_MONITOR_PROBE_TIMEOUT)
-                self.DAEMON_SOCKET_NAME  = agent_conf.get('daemon_socket',  DEFAULT_DAEMON_SOCKET_NAME)
-                self.WATCHDOG_DEADLOCK_ENABLED         = agent_conf.get('watchdog',{}).get('deadlock',{}).get('enabled',  DEFAULT_WATCHDOG_DEADLOCK_ENABLED)
+                self.WAN_MONITORING_WINDOW_SIZE        = DEFAULT_WAN_MONITOR_WINDOW_SIZE
+                self.WAN_MONITORING_THRESHOLD          = DEFAULT_WAN_MONITOR_THRESHOLD
+
                 # Check if config has a valid logical device interface input
                 try:
                     device_ip = agent_conf.get('logical_interface_ip')
@@ -239,11 +247,13 @@ class Fwglobals(FwObject):
                 self.MANAGEMENT_URL = DEFAULT_MANAGEMENT_URL
                 self.TOKEN_FILE     = DEFAULT_TOKEN_FILE
                 self.UUID           = DEFAULT_UUID
+                self.DAEMON_SOCKET_NAME  = DEFAULT_DAEMON_SOCKET_NAME
+                self.WATCHDOG_DEADLOCK_ENABLED         = DEFAULT_WATCHDOG_DEADLOCK_ENABLED
                 self.WAN_MONITOR_UNASSIGNED_INTERFACES = DEFAULT_WAN_MONITOR_UNASSIGNED_INTERFACES
                 self.WAN_MONITOR_SERVERS               = DEFAULT_WAN_MONITOR_SERVERS
                 self.WAN_MONITOR_PROBE_TIMEOUT         = DEFAULT_WAN_MONITOR_PROBE_TIMEOUT
-                self.DAEMON_SOCKET_NAME  = DEFAULT_DAEMON_SOCKET_NAME
-                self.WATCHDOG_DEADLOCK_ENABLED         = DEFAULT_WATCHDOG_DEADLOCK_ENABLED
+                self.WAN_MONITORING_WINDOW_SIZE        = DEFAULT_WAN_MONITOR_WINDOW_SIZE
+                self.WAN_MONITORING_THRESHOLD          = DEFAULT_WAN_MONITOR_THRESHOLD
             if self.DEBUG and log:
                 log.set_level(FWLOG_LEVEL_DEBUG)
             self.debug = {

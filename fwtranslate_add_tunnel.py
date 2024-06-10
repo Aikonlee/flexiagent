@@ -2033,17 +2033,6 @@ def add_tunnel(params):
 
 def modify_peer_tunnel(new_params, old_params):
     cmd_list = []
-    ips = new_params['peer'].get('ips')
-    urls = new_params['peer'].get('urls')
-
-    if ips is None and urls is None:
-        return []
-
-    if urls is not None:
-        old_params['peer']['urls'] = urls
-
-    if ips is not None:
-        old_params['peer']['ips'] = ips
 
     # Remove tunnel statistics entry for this tunnel
     cmd = {}

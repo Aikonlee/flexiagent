@@ -40,9 +40,6 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
         self.stale          = 0         # Counter of thread iterations where route was not found in OS
         self.servers        = None
         self.current_server = 0
-        # self.probe_timeout  = probe_timeout
-        # self.attempts       = attempts
-        # self.threshold      = threshold
 
         self.identifier_type= None
         self.identifier = self._initialize_identifier()
@@ -62,7 +59,7 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
             self.identifier_type = 'interface'
             return self.dev_id
 
-        tunnels = fwglobals.g.router_cfg.get_tunnels(remote_loopback_ip=self.via)
+        tunnels = fwglobals.g.router_cfg.get_tunnels(loopback_ip=self.via)
         if not tunnels:
             self.log.error(f"cannot find dev_id or tunnel number on {str(self)}")
             raise Exception('Failed to monitor route')
@@ -135,7 +132,10 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
     def update_rtt_stats(self, server, new_rtt):
         ifname = self.stats.get('ifname')
         if not ifname:
-            ifname = fwutils.tap_to_vpp_if_name(self.dev)
+            if self.identifier_type == 'interface':
+                ifname = fwutils.dev_id_to_vpp_if_name(self.identifier)
+            elif self.identifier_type == 'tunnel':
+                ifname = fwutils.tunnel_to_vpp_if_name(self.identifier)
             if not ifname:
                 self.log.debug(f"WAN Monitor: Cannot get VPP interface name for {self.dev}")
                 return
@@ -232,7 +232,7 @@ class FwWanMonitor(FwObject):
     def get_stats(self):
         res = {}
         for route in self.routes:
-            identifier = self.routes[route].identifier
+            identifier = str(self.routes[route].identifier) # must by str for device stats reply
             stats = self.routes[route].stats
             res[identifier] = stats
         return res
@@ -261,100 +261,76 @@ class FwWanMonitor(FwObject):
             if route.dev_id == fwroutes.FRR_NULL_INTERFACE:
                 continue
 
-            interfaces = None
-            servers, probe_timeout, attempts, threshold = None, None, None, None
-
+            interfaces       = None
+            link_monitor_id  = None
+            is_via_interface = None
+            is_disabled      = False
             # Tunnels use loopback interfaces that has no physical device, so dev_id should be None.
             # Filter out routes on tunnel interfaces unless user choose to monitors them
             #
             if not route.dev_id:
-                if not route.proto == 'static':
+                is_via_interface = False
+
+                if not route.proto == 'static': # we monitor only static default routes
                     continue
 
-                # tunnel_num = 
                 static_routes = fwglobals.g.router_cfg.get_routes(addr='0.0.0.0/0', via=route.via)
                 if not static_routes:
                     continue
 
-                for static_route in static_routes:
-                    route_link_monitor = static_route.get('linkMonitor')
-                    route_metric       = static_route.get('metric')
-
-                    if not route_link_monitor:
-                        continue
-
-                    if route_metric and route_metric != str(route.metric):
-                        continue
-
-                    servers       = route_link_monitor.get('servers', fwglobals.g.cfg.WAN_MONITOR_SERVERS)
-                    probe_timeout = route_link_monitor.get('timeout', fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT)
-                    attempts      = route_link_monitor.get('attempts', fwglobals.g.WAN_FAILOVER_WND_SIZE)
-                    threshold     = route_link_monitor.get('threshold', fwglobals.g.WAN_FAILOVER_THRESHOLD)
-
-                # if there is no user config for this route, do not monitor it
-                if not servers:
-                    continue
+                # for static_route in static_routes:
+                link_monitor_id = static_routes[0].get('wanMonitoring')
+                if not link_monitor_id:
+                    is_disabled = True
             else:
+                is_via_interface = True
                 interfaces = fwglobals.g.router_cfg.get_interfaces(dev_id=route.dev_id)
                 if interfaces:
-                    conf = interfaces[0].get('linkMonitor', {})
-                    servers       = conf.get('servers', fwglobals.g.cfg.WAN_MONITOR_SERVERS)
-                    probe_timeout = conf.get('timeout', fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT)
-                    attempts      = conf.get('attempts', fwglobals.g.WAN_FAILOVER_WND_SIZE)
-                    threshold     = conf.get('threshold', fwglobals.g.WAN_FAILOVER_THRESHOLD)
+                    link_monitor_id = interfaces[0].get('monitorInternet')
+                    if not link_monitor_id:
+                        is_disabled = True
 
-            # if not servers:
-            #     servers = fwglobals.g.cfg.WAN_MONITOR_SERVERS
-            # if not probe_timeout:
-            #     probe_timeout = fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT
-            # if not attempts:
-            #     attempts = fwglobals.g.WAN_FAILOVER_WND_SIZE
-            # if not threshold:
-            #     threshold = fwglobals.g.WAN_FAILOVER_THRESHOLD
-
-            # route = FwWanMonitorRoute(route, servers, probe_timeout, attempts, threshold)
-            # servers         = fwglobals.g.cfg.WAN_MONITOR_SERVERS
-            # probe_timeout   = fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT
-            # window_size     = fwglobals.g.WAN_FAILOVER_WND_SIZE
-            # threshold       = fwglobals.g.WAN_FAILOVER_THRESHOLD
-
-            # interfaces = fwglobals.g.router_cfg.get_interfaces(dev_id=route.dev_id)
-            # if interfaces:
-            #     servers = interfaces[0].get('monitorInternetServers', servers)
-            #     probe_timeout = interfaces[0].get('monitorInternetProbeTimeout', probe_timeout)
-            #     window_size = interfaces[0].get('monitorInternetPingsCount', window_size)
-            #     threshold = interfaces[0].get('monitorInternetThreshold', threshold)
-
-            monitor_route: FwWanMonitorRoute = self.routes.get(route.dev_id)
-            if monitor_route:
-                # ensure existing route has the most updated configuration
-                monitor_route.set_monitoring_config(servers, probe_timeout, attempts, threshold)
+            link_monitor = fwglobals.g.system_cfg.get_link_monitor(link_monitor_id)
+            if link_monitor:
+                conf = link_monitor.get(link_monitor.get('type'), {}) # type can be "url" or "icmp"
             else:
-                monitor_route = FwWanMonitorRoute(route, servers, probe_timeout, attempts, threshold)
+                if link_monitor_id:
+                    self.log.debug(f"link monitor is not found for {link_monitor_id}")
+                conf = {}
+
+            servers   = conf.get('servers', fwglobals.g.cfg.WAN_MONITOR_SERVERS)
+            timeout   = conf.get('timeout', fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT)
+            attempts  = conf.get('attempts', fwglobals.g.cfg.WAN_MONITORING_WINDOW_SIZE)
+            threshold = conf.get('threshold', fwglobals.g.cfg.WAN_MONITORING_THRESHOLD)
+
+            monitor_route = FwWanMonitorRoute(route, servers, timeout, attempts, threshold)
+            if monitor_route.identifier in self.routes:
+                monitor_route = self.routes[monitor_route.identifier]
+                monitor_route.set_monitoring_config(servers, timeout, attempts, threshold)
 
             # Filter out routes on interfaces where flexiManage disabled monitoring.
             # Note the 'monitorInternet' flag might not exist (in case of device
             # upgrade). In that case we enable the monitoring.
             #
-            if interfaces and (interfaces[0].get('monitorInternet', True) == False):
+            if is_disabled:
                 if not monitor_route.identifier in self.disabled_routes:
                     self.log.debug("disabled on %s(%s)" % (monitor_route.dev, monitor_route.identifier))
                     self.disabled_routes[monitor_route.identifier] = route
                 continue
             # If monitoring was enabled again, log this.
-            if interfaces and monitor_route.identifier in self.disabled_routes:
+            if not is_disabled and monitor_route.identifier in self.disabled_routes:
                 self.log.debug("enabled on %s(%s)" % (monitor_route.dev, monitor_route.identifier))
                 del self.disabled_routes[monitor_route.identifier]
 
             # Filter out unassigned interfaces, if fwagent_conf.yaml orders that.
             #
-            if not interfaces and not fwglobals.g.cfg.WAN_MONITOR_UNASSIGNED_INTERFACES:
+            if is_via_interface and not interfaces and not fwglobals.g.cfg.WAN_MONITOR_UNASSIGNED_INTERFACES:
                 if not monitor_route.identifier  in self.disabled_routes:
                     self.log.debug(f"disabled on unassigned {monitor_route.dev}({monitor_route.identifier})")
                     self.disabled_routes[monitor_route.identifier] = monitor_route
                 continue
             # If interface was assigned again, log this.
-            if not interfaces and monitor_route.identifier in self.disabled_routes:
+            if is_via_interface and not interfaces and monitor_route.identifier in self.disabled_routes:
                 self.log.debug(f"enabled on unassigned {monitor_route.dev}({monitor_route.identifier})")
                 del self.disabled_routes[monitor_route.identifier]
 
