@@ -873,6 +873,12 @@ def dev_id_to_linux_if(dev_id):
     # lrwxrwxrwx 1 root root 0 Jul  4 16:21 enp0s9 -> ../../devices/pci0000:00/0000:00:09.0/net/enp0s9
     # lrwxrwxrwx 1 root root 0 Jul  4 16:21 lo -> ../../devices/virtual/net/lo
 
+    # Ignore virtual loopback interfaces - loopback interfaces that user can configure
+    # on flexiManage and that never appear in Linux when VPP does not run.
+    #
+    if is_loopback_interface(dev_id=dev_id):
+        return None
+
     # We get 0000:00:08.01 from management and not 0000:00:08.1, so convert a little bit
     dev_id = dev_id_to_short(dev_id)
     _, addr = dev_id_parse(dev_id)
@@ -4246,7 +4252,7 @@ def is_loopback_interface(dev_id=None, if_name=None):
     '''Check if dev_id/if_name stands for Edge Loopback interface.
     '''
     if dev_id:
-        return 'loopback' in dev_id
+        return dev_id.startswith('loopback:')
     elif if_name:
         if_id = if_name.replace('loop', '')
         if if_id.isdigit():
