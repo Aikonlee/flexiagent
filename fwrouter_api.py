@@ -360,6 +360,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         for interface in interfaces:
             dev_id = interface['dev_id']
             if (fwutils.is_vlan_interface(dev_id=dev_id) or
+               fwutils.is_loopback_interface(dev_id=dev_id) or
                fwpppoe.is_pppoe_interface(dev_id=dev_id)):
                 continue
             tap_name = fwutils.dev_id_to_tap(dev_id)
@@ -540,6 +541,9 @@ class FWROUTER_API(FwCfgRequestHandler):
         if not self.monitor_interfaces:
             for interface in fwglobals.g.router_cfg.get_interfaces():
                 dev_id  = interface['dev_id']
+                if fwutils.is_loopback_interface(dev_id=dev_id):
+                    # no need to monitor virtual loopback interfaces
+                    continue
                 if_name = fwutils.dev_id_to_tap(dev_id)
                 cached_interface = {}
                 cached_interface['if_name'] = if_name
@@ -1023,7 +1027,8 @@ class FWROUTER_API(FwCfgRequestHandler):
 
         if re.match('(add|remove)-interface', request['message']):
             if self.state_is_started():
-                if not fwutils.is_vlan_interface(dev_id=request['params']['dev_id']):
+                if not fwutils.is_vlan_interface(dev_id=request['params']['dev_id']) and \
+                   not fwutils.is_loopback_interface(dev_id=request['params']['dev_id']):
                     restart_router  = True
             return _return_val()
         elif re.match('(add|remove)-qos-policy', request['message']):
@@ -1038,7 +1043,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         else:   # aggregated request
             add_remove_requests = {}
             modify_requests = {}
-            only_vlans = True
+            only_vlans_and_loopbacks = True
             for _request in request['params']['requests']:
                 if re.match('(add|remove)-qos-policy', _request['message']):
                     if (_should_restart_on_qos_policy(_request)):
@@ -1048,8 +1053,9 @@ class FWROUTER_API(FwCfgRequestHandler):
                 elif re.match('(add|remove)-interface', _request['message']):
                     dev_id = _request['params']['dev_id']
                     # Track vlans. If only vlans in add/remove requests do not restart router
-                    if not fwutils.is_vlan_interface(dev_id=dev_id):
-                        only_vlans = False
+                    if not fwutils.is_vlan_interface(dev_id=dev_id) and \
+                       not fwutils.is_loopback_interface(dev_id=dev_id):
+                        only_vlans_and_loopbacks = False
                     # check if requests list contains remove-interface and add-interface for the same dev_id.
                     # If found, it means that these two requests were created for modify-interface
                     if not dev_id in add_remove_requests:
@@ -1071,7 +1077,7 @@ class FWROUTER_API(FwCfgRequestHandler):
                         modify_requests[dev_id] = _request
 
             if add_remove_requests and self.state_is_started():
-                if not only_vlans:
+                if not only_vlans_and_loopbacks:
                     restart_router = True
             if modify_requests and self.state_is_started():
                 restart_dhcp_service = True

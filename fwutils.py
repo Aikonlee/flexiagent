@@ -462,7 +462,7 @@ def dev_id_to_full(dev_id):
     :returns: full device bus address.
     """
     (addr_type, addr) = dev_id_parse(dev_id)
-    if addr_type == 'usb':
+    if addr_type == 'usb' or is_loopback_interface(dev_id=dev_id):
         return dev_id
 
     pc = addr.split('.')
@@ -480,7 +480,7 @@ def dev_id_to_short(dev_id):
     :returns: Short PCI address.
     """
     addr_type, addr = dev_id_parse(dev_id)
-    if addr_type == 'usb':
+    if addr_type == 'usb' or is_loopback_interface(dev_id=dev_id):
         return dev_id
 
     l = addr.split('.')
@@ -632,6 +632,7 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
             is_wifi = fwwifi.is_wifi_interface(if_name)
             is_lte = fwlte.is_lte_interface(if_name)
             is_vlan = is_vlan_interface(dev_id=dev_id)
+            is_loopback = is_loopback_interface(dev_id=dev_id)
 
             if is_lte:
                 interface['deviceType'] = 'lte'
@@ -642,6 +643,8 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
             elif is_vlan:
                 interface['deviceType'] = 'vlan'
                 interface['driver'] = 'vlan'
+            elif is_loopback:
+                interface['deviceType'] = 'loopback'
             else:
                 interface['deviceType'] = 'dpdk'
 
@@ -864,6 +867,12 @@ def dev_id_to_linux_if(dev_id):
     # lrwxrwxrwx 1 root root 0 Jul  4 16:21 enp0s9 -> ../../devices/pci0000:00/0000:00:09.0/net/enp0s9
     # lrwxrwxrwx 1 root root 0 Jul  4 16:21 lo -> ../../devices/virtual/net/lo
 
+    # Ignore virtual loopback interfaces - loopback interfaces that user can configure
+    # on flexiManage and that never appear in Linux when VPP does not run.
+    #
+    if is_loopback_interface(dev_id=dev_id):
+        return None
+
     # We get 0000:00:08.01 from management and not 0000:00:08.1, so convert a little bit
     dev_id = dev_id_to_short(dev_id)
     _, addr = dev_id_parse(dev_id)
@@ -914,7 +923,7 @@ def dev_id_is_vmxnet3(dev_id):
     # We get pci:0000:00:08.01 from management and not 0000:00:08.1, so convert a little bit
     dev_id = dev_id_to_short(dev_id)
     addr_type, addr = dev_id_parse(dev_id)
-    if addr_type == 'usb':
+    if addr_type == 'usb' or is_loopback_interface(dev_id=dev_id):
         return False
 
     try:
@@ -1798,6 +1807,11 @@ def reset_router_api_db(enforce=False):
         min_id, max_id = fwglobals.g.LOOPBACK_ID_SWITCHES
         router_api_db['switch_bridges'] = {
             'vacant_ids': list(range(min_id, max_id, 2))
+        }
+    if not 'loopback_interfaces' in fwglobals.g.db['router_api'] or enforce:
+        min_id, max_id = fwglobals.g.LOOPBACK_ID_LOGICAL_INTERFACE
+        router_api_db['loopback_interfaces'] = {
+            'vacant_ids': list(range(min_id, max_id, 1))
         }
     if not 'tunnel_bridges' in fwglobals.g.db['router_api'] or enforce:
         min_id, max_id = fwglobals.g.LOOPBACK_ID_TUNNELS
@@ -2934,6 +2948,8 @@ def get_interface_link_state(if_name, dev_id, device_type=None):
     if not fwglobals.g.router_api.state_is_started():
         # no need to check for tap if router is not running
         return _return_ethtool_value(if_name)
+    elif device_type == 'loopback':
+        return 'up'
 
     if not is_interface_assigned_to_vpp(dev_id):
         # no need to check for tap if interface is not assigned to vpp
@@ -4314,6 +4330,17 @@ def deserialize(obj, obj_str):
             raise KeyError(f'_restore: illegal attribute "{key}: {val}"')
         setattr(obj, key, val)
 
+def is_loopback_interface(dev_id=None, if_name=None):
+    '''Check if dev_id/if_name stands for Edge Loopback interface.
+    '''
+    if dev_id:
+        return dev_id.startswith('loopback:')
+    elif if_name:
+        if_id = if_name.replace('loop', '')
+        if if_id.isdigit():
+            return int(if_id) in fwglobals.g.LOOPBACK_ID_LOGICAL_INTERFACE
+    return False
+
 def is_vlan_interface(dev_id=None, if_name=None):
     '''Check if dev_id/if_name stands for VLAN interface.
     '''
@@ -4463,6 +4490,58 @@ def allocate_bridge_id(object_id, type, result_cache=None):
         result_cache['cache']['bridge_id_1'] = bridge_id+1
 
     return bridge_id
+
+def release_loopback_id(object_id):
+    router_api_db = fwglobals.g.db['router_api']
+    loopbacks_db = router_api_db['loopback_interfaces']
+
+    loopback_id = get_loopback_id(object_id)
+    if not loopback_id:
+        return (True, None)
+    del loopbacks_db[object_id]
+    loopbacks_db['vacant_ids'].append(loopback_id)
+    loopbacks_db['vacant_ids'].sort()
+
+    # SqlDict can't handle in-memory modifications, so we have to replace whole top level dict
+    fwglobals.g.db['router_api'] = router_api_db
+
+def get_loopback_id(object_id):
+    router_api_db = fwglobals.g.db['router_api']
+    loopbacks_db = router_api_db['loopback_interfaces']
+    return loopbacks_db.get(object_id)
+
+def allocate_loopback_id(object_id, result_cache):
+    """Get a loopback identifier.
+
+    :returns: A loopback identifier.
+    """
+    router_api_db = fwglobals.g.db['router_api']
+    loopbacks_db = router_api_db['loopback_interfaces']
+
+    # Check if loopback id already created for this address
+    loopback_id = get_loopback_id(object_id)
+
+    # Allocate a new id
+    if not loopback_id:
+        if loopbacks_db['vacant_ids']:
+            loopback_id = loopbacks_db['vacant_ids'].pop(0)
+        else:
+            raise Exception(f'Failed to allocate loopback_id, vacant_ids is empty')
+
+    # SqlDict can't handle in-memory modifications, so we have to replace whole top level dict
+    router_api_db['loopback_interfaces'][object_id] = loopback_id
+    fwglobals.g.db['router_api'] = router_api_db
+
+    vpp_if_name = f'loop{loopback_id}'
+    fwglobals.g.cache.dev_id_to_vpp_if_name[object_id] = vpp_if_name
+    fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_if_name] = object_id
+
+    # Store 'loopback_id' in cache if provided by caller
+    #
+    if result_cache and result_cache['result_attr'] == 'loopback_id':
+        result_cache['cache']['loopback_id'] = loopback_id
+
+    return loopback_id
 
 def check_internet(addresses=None, url=None):
     '''Pings some public network and checks if DNS resolution works.
