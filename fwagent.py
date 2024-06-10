@@ -1295,28 +1295,42 @@ def daemon_rpc(func, ignore_exception=False, **kwargs):
 
     :returns: None.
     """
+    arguments = json.dumps(kwargs, cls=fwutils.FwJsonEncoder)
+    fwglobals.log.debug(f"invoke remote FwagentDaemon::{func}({arguments})", to_terminal=False)
+
+    agent_daemon = Pyro4.Proxy(fwglobals.g.FWAGENT_DAEMON_URI)
+
+    # Firstly try to bind to the running daemon.
+    # We do this explicitly to control timeout of connecting.
     try:
-        agent_daemon = Pyro4.Proxy(fwglobals.g.FWAGENT_DAEMON_URI)
-        agent_daemon._pyroTimeout = 600  # seconds - avoid stuck on infinite loop in remote instance
-        fwglobals.log.debug("invoke remote FwagentDaemon::%s(%s)" % (func, json.dumps(kwargs, cls=fwutils.FwJsonEncoder)), to_terminal=False)
+        agent_daemon._pyroTimeout = 5  # seconds - avoid stuck on connecting proxy to daemon
+        agent_daemon._pyroBind()
+    except Exception as _e:
+        fwglobals.log.debug(f"FwagentDaemon::{func}({arguments}) failed: {_e}")
+        if ignore_exception:
+            return None
+        raise _e
+
+    # Now invoke the remote procedure
+    try:
+        agent_daemon._pyroTimeout = 600  # seconds - avoid stuck in remote instance
         return agent_daemon.rpc_handler(func, **kwargs)
-    except Pyro4.errors.CommunicationError as e:
-        fwglobals.log.debug("ignore FwagentDaemon::%s(%s)" % (func, str(e)))
+    except Pyro4.errors.CommunicationError as _e:
+        fwglobals.log.debug(f"FwagentDaemon::{func}({arguments}) failed: {_e}")
         if ignore_exception:
-            fwglobals.log.debug("ignore FwagentDaemon::%s(%s): daemon does not run/respond" % (func, json.dumps(kwargs, cls=fwutils.FwJsonEncoder)))
             return None
-        raise Exception("daemon does not run/respond")
-    except Exception as e:
+        raise Exception("daemon does not respond") from _e
+    except Exception as _e:
         if ignore_exception:
-            fwglobals.log.debug("FwagentDaemon::%s(%s) failed: %s" % (func, json.dumps(kwargs, cls=fwutils.FwJsonEncoder), str(e)))
-            ex_type, ex_value, ex_tb = sys.exc_info()
-            Pyro4.util.excepthook(ex_type, ex_value, ex_tb)
+            bt = Pyro4.util.getPyroTraceback()
+            fwglobals.log.debug(f"FwagentDaemon::{func}({arguments}) failed: {_e}: {bt}")
             return None
-        raise e
+        raise _e
 
 def daemon_is_alive():
     try:
         daemon = Pyro4.Proxy(fwglobals.g.FWAGENT_DAEMON_URI)
+        daemon._pyroTimeout = 5  # seconds - avoid stuck
         daemon.ping()   # Check if daemon runs
         return True
     except Pyro4.errors.CommunicationError:
