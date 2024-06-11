@@ -662,7 +662,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         if self.router_state != new_state:
             old_state = self.router_state
             self.router_state = new_state
-            self.log.debug(f"state_change: {old_state} -> {new_state}, reason: {reason}")
+            self.log.debug(f"state_change: {old_state} -> {new_state}{f', reason: {reason}' if reason else ''}")
 
         # On failure record the failure reason into file and kill vpp.
         # The file is used to persist reboot and to update flexiManage of

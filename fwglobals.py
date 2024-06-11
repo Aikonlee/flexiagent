@@ -24,6 +24,7 @@ import copy
 import glob
 import json
 import hashlib
+import mergedeep
 import os
 import Pyro4
 import random
@@ -244,30 +245,10 @@ class Fwglobals(FwObject):
                 self.WAN_MONITOR_PROBE_TIMEOUT         = DEFAULT_WAN_MONITOR_PROBE_TIMEOUT
                 self.DAEMON_SOCKET_NAME  = DEFAULT_DAEMON_SOCKET_NAME
                 self.WATCHDOG_DEADLOCK_ENABLED         = DEFAULT_WATCHDOG_DEADLOCK_ENABLED
-                self.WATCHDOG_CFG_CHANGE_WINDOW        = DEFAULT_WATCHDOG_CFG_CHANGE_WINDOW
+                self.WATCHDOG_ROUTER_CFG_WINDOW        = DEFAULT_WATCHDOG_ROUTER_CFG_WINDOW
             if self.DEBUG and log:
                 log.set_level(FWLOG_LEVEL_DEBUG)
-            self.debug = {
-                'daemon': {
-                    'standalone': False,
-                },
-                'agent': {
-                    'features': {
-                        'pppoe': {
-                            'enabled': True
-                        },
-                        'stun': {
-                            'enabled': True
-                        },
-                        'wan_monitor': {
-                            'enabled': True
-                        },
-                        'autosense': {
-                            'enabled': bool(os.path.exists('/usr/bin/fwautosense'))
-                        }
-                    },
-                },
-            }
+            self.debug = None
 
 
     class FwCache:
@@ -310,7 +291,7 @@ class Fwglobals(FwObject):
             self.snapshots                  = self.db['SNAPSHOTS']
 
 
-    def __init__(self, log=None):
+    def __init__(self, log=None, debug_conf_file=None):
         """Constructor method
         """
         FwObject.__init__(self, log=log)
@@ -417,7 +398,7 @@ class Fwglobals(FwObject):
 
         # Load configuration from file
         self.cfg = self.FwConfiguration(self.FWAGENT_CONF_FILE, self.DATA_PATH, log=log)
-        self.load_debug_configuration_from_file(self.DEBUG_CONF_FILE)
+        self.load_debug_configuration_from_file(debug_conf_file if debug_conf_file else self.DEBUG_CONF_FILE)
 
         self.FWAGENT_DAEMON_HOST = self.cfg.DAEMON_SOCKET_NAME.split(":")[0]
         self.FWAGENT_DAEMON_PORT = int(self.cfg.DAEMON_SOCKET_NAME.split(":")[1])
@@ -447,8 +428,12 @@ class Fwglobals(FwObject):
 
         :returns: None.
         """
+        # Store aside parameters that we don't want to be overrode
+        debug_cfg = self.cfg.debug
         # Load configuration
         self.cfg.__init__(self.FWAGENT_CONF_FILE, self.DATA_PATH)
+        # Restore parameter that we don't want to be overrode
+        self.cfg.debug = debug_cfg
         # Print loaded configuration into log
         if self.cfg.DEBUG:
             self.log.debug("Fwglobals configuration: " + self.__str__(), to_terminal=False)
@@ -466,6 +451,38 @@ class Fwglobals(FwObject):
 
         :returns: None.
         """
+        # First of all load default values on the very first call.
+        # That makes an accessing code a bit more nice, as it won't need to check filed existence.
+        #
+        if self.cfg.debug is None:
+            self.cfg.debug = {
+                'daemon': {
+                    'standalone': False,
+                },
+                'agent': {
+                    'features': {
+                        'pppoe': {
+                            'enabled': True
+                        },
+                        'stun': {
+                            'enabled': True
+                        },
+                        'wan_monitor': {
+                            'enabled': True
+                        },
+                        'autosense': {
+                            'enabled': bool(os.path.exists('/usr/bin/fwautosense'))
+                        }
+                    },
+                    'requests': {
+                        'ignored': [],
+                    }
+                },
+                'interfaces': {
+                    'debugger_interface': {}
+                }
+            }
+
         if not os.path.isfile(debug_conf_file):
             # The default file might not exist - we do not expose it to users.
             if debug_conf_file != self.DEBUG_CONF_FILE:
@@ -473,21 +490,8 @@ class Fwglobals(FwObject):
             return
 
         with open(debug_conf_file, 'r') as debug_conf_file:
-            self.cfg.debug = yaml.load(debug_conf_file, Loader=yaml.SafeLoader)
-
-        # If 'autosense' does not present in file, add it, as it is required for agent logic.
-        # And I don't know when the autosense feature will be added.
-        # So, figure it's availability out of presence of /usr/bin/fwautosense script.
-        # When the feature wil be added, the code below could be removed.
-        #
-        if 'agent' not in self.cfg.debug:
-            self.cfg.debug.update({'agent': {}})
-        if 'features' not in self.cfg.debug['agent']:
-            self.cfg.debug['agent'].update({'features': {}})
-        if 'autosense' not in self.cfg.debug['agent']['features']:
-            self.cfg.debug['agent']['features'].update({'autosense': {
-                'enabled': bool(os.path.exists('/usr/bin/fwautosense'))
-            }})
+            loaded = yaml.load(debug_conf_file, Loader=yaml.SafeLoader)
+            mergedeep.merge(self.cfg.debug, loaded)
 
 
     def create_agent(self):
@@ -980,7 +984,7 @@ class Fwglobals(FwObject):
             return None
         return func
 
-def initialize(log_level=FWLOG_LEVEL_INFO, quiet=False):
+def initialize(log_level=FWLOG_LEVEL_INFO, quiet=False, debug_conf_file=None):
     """Initialize global instances of LOG, and GLOBALS.
 
     :param log_level:    LOG severity level.
@@ -994,5 +998,5 @@ def initialize(log_level=FWLOG_LEVEL_INFO, quiet=False):
         if quiet:
             log.set_target(to_terminal=False)
         global g
-        g = Fwglobals(log)
+        g = Fwglobals(log=log, debug_conf_file=debug_conf_file)
         g_initialized = True

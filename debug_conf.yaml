@@ -10,6 +10,8 @@ agent:
       enabled: true
     autosense:
       enabled: false
+  requests:
+    ignored: []
 network:
   debugger_interface:
     ethernets:

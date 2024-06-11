@@ -71,7 +71,13 @@ class _RecoverAbstract(FwObject):
 
     def _store(self):
         '''Serializes this recovery onto disk'''
-        serialized = json.dumps(self, cls=fwutils.FwJsonEncoderFwObject)
+        # We don't serialize whole self, as this function is called by FwRecoverConnection::store() ,
+        # and self, has reference to FwRecoverConnection object, so
+        # json.dumps(self, cls=fwutils.FwJsonEncoderFwObject) will encounter circular dependency.
+        #
+        #serialized = json.dumps(self, cls=fwutils.FwJsonEncoderFwObject)
+        self_reduced = {'state':self.state, 'reconnect_failures': self.reconnect_failures}
+        serialized = json.dumps(self_reduced, cls=fwutils.FwJsonEncoderFwObject)
         fwglobals.g.db.put(f'recovery/connection/{self}', serialized)
 
     def _restore(self):
@@ -83,11 +89,13 @@ class _RecoverAbstract(FwObject):
 class _RecoverRouterConfiguration(_RecoverAbstract):
     def start(self):
         if not self.recover.router_cfg_changed:
+            self.log.debug("router configuration was not changed since watchdog start")
             return
 
         elapsed = time.time() - self.recover.router_cfg_changed
-        if elapsed > fwglobals.g.cfg.WATCHDOG_ROUTER_CFG_WINDOW and \
-           fwglobals.g.cfg.WATCHDOG_ROUTER_CFG_WINDOW > 0:
+        window  = fwglobals.g.cfg.WATCHDOG_ROUTER_CFG_WINDOW
+        if elapsed > window:
+            self.log.debug(f"router configuration was not changed in last {window} seconds")
             return # probably configuration change is not related to disconnection
 
         if not fwglobals.g.router_api.state_is_started():
@@ -229,12 +237,11 @@ class FwRecoverConnection(FwObject):
                 # would run (and would stop VPP in order to try to recover),
                 # but it was disabled by user. In this case we should stop trials to recover
                 # connection by any type of recovery, as any type of recovery assumes change
-                # of device configuration, either vRouter configuration or Linux configuration.
-                # The latest has no impact when VPP runs, and the former should be not modified,
-                # as any modification will cause out of sync between vRouter configuration
-                # stored on device and vRouter configuration stored on flexiManage.
-                # This is forbidden state and flexiManage will try to fix it (using 'sync-device'
-                # request). Therefore, we are going to stop whole recovery process.
+                # of vRouter configuration. And if vRouter configuration is changed, it will become
+                # out of sync with configuration stored on flexiManage. This is forbidden state.
+                # flexiManage will try to fix it using 'sync-device' request, thus cancelling
+                # the recovery effect. To avoid flapping of connectivity due to configuration sync,
+                # stop the whole recovery process.
                 #
                 self.log.debug(f"disabling recovery was encountered: {recovery} -> stop recovering")
                 break
@@ -245,7 +252,9 @@ class FwRecoverConnection(FwObject):
         self._change_state(new_state)
 
     def update_connection_status(self, connected):
-        self.log.debug(f"connected={connected}, active_recovery={self.active_recovery}")
+        if self.active_recovery:  # don't flood log
+            self.log.debug(f"connected={connected}, active_recovery={self.active_recovery}")
+
         if connected:
             if self.active_recovery:
                 self.active_recovery.stop(recovered=True)

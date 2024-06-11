@@ -3677,6 +3677,7 @@ def exec(cmd, timeout=60, logger=None):
         ok, err = False, str(err)
     if logger:
         logger.debug(f"{cmd}: {ok}: {err}")
+    return (ok, err)
 
 def exec_with_timeout(cmd, timeout=60):
     """Run bash command with timeout option
@@ -4118,7 +4119,7 @@ def exec_with_retrials(cmd, retrials = 30, expected_to_fail=False):
         time.sleep(1)
     return False
 
-def call_func_with_retrials(func, args, check_func=None, check_args=None, retrials=30):
+def call_func_with_retrials(func, kargs=[], kwargs={}, check_func=None, check_kargs=[], check_kwargs={}, retrials=30):
     '''Calls the python function, and if the function fails, retries the call.
     The retrials are repeated every 1 second until either function succeeds or
     'retrials' limit is reached.
@@ -4129,12 +4130,9 @@ def call_func_with_retrials(func, args, check_func=None, check_args=None, retria
     ret = None
     for _ in range(retrials):
         try:
-            ret = func(*args)
+            ret = func(*kargs, **kwargs)
             if check_func:
-                if check_args:
-                    ret_check = check_func(check_args)
-                else:
-                    ret_check = check_func(check_args)
+                ret_check = check_func(*check_kargs, **check_kwargs)
                 if ret_check:
                     break
             elif ret:

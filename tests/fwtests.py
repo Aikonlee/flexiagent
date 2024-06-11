@@ -88,7 +88,7 @@ class TestFwagent:
                         # The now() uses microseconds, when log uses seconds only.
 
     def run_as_daemon(self, debug_conf_file=None, standalone=True):
-        if not debug_conf_file and standalone:
+        if not debug_conf_file and standalone:  # debug_conf_file should have 'standalone' property
             debug_conf_file = os.path.abspath(TEST_ROOT + '/debug_conf.yaml.standalone_no_features')
         debug_conf = f"--debug_conf={debug_conf_file}" if debug_conf_file else ''
         cmd = f'{self.fwagent_py} daemon {debug_conf} &'
@@ -106,7 +106,9 @@ class TestFwagent:
         if timeout == 0:
             raise Exception(f"timeout ({timeout} seconds) on waiting for daemon to start")
 
-    def cli(self, args, daemon=False, debug_conf_file=None, standalone=True, expected_vpp_cfg=None, expected_router_cfg=None, check_log=False):
+    def cli(self, args, daemon=False, debug_conf_file=None, standalone=True,
+            expected_vpp_cfg=None, expected_router_cfg=None,
+            check_log=False, set_log_start_marker=False):
         '''Invokes fwagent API.
 
         :param args:   the API function name and parameters to be invoked.
@@ -165,12 +167,18 @@ class TestFwagent:
 
         :param check_log: if True, the log since API execution will be grepped
                     for 'error: '. If found, the error will be returned.
+
+        :param set_log_start_marker: if True, the self.set_log_start_marker() will be called.
+                    It sets mark on log, where from the 'grep_log()' starts search.
         '''
 
         if check_log:
             start_time = datetime.datetime.now()
             time.sleep(1)   # Ensure that all further log times are greater than now()
                             # The now() uses microseconds, when log uses seconds only.
+
+        if set_log_start_marker:
+            self.set_log_start_marker()
 
         # Create instance of background fwagent if asked.
         if daemon:
@@ -261,6 +269,10 @@ class TestFwagent:
         os.system(f"sudo echo '' > {g.ROUTER_LOG_FILE}")
         os.system(f"sudo echo '' > {g.SYSLOG_FILE}")
 
+    def wait_log_line(self, pattern, timeout=30):
+        found = fwutils.call_func_with_retrials(self.grep_log, kargs=[pattern],  kwargs={"print_findings": False}, retrials=timeout)
+        return found
+
     def grep_log(self, pattern, print_findings=True, since=None):
         found = []
         if not since:
@@ -284,25 +296,6 @@ class TestFwagent:
         except subprocess.CalledProcessError:
             pass   # 'grep' returns failure on no match!
         return found
-
-    def wait_log_line(self, pattern, timeout=1):
-        '''Periodically greps agent log for pattern until the pattern is found.
-
-        :param pattern: the pattern for grep.
-        :param timeout: how much seconds wait for pattern to appear in log.
-
-        :returns: True on success, False if pattern was not found.
-        '''
-        # If 'cfg_to_check' is a file, convert it into list of tuples.
-        #
-        found = self.grep_log(pattern, print_findings=False)
-        while not found and timeout > 0:
-            time.sleep(1)
-            timeout -= 1
-            found = self.grep_log(pattern, print_findings=False)
-        if timeout == 0:
-            return False
-        return True
 
 
 def vpp_does_run():

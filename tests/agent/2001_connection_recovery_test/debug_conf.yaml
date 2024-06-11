@@ -4,12 +4,10 @@ agent:
   features:
     stun:
       enabled: false
-    wan_monitor:
-      enabled: false
     pppoe:
       enabled: false
-    autosense:
-      enabled: false
+  requests:
+    ignored: [sync-device]
 network:
   debugger_interface:
     ethernets:

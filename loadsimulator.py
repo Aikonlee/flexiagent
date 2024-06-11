@@ -191,6 +191,7 @@ class LoadSimulator(FwObject):
 
 def simulate(count=1):
     fwglobals.g.loadsimulator = LoadSimulator()
+    fwglobals.g.cfg.debug['agent']['requests']['ignored'].append("sync-device")
     fwglobals.g.loadsimulator.start(count)
     # Press CTRL-C to stop the simulation
 

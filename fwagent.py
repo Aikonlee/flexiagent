@@ -521,8 +521,10 @@ class FwAgent(FwObject):
                 self.ws.push_logger(fwglobals.g.logger_devnull)
                 self.start_stop_router_seq = msg['seq']
 
-            if req == "sync-device" and fwglobals.g.loadsimulator:
+            if req in fwglobals.g.cfg.debug['agent']['requests']['ignored']:
                 out_msgs = [{'seq':msg['seq'], 'msg':{'ok':1}}]
+                if req == "sync-device":
+                    fwutils.reset_device_config_signature()  # prevent flexiManage to retry 'sync-device'
             else:
                 out_msgs = fwglobals.g.message_handler.handle_incoming_message(msg)
             for msg in out_msgs:
@@ -930,7 +932,6 @@ class FwagentDaemon(FwObject):
         self.agent                  = None
         self.thread_rpc_loop        = None
         self.event_exit             = None
-        self.exiting                = False
 
         signal.signal(signal.SIGTERM, self._signal_handler)
         signal.signal(signal.SIGINT,  self._signal_handler)
@@ -1166,8 +1167,7 @@ def daemon(debug_conf_filename=None):
         try:
             agent_daemon.start_agent()
 
-            watchdog = threading.Thread(target=agent_daemon.watchdog, name='FwagentDaemon Watchdog')
-            watchdog.start()
+            fwglobals.g.watchdog.start()
 
             # Initialize 'event_exit' after start_agent()! It is needed to handle properly
             # the Ctrl-C during agent start! See FwagentDaemon._signal_handler().
@@ -1176,8 +1176,7 @@ def daemon(debug_conf_filename=None):
             agent_daemon.event_exit.wait()
             agent_daemon.event_exit.clear()
 
-            agent_daemon.exiting = True
-            watchdog.join()
+            fwglobals.g.watchdog.stop()
 
             agent_daemon.stop_agent(destroy_agent=True)
 

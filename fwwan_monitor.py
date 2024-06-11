@@ -121,11 +121,8 @@ class FwWanMonitor(FwObject):
         and that are alive, i.e. have internet connectivity, so the metric of routes through
         these interfaces is less than 2B.
         '''
-        alive  = []
         routes = list(self.routes.values())  # get a snapshot to work on it without locks
-        for r in routes:
-            if r.ok and not r.stale and r.self.metric < fwglobals.g.WAN_FAILOVER_METRIC_WATERMARK:
-                alive.insert(r)
+        alive  = [r for r in routes if r.ok]
         return alive
 
     def _get_server(self):

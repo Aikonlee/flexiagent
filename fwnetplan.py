@@ -889,7 +889,7 @@ def generate_recovery_netplan():
              r"        metric: 0\n")
 
     # Add network interface that might be used for debugging (or management)
-    debug_dev = fwglobals.g.cfg.debug.get('interfaces',{}).get('debugger_interface',{}).get('ethernets')
+    debug_dev = fwglobals.g.cfg.debug['interfaces']['debugger_interface'].get('ethernets')
     if debug_dev:
         dev_name   = debug_dev.keys()[0]
         dev_params = debug_dev[dev_name]

@@ -125,7 +125,7 @@ class FwWatchdogConnection(FwObject):
         self.reconnect_failures   = fwglobals.g.db.fetch('watchdog/connection/reconnect_failures', default_val=0)
         self.router_cfg_signature = None
 
-    def watch(self):
+    def watch(self, _):
         if fwglobals.g.cfg.WATCHDOG_ROUTER_CFG_WINDOW > 0:
             signature = fwutils.get_device_config_signature()
             if signature != self.router_cfg_signature:
@@ -150,11 +150,12 @@ class FwWatchdogConnection(FwObject):
             self.recovery.update_connection_status(connected)
 
 
-class FwWatchdog():
+class FwWatchdog(FwObject):
     """This class is dispatcher for all kind watchdogs in agent.
     It runs 1 sec loop and invokes routines of specialized watchdogs.
     """
     def __init__(self):
+        FwObject.__init__(self)
         self.thread_watchdog = None
         self.thread_deadlock = None  # Use separate thread for the Deadlock watchdog to ensure no locks
         self.watchdogs = [
@@ -181,12 +182,16 @@ class FwWatchdog():
             self.thread_deadlock = None
 
     def update_connection_status(self, connected):
-        if self.thread_watchdog:   # ensure the watchdog was started
-            self.connection_watchdog.update_connection_status(connected)
+        try:
+            if self.thread_watchdog:   # ensure the watchdog was started
+                self.connection_watchdog.update_connection_status(connected)
+        except Exception as e:
+            self.log.excep(f"update_connection_status: {e} ({traceback.format_exc()})")
+            # don't propagate watchdog exceptions to other thread
 
     def _watchdog(self, watchdogs):
         seconds = 0
-        while fwglobals.g.router_threads.teardown:
+        while not fwglobals.g.router_threads.teardown:
             for wd in watchdogs:
                 try:
                     wd.watch(seconds)

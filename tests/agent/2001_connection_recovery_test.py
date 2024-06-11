@@ -21,32 +21,32 @@
 import glob
 import os
 import shutil
+import subprocess
 import sys
-import time
 
 code_root = os.path.realpath(__file__).replace('\\','/').split('/tests/')[0]
 test_root = code_root + '/tests/'
 test_name = os.path.realpath(__file__)
+test_dir  = __file__.replace('.py', '')
 sys.path.append(code_root)
 sys.path.append(test_root)
 import fwglobals
 import fwtests
 import fwutils
 
-def test_netplan_recovery():
-    fwglobals.initialize()
+debug_conf_file = os.path.abspath(test_dir + '/debug_conf.yaml')
+fwglobals.initialize(debug_conf_file=debug_conf_file)
 
+cli_start_router_file = os.path.join(test_dir, 'start-router.cli')
+
+
+def netplan_recovery():
     with fwtests.TestFwagent() as agent:
 
-        cwd             = __file__.replace('.py', '')
-        debug_conf_file = os.path.abspath(cwd + '/debug_conf.yaml')
         agent.run_as_daemon(standalone=False, debug_conf_file=debug_conf_file)
 
-        # Load debug configuration into current instance too to have debugger interface
-        fwglobals.g.load_debug_configuration_from_file(debug_conf_file)
-
-        found = fwutils.call_func_with_retrials(agent.grep_log, ["connected to flexiManage"])
-        assert found, "looks like agent was not connected to flexiManage"
+        found = agent.wait_log_line("connected to flexiManage")
+        assert found, "agent is not connected to flexiManage"
 
         # Collect current yaml-s to be used for restore on exception
         #
@@ -60,7 +60,7 @@ def test_netplan_recovery():
                   r"  renderer: networkd\n"
                   r"  ethernets:\n")
         for _, dev in fwutils.get_kernel_interfaces().items():
-            if dev in fwglobals.g.cfg.debug.get('network',{}).get('debugger_interface',{}).get('ethernets',{}):
+            if dev in fwglobals.g.cfg.debug['network']['debugger_interface'].get('ethernets',{}):
                 continue    # skip debugging interfaces found in debug_conf.yaml
             config += (fr"    {dev}:\n"
                         r"      dhcp4: false\n")
@@ -68,27 +68,28 @@ def test_netplan_recovery():
 
         # Start test - spoil yamls and ensure the agent is recovered
         try:
-            agent.set_log_start_marker()
             fwglobals.log.debug(f"{test_name}: netplan recovery: start")
 
             os.system(f'printf "{config}" > {spoiled_yaml}')
-            for orig_yaml, temp_yaml in yamls.items():
-                shutil.move(orig_yaml, temp_yaml)
+            for orig_yaml, backup_yaml in yamls.items():
+                shutil.move(orig_yaml, backup_yaml)
             fwutils.netplan_apply(f"{test_name}: netplan recovery: started")
 
             connection_timeout = 120   # Limit on waiting WebSocket/TCP stack to detect no network and close connection
 
-            found = fwutils.call_func_with_retrials(agent.grep_log, ["retry connection in"], retrials=connection_timeout)
-            assert found, "looks like connected to flexiManage was not broken as a result of spoiling netplan"
+            agent.set_log_start_marker()
 
-            exists = fwutils.call_func_with_retrials(os.path.exists, [fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE], retrials=connection_timeout)
+            found = agent.wait_log_line("retry connection in", timeout=connection_timeout)
+            assert found, "connection was not broken as a result of spoiling netplan"
+
+            exists = fwutils.call_func_with_retrials(os.path.exists, kargs=[fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE], retrials=connection_timeout)
             assert exists, f"the recovery netplan was not activated: {fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE} not found"
 
             exists = glob.glob(f"{spoiled_yaml}{fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT}")
             assert exists, f"the bad netplan file {spoiled_yaml} was not marked with '{fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT}'"
 
-            found = fwutils.call_func_with_retrials(agent.grep_log, ["connected to flexiManage"], retrials=connection_timeout)
-            assert found, "looks like agent was not connected to flexiManage after netplan recovery"
+            found = agent.wait_log_line("connected to flexiManage", timeout=connection_timeout)
+            assert found, "still not connected after netplan recovery"
 
         except Exception as e:
             raise e
@@ -97,11 +98,56 @@ def test_netplan_recovery():
             fwutils.os_remove(fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE)
             fwutils.os_remove(f'/etc/netplan/*{fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT}')
             fwutils.os_remove(spoiled_yaml)
-            for orig_yaml, temp_yaml in yamls.items():
-                if os.path.exists(temp_yaml):
-                    shutil.move(temp_yaml, orig_yaml)
+            for orig_yaml, backup_yaml in yamls.items():
+                if os.path.exists(backup_yaml):
+                    shutil.move(backup_yaml, orig_yaml)
             fwutils.netplan_apply(f"{test_name}: netplan recovery: finished")
 
 
+def router_cfg_change_recovery():
+
+    with fwtests.TestFwagent() as agent:
+
+        agent.run_as_daemon(debug_conf_file=debug_conf_file)
+
+        found = agent.wait_log_line("connected to flexiManage")
+        assert found, "agent is not connected to flexiManage"
+
+        (ok, _) = agent.cli('-f %s' % cli_start_router_file, set_log_start_marker=True)
+        assert ok, f"failed to inject {cli_start_router_file}"
+
+        found = agent.wait_log_line("connected to flexiManage", timeout=90)
+        assert found, "agent is not connected to flexiManage after vRouter start"
+
+        # Start test - break connectivity by removal all default routes.
+        # The recovery should start as injected above cli_start_router_file is considered
+        # to be a configuration change! And it happened in less than WATCHDOG_ROUTER_CFG_WINDOW.
+        #
+        cmd = 'ip route show default'
+        default_route = subprocess.check_output(cmd, shell=True).decode().strip()
+        cmd = 'ip route del ' + default_route
+        subprocess.check_call(cmd, shell=True)
+        fwglobals.log.debug(f'{cmd}: succeeded', to_terminal=False)
+
+        found = agent.wait_log_line("failed to connect", timeout=220) # > WATCHDOG_ROUTER_CFG_WINDOW
+        assert found, "connection was not lost"
+
+        found = agent.wait_log_line("FwRecoveryState.IDLE -> FwRecoveryState.IN_PROGRESS")
+        assert found, "recovery was not started"
+
+        found = agent.wait_log_line("connected to flexiManage", timeout=60)
+        assert found, "connection was not restored"
+
+        found = agent.wait_log_line("FwRecoveryState.IN_PROGRESS -> FwRecoveryState.IDLE")
+        assert found, "recovery was not finished"
+
+
+def test():
+    print("")
+    print("    netplan_recovery")
+    netplan_recovery()
+    print("    router_cfg_change_recovery")
+    router_cfg_change_recovery()
+
 if __name__ == '__main__':
-    test_netplan_recovery()
+    test()
