@@ -21,6 +21,7 @@
 ################################################################################
 
 import enum
+import ipaddress
 import json
 import os
 import re
@@ -143,8 +144,10 @@ class FWROUTER_API(FwCfgRequestHandler):
         self.thread_watchdog     = None
         self.thread_tunnel_stats = None
         self.thread_monitor_interfaces = None
+        self.thread_monitor_vrrp = None
         self.vpp_coredump_in_progress = False
         self.monitor_interfaces  = {}  # Interfaces that are monitored for IP changes
+        self.vpp_link_statuses   = {}  # dict contains map of link state by dev_id
         self.vrrp_state      = fwglobals.g.db.fetch('router_api/vrrp/state')
 
         pending_cfg_db = fwrouter_cfg.FwRouterCfg(pending_cfg_file)
@@ -196,6 +199,208 @@ class FWROUTER_API(FwCfgRequestHandler):
         if self.state_is_started():
             fwtunnel_stats.tunnel_stats_test()
 
+    def monitor_vrrp_thread_func(self, ticks):
+        if not self.state_is_started():
+            return
+
+        vrrp_groups = fwglobals.g.router_cfg.get_vrrp_groups()
+        vrrp_dump  = fwglobals.g.router_api.vpp_api.vpp.call('vrrp_vr_dump')
+
+        try:
+            if ticks % 3 == 0:  # Check link status every ~3 seconds
+                self._sync_vrrp_link_tracking_interfaces(vrrp_groups)
+        except Exception as e:
+            self.thread_monitor_vrrp.log_error(f"_sync_vrrp_link_tracking_interfaces: {str(e)} ({traceback.format_exc()})")
+
+        try:
+            self._sync_vrrp_connectivity_tracking_interfaces(vrrp_groups, vrrp_dump)
+        except Exception as e:
+            self.thread_monitor_vrrp.log_error(f"_sync_vrrp_connectivity_tracking_interfaces: {str(e)} ({traceback.format_exc()})")
+
+        try:
+            self._vrrp_disable_routing(vrrp_groups, vrrp_dump)
+        except Exception as e:
+            self.thread_monitor_vrrp.log_error(f"_vrrp_disable_routing: {str(e)} ({traceback.format_exc()})")
+
+    def _sync_vrrp_link_tracking_interfaces(self, vrrp_groups):
+        vrrp_router_ids_by_tracked_dev_id, \
+        vrrp_group_by_router_id, \
+        vpp_vrrp_tracked_dev_ids \
+            = self._get_vrrp_optional_tracked_interfaces(vrrp_groups)
+
+        vrrp_tracked_dev_ids_by_router_id = {id: {} for id in vrrp_group_by_router_id}
+
+        interfaces = fwglobals.g.router_cfg.get_interfaces()
+        for interface in interfaces:
+            dev_id = interface.get('dev_id')
+            vpp_link_status = self.vpp_link_statuses.get(dev_id)
+
+            virtual_router_ids = vrrp_router_ids_by_tracked_dev_id.get(dev_id, [])
+
+            if vpp_link_status == 'down':
+                for virtual_router_id in virtual_router_ids:
+                    vrrp_tracked_dev_ids_by_router_id[virtual_router_id].update({dev_id: False})
+            elif vpp_link_status == 'up':
+                for virtual_router_id in virtual_router_ids:
+                    vrrp_tracked_dev_ids_by_router_id[virtual_router_id].update({dev_id: True})
+
+        self._check_and_update_vrrp_tracked_interfaces(
+            vrrp_tracked_dev_ids_by_router_id,
+            vrrp_group_by_router_id,
+            vpp_vrrp_tracked_dev_ids
+        )
+
+    def get_routes(self, destination, via, proto=None):
+        cmd = f'ip r | grep {destination}.*{via}'
+        if proto:
+            cmd += f'.*{proto}'
+        try:
+            return subprocess.check_output(cmd, shell=True).decode().splitlines()
+        except Exception as e:
+            return []
+
+    def start_stop_vrrp(self, is_start, vr_id, sw_if_index):
+        fwglobals.g.router_api.vpp_api.vpp.call(
+            'vrrp_vr_start_stop',
+            is_start=1 if is_start else 0,
+            vr_id=vr_id,
+            sw_if_index=sw_if_index
+        )
+
+    def set_vrrp_priority(self, vr_id, remove_priority, add_priority, flags, addrs, interval, sw_if_index):
+        self.start_stop_vrrp(False, vr_id, sw_if_index)
+        fwglobals.g.router_api.vpp_api.vpp.call('vrrp_vr_add_del',
+            is_add=0,
+            vr_id=vr_id,
+            priority=remove_priority,
+            flags=flags, # (preemption_flag|accept_mode_flag)
+            addrs=addrs,
+            n_addrs=1,
+            interval=interval,
+            sw_if_index=sw_if_index
+        )
+
+        fwglobals.g.router_api.vpp_api.vpp.call('vrrp_vr_add_del',
+            is_add=1,
+            vr_id=vr_id,
+            priority=add_priority,
+            flags=flags, # (preemption_flag|accept_mode_flag)
+            addrs=addrs,
+            n_addrs=1,
+            interval=interval,
+            sw_if_index=sw_if_index
+        )
+
+        self.start_stop_vrrp(True, vr_id, sw_if_index)
+
+    def _sync_vrrp_connectivity_tracking_interfaces(self, vrrp_groups, vrrp_dump):
+        """Check if need to change VRRP priority based on interfaces/tunnels connectivity.
+        """
+        vrrp_by_id = {}
+        for vrrp in vrrp_dump:
+            vrrp_by_id[vrrp.config.vr_id] =  vrrp
+
+        for vrrp_group in vrrp_groups:
+            vr_id = vrrp_group.get('virtualRouterId')
+            if not vr_id in vrrp_by_id:
+                self.thread_monitor_vrrp.log_debug(f'VRRP ID {vr_id} does not exist in VPP')
+                continue
+
+            vpp_priority = vrrp_by_id[vr_id].config.priority
+            set_priority = vrrp_group.get('priority')
+            switch_reason = ''
+            if vrrp_group.get('trackWanMonitoring'):
+                optional_connectivity = []
+                for track_interface in vrrp_group.get('trackInterfaces', []):
+                    is_mandatory = track_interface.get('isMandatory')
+                    if not is_mandatory:
+                        optional_connectivity.append(True)
+
+                    dev_id = track_interface.get('devId')
+                    monitored = fwglobals.g.wan_monitor.routes.get(dev_id)
+                    if not monitored:
+                        continue
+
+                    if monitored.is_connected():
+                        continue
+
+                    if is_mandatory:
+                        switch_reason = f'Mandatory interface {dev_id} has no connectivity'
+                        set_priority = 1
+                        break
+                    else:
+                        optional_connectivity[-1] = False
+
+                if optional_connectivity and not any(optional_connectivity): # there is no even one connected(True)
+                    switch_reason = f'All optional interfaces have no connectivity'
+                    set_priority = 1
+
+            if vrrp_group.get('trackTunnelMonitoring'):
+                tunnel_stats = fwtunnel_stats.tunnel_stats_get()
+
+                optional_connectivity = []
+                for track_tunnel in vrrp_group.get('trackTunnels', []):
+                    is_mandatory = track_tunnel.get('isMandatory')
+                    if not is_mandatory:
+                        optional_connectivity.append(True)
+
+                    tunnel_num = track_tunnel.get('tunnelNum')
+                    tunnel_stat = tunnel_stats.get(tunnel_num)
+                    if not tunnel_stat:
+                        continue
+
+                    if tunnel_stat.get('status') == 'up':
+                        continue
+
+                    if is_mandatory:
+                        switch_reason = f'Mandatory tunnel number {tunnel_num} is in down state'
+                        set_priority = 1
+                        break
+                    else:
+                        optional_connectivity[-1] = False
+
+                if optional_connectivity and not any(optional_connectivity): # there is no even one connected(True)
+                    switch_reason = f'All optional tunnels have no connectivity'
+                    set_priority = 1
+
+            if vrrp_group.get('routesMonitoring'):
+                destination  = vrrp_group.get('routesMonitoring').get('destination')
+                via          = vrrp_group.get('routesMonitoring').get('via')
+                protocol     = vrrp_group.get('routesMonitoring').get('protocol')
+                monitor_type = vrrp_group.get('routesMonitoring').get('type')
+
+                route_exists = self.get_routes(destination, via, protocol)
+
+                if monitor_type == 'route-exist' and route_exists:
+                    set_priority = vrrp_group.get('priority')
+
+                elif monitor_type == 'route-not-exist' and not route_exists:
+                    set_priority = vrrp_group.get('priority')
+
+                else:
+                    route_str = f'monitored route ({destination} via {via} proto {protocol}))'
+                    if monitor_type == 'route-exist':
+                        switch_reason = f"expected {route_str} is not found"
+                    else:
+                        switch_reason = f"unexpected {route_str} is found"
+                    set_priority = 1
+
+            if set_priority != vpp_priority:
+                self.thread_monitor_vrrp.log_debug(f'going to update VRRP {vr_id} with priority {set_priority}: {switch_reason}')
+
+                preemption_flag  = 0x1 if vrrp_group.get('preemption') else 0  # see VRRP_API_VR_PREEMPT = 1 in vrrp_api.json
+                accept_mode_flag = 0x2 if vrrp_group.get('acceptMode') else 0 # see VRRP_API_VR_ACCEPT = 2 in vrrp_api.json
+                virtual_ip = ipaddress.ip_address(vrrp_group.get('virtualIp'))
+                self.set_vrrp_priority(
+                    vr_id,
+                    vpp_priority,
+                    set_priority,
+                    (preemption_flag|accept_mode_flag),
+                    [virtual_ip],
+                    vrrp_by_id[vrrp.config.vr_id].config.interval,
+                    vrrp_by_id[vrrp.config.vr_id].config.sw_if_index
+                )
+
     def monitor_interfaces_thread_func(self, ticks):
         """Monitors VPP interfaces for various dynamic data like DHCP IP addresses,
         link status (carrier-on/no-carrier) and other and adjust system with
@@ -220,21 +425,12 @@ class FWROUTER_API(FwCfgRequestHandler):
             self.thread_monitor_interfaces.log_error(
                 f"_sync_interfaces: {str(e)} ({traceback.format_exc()})")
 
-        try:
-            self._sync_vrrp_state()
-        except Exception as e:
-            self.thread_monitor_interfaces.log_error(
-                f"_sync_vrrp_state: {str(e)} ({traceback.format_exc()})")
-
-
-    def _sync_vrrp_state(self):
-
-        if not fwglobals.g.router_cfg.get_vrrp_groups() and self.vrrp_state is None:
+    def _vrrp_disable_routing(self, vrrp_groups, vrrp_dump):
+        if not vrrp_groups and self.vrrp_state is None:
             return
 
         # Figure out the current master/backup state.
         #
-        vrrp_dump  = fwglobals.g.router_api.vpp_api.vpp.call('vrrp_vr_dump')
         if vrrp_dump:
             # to deduce BACKUP state all VRRP groups should be BACKUP
             vrrp_state = 'BACKUP'
@@ -285,8 +481,7 @@ class FWROUTER_API(FwCfgRequestHandler):
 
         self.vrrp_state = vrrp_state
 
-
-    def _get_vrrp_optional_tracked_interfaces(self):
+    def _get_vrrp_optional_tracked_interfaces(self, vrrp_groups):
         '''This function builds helper mappings between dev-id of the VRRP tracked interfaces
            and VRRP Virtual Router ID-s. As well it fetches dev-ids of the interfaces actually
            tracked by VPP.
@@ -295,7 +490,6 @@ class FWROUTER_API(FwCfgRequestHandler):
         vrrp_group_by_router_id  = {} # -> { 5: vrrp_group  }
         tracked_dev_ids = [] # -> [dev_id, dev_id]
 
-        vrrp_groups = fwglobals.g.router_cfg.get_vrrp_groups()
         for vrrp_group in vrrp_groups:
             router_id = vrrp_group.get('virtualRouterId')
 
@@ -349,14 +543,6 @@ class FWROUTER_API(FwCfgRequestHandler):
         restart_dhcpd = False
 
         interfaces = fwglobals.g.router_cfg.get_interfaces()
-
-        vrrp_router_ids_by_tracked_dev_id, \
-        vrrp_group_by_router_id, \
-        vpp_vrrp_tracked_dev_ids \
-            = self._get_vrrp_optional_tracked_interfaces()
-
-        vrrp_tracked_dev_ids_by_router_id = {id: {} for id in vrrp_group_by_router_id}
-
         for interface in interfaces:
             dev_id = interface['dev_id']
             if (fwutils.is_vlan_interface(dev_id=dev_id) or
@@ -393,23 +579,11 @@ class FWROUTER_API(FwCfgRequestHandler):
                     self.log.debug(f"restarting VRRP ID {virtual_router_id}. dev_id={dev_id}. tap_name={tap_name}")
                     fwutils.vpp_vrrp_restart(vr_id=virtual_router_id, dev_id=dev_id)
 
-            virtual_router_ids = vrrp_router_ids_by_tracked_dev_id.get(dev_id, [])
-            if status_vpp == 'down':
-                for virtual_router_id in virtual_router_ids:
-                    vrrp_tracked_dev_ids_by_router_id[virtual_router_id].update({dev_id: False})
-            elif status_vpp == 'up':
-                for virtual_router_id in virtual_router_ids:
-                    vrrp_tracked_dev_ids_by_router_id[virtual_router_id].update({dev_id: True})
+            self.vpp_link_statuses[dev_id] = status_vpp
 
         if restart_dhcpd:
             time.sleep(1)  # give a second to Linux to reconfigure interface
             fwglobals.g.dhcp_server.restart()
-
-        self._check_and_update_vrrp_tracked_interfaces(
-            vrrp_tracked_dev_ids_by_router_id,
-            vrrp_group_by_router_id,
-            vpp_vrrp_tracked_dev_ids
-        )
 
     def _check_and_update_vrrp_tracked_interfaces(self, dev_ids_by_router_id, vrrp_group_by_router_id, vpp_tracked_dev_ids):
         '''
@@ -1500,6 +1674,9 @@ class FWROUTER_API(FwCfgRequestHandler):
         if self.thread_monitor_interfaces is None or self.thread_monitor_interfaces.is_alive() == False:
             self.thread_monitor_interfaces = fwthread.FwRouterThread(self.monitor_interfaces_thread_func, 'Interface Monitor', self.log)
             self.thread_monitor_interfaces.start()
+        if self.thread_monitor_vrrp is None or self.thread_monitor_vrrp.is_alive() == False:
+            self.thread_monitor_vrrp = fwthread.FwRouterThread(self.monitor_vrrp_thread_func, 'VRRP Monitor', self.log)
+            self.thread_monitor_vrrp.start()
 
     def _stop_threads(self):
         """Stop all threads.
@@ -1515,6 +1692,10 @@ class FWROUTER_API(FwCfgRequestHandler):
         if self.thread_monitor_interfaces:
             self.thread_monitor_interfaces.stop()
             self.thread_monitor_interfaces = None
+
+        if self.thread_monitor_vrrp :
+            self.thread_monitor_vrrp.stop()
+            self.thread_monitor_vrrp = None
 
     def _on_start_router_before(self):
         """Handles pre start VPP activities.

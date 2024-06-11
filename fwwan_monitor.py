@@ -108,6 +108,8 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
             if server['ok']:
                 connected = True
                 break
+
+        self.stats['connected'] = connected
         return connected
 
     def update_connectivity(self, server, is_ok):
@@ -232,7 +234,7 @@ class FwWanMonitor(FwObject):
     def get_stats(self):
         res = {}
         for route in self.routes:
-            identifier = str(self.routes[route].identifier) # must by str for device stats reply
+            identifier = str(self.routes[route].identifier) # must be str for device stats reply
             stats = self.routes[route].stats
             res[identifier] = stats
         return res
