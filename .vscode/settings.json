@@ -1,6 +1,8 @@
 {
     "cSpell.words": [
         "coredump",
+        "corefile",
+        "corefiles",
         "currpath",
         "dhcpd",
         "dpdk",
@@ -36,6 +38,9 @@
         "netaddr",
         "nicname",
         "OSPF",
+        "paramiko",
+        "pathlists",
+        "pidof",
         "pppoe",
         "psutil",
         "pyroute",

@@ -2,6 +2,7 @@ argcomplete
 getmac
 pyjwt
 netaddr
+paramiko
 Pyro4
 psutil
 ruamel.yaml

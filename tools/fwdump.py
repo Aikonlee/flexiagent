@@ -38,6 +38,7 @@ signal.signal(signal.SIGINT, fwdump_signal_handler)
 
 import json
 import os
+import paramiko
 import re
 import subprocess
 import sys
@@ -435,6 +436,43 @@ class FwDump(FwObject):
                     ]
         self._dump(dumpers)
 
+def upload_to_sftp(filename, url, prompt=""):
+    # Firstly parse the provided URL into username, password, hostname and port
+    # The format is:
+    #           [<username>[:<password>]@]<host>[:<port>]
+    # We firstly break string by rightmost '@' to avoid too complex regex :)
+    #
+    tokens = url.rsplit('@', 1)
+    username_password, hostname_port = tokens[0], tokens[1] if len(tokens) == 2 else (None, tokens[0])
+
+    m = re.match(r'([\w.-]+)(?::(\d+))?', hostname_port)
+    if not m:
+        print(f"{prompt}ERROR: failed to extract hostname (and port optionally) out of '{url}'")
+        return
+    hostname = m.group(1)
+    port     = m.group(2) if m.group(2) else 22
+    username = None
+    password = None
+    if username_password:
+        m = re.match(r'([\w.-]+)(?::(.+))?', username_password)
+        if m:
+            username, password = m.group(1), m.group(2)
+
+    # Now go and upload!
+    #
+    transport = paramiko.Transport((hostname, port))
+    try:
+        transport.connect(username=username, password=password)
+        sftp = paramiko.SFTPClient.from_transport(transport)
+        sftp.put(filename, os.path.basename(filename))
+        print(f"{prompt}uploaded to {hostname}")
+    except Exception as e:
+        print(f"{prompt}ERROR: failed to uploaded to {hostname}: {e}")
+    finally:
+        sftp.close()
+        transport.close()
+
+
 def main(args):
     with FwDump(temp_folder=args.temp_folder, quiet=args.quiet, full_dump=args.full_dump,
                 include_all_logs=args.include_all_logs,
@@ -457,6 +495,9 @@ def main(args):
             print(dump.prompt + 'done: %s' % dump.zip_file)
         else:
             print(dump.prompt + 'done: %s' % dump.temp_folder)
+
+        if dump.zip_file and args.sftp:
+            upload_to_sftp(dump.zip_file, args.sftp, dump.prompt)
 
 
 if __name__ == '__main__':
@@ -486,5 +527,7 @@ if __name__ == '__main__':
                         help="silent mode, overrides existing temporary folder if was provided with --temp_folder")
     parser.add_argument('--temp_folder', default=None,
                         help="folder where to keep not zipped dumped info")
+    parser.add_argument('--sftp', default=None,
+                        help="URL of SFTP server to upload generated archive: [<username>[:<password>]@]<host>[:<port>]")
     args = parser.parse_args()
     main(args)
