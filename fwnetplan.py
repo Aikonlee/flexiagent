@@ -873,35 +873,32 @@ def generate_recovery_netplan():
     if not linux_dev:
         fwglobals.log.error(f"generate_recovery_netplan: no linux name for {dev_id}")
         return
+
     address = fwutils.get_interface_address(dev, log_on_failure=True)
-    config = ( \
-             r"network:\n"
-             r"  renderer: networkd\n"
-             r"  ethernets:\n"
-            fr"    {linux_dev}:\n"
-             r"      dhcp4: false\n"
-            fr"      addresses: [{address}]\n"
-             r"      nameservers:\n"
-            fr"        addresses: {fwglobals.g.DEFAULT_DNS_SERVERS}\n"
-             r"      routes:\n"
-             r"      - to: default\n"
-            fr"        via: {via}\n"
-             r"        metric: 0\n")
+    recover_yaml = {
+        'network': {
+            'renderer': 'networkd',
+            'ethernets': {
+                linux_dev: {
+                    'dhcp4': False,
+                    'addresses': [ address ],
+                    'nameservers': {
+                        'addresses': fwglobals.g.DEFAULT_DNS_SERVERS
+                    },
+                    'routes': [
+                        { 'to': 'default', 'via': via, 'metric': 0 }
+                    ]
+                }
+            }
+        }
+    }
 
     # Add network interface that might be used for debugging (or management)
-    debug_dev = fwglobals.g.cfg.debug['interfaces']['debugger_interface'].get('ethernets')
-    if debug_dev:
-        dev_name   = debug_dev.keys()[0]
-        dev_params = debug_dev[dev_name]
-        config += (\
-            fr"    {dev_name}:\n"
-            fr"      dhcp4: {dev_params.get('dhcp4', False)}\n")
-        if 'addresses' in debug_dev:
-            config += ( \
-            fr"      addresses: {dev_params['addresses']}\n")
+    debug_devices = fwglobals.g.cfg.debug['interfaces']['debugger_interface']['ethernets']
+    recover_yaml['network']['ethernets'].update(debug_devices)
+    with open(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY, 'w', encoding="utf-8") as fd:
+        yaml.dump(recover_yaml, fd)
 
-    cmd = f'printf "{config}" > {fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY}'
-    fwutils.os_system(cmd, log_prefix="generate_recovery_netplan")
 
 def activate_recovery_netplan():
     fwglobals.log.debug("activate_recovery_netplan: replace all yaml-s with recovery one")

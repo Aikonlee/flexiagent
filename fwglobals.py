@@ -204,7 +204,7 @@ class Fwglobals(FwObject):
             DEFAULT_WAN_MONITOR_PROBE_TIMEOUT = 1000  # msec
             DEFAULT_DAEMON_SOCKET_NAME  = "127.0.0.1:9090"  # Used for RPC to daemon
             DEFAULT_WATCHDOG_DEADLOCK_ENABLED = True
-            DEFAULT_WATCHDOG_ROUTER_CFG_WINDOW = 180  # If change was in last 180, VPP will be stopped
+            DEFAULT_WATCHDOG_ROUTER_CFG_WINDOW = 240  # If user changed configuration in last 240 seconds, VPP might be stopped
             try:
                 with open(filename, 'r') as conf_file:
                     conf = yaml.load(conf_file, Loader=yaml.SafeLoader)
@@ -479,7 +479,9 @@ class Fwglobals(FwObject):
                     }
                 },
                 'interfaces': {
-                    'debugger_interface': {}
+                    'debugger_interface': {
+                        'ethernets': {}
+                    }
                 }
             }
 

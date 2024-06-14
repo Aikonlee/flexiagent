@@ -29,6 +29,7 @@ import traceback
 import sys
 
 import fwglobals
+import fwnetplan
 import fwrecover_connection
 import fwutils
 
@@ -139,6 +140,9 @@ class FwWatchdogConnection(FwObject):
 
         self.reconnect_failures = 0 if connected else self.reconnect_failures + 1
         fwglobals.g.db.put('watchdog/connection/reconnect_failures', self.reconnect_failures)
+
+        if connected:
+            fwnetplan.generate_recovery_netplan()
 
         if self.recovery.is_idle():
             if self.reconnect_failures < 2:

@@ -4032,7 +4032,7 @@ def os_system(cmd, log_prefix="", log=True, print_error=True, raise_exception_on
 
     return (not bool(rc), error)
 
-def os_remove(glob_pattern, raise_exception_on_error=False):
+def os_remove_files(glob_pattern, raise_exception_on_error=False):
     failed = {}
     for filepath in glob.glob(glob_pattern):
         try:

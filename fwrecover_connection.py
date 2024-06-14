@@ -39,6 +39,20 @@ class FwRecoveryState(enum.Enum):
     DISABLED    = 4
 
 class _RecoverAbstract(FwObject):
+    '''The _RecoverAbstract provides abstraction of recovery method used to recover from
+    the broken agent-to-flexiManage connection.
+        Recovery method is an object that runs some actions in order to ensure success
+    of re-connection to flexiManage. We call this object 'Recovery'. Various Recoveries implement
+    different approaches to ensure connection recovering. For example, the _RecoverNetplan Recovery
+    applies last working netplan yaml, the _RecoverAutosense Recovery resets the autosense feature
+    to factory default configuration, etc.
+        All recoveries implement same API for controlling and monitoring the recovery process,
+    like start(), stop(), etc. The  _RecoverAbstract object defines this API.
+        All recoveries are registered with and managed by the FwRecoverConnection object.
+    It decides which recovery to use and when. Today it simply iterates over list of Recoveries,
+    while having only one of them active at any given moment. If active recovery reports failure
+    to recover the connection, the FwRecoverConnection starts next recovery in list.
+    '''
     def __init__(self, recover):
         FwObject.__init__(self)
         self.state              = FwRecoveryState.IDLE
@@ -87,6 +101,17 @@ class _RecoverAbstract(FwObject):
             fwutils.deserialize(self, serialized)
 
 class _RecoverRouterConfiguration(_RecoverAbstract):
+    '''The _RecoverRouterConfiguration implements recovery of agent-to-flexiManage connection,
+    if the connection was lost due to bad user configuration.
+        As it is pretty hard to ensure that the reason for connection lose is user configuration,
+    we just adopt some simple heuristics: if configuration was changed in last 4 minutes,
+    and VPP runs, so the user configuration has impact, and DNS resolution for flexiManage URI works,
+    then we assume the connection was lost due to configuration change.
+        The Recovery just stops the VPP, so the Linux networking should take care.
+        As stopping VPP has bad impact on traffic, user can disable this Recovery by setting
+    the 'router_cfg_window' parameter in fwagent_conf.yaml to 0. As well, it can be adjusted to any
+    time the user consider could fit the production.
+    '''
     def start(self):
         if not self.recover.router_cfg_changed:
             self.log.debug("router configuration was not changed since watchdog start")
@@ -119,9 +144,17 @@ class _RecoverRouterConfiguration(_RecoverAbstract):
 
 
 class _RecoverNetplan(_RecoverAbstract):
-    '''Replaces the current netplan yaml-s with the recovery netplan yaml.
-    The latest is created every time the connection succeeded, and it includes
-    the minimal possible interface configuration to provide access to internet.
+    '''The _RecoverNetplan implements recovery of agent-to-flexiManage connection,
+    if the connection was lost due to bad netplan configuration.
+        As user can't manipulate netplan file directly, when VPP runs,
+    this Recovery happens only if VPP does not run. It is needed to handle cases,
+    where device was configured in lab, then was moved to the field, but Linux configuration was
+    not adjusted to the new place.
+        This Recovery replaces the current netplan yaml-s with the recovery netplan yaml.
+    The latest is created every time the connection succeeded, either when VPP runs or not.
+    It includes the minimal possible interface configuration that provide access to internet.
+    To do this magic, it just fetches the device from the default route and stores it's parameters
+    into recovery yaml.
     '''
     def start(self):
         if not os.path.exists(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY):
@@ -142,8 +175,11 @@ class _RecoverNetplan(_RecoverAbstract):
         fwnetplan.activate_recovery_netplan()
 
 class _RecoverAutosense(_RecoverAbstract):
-    '''Resets the autosense feature to the factory settings. That effectively
-    means the DHCP negotiation will be started on all available interfaces.
+    '''The _RecoverAutosense implements recovery of agent-to-flexiManage connection,
+    if the connection was lost due to bad network configuration, and if _RecoverNetplan failed.
+    It just restores the factory settings, effectively launching external DHCP client on all
+    available interfaces.
+        This Recovery runs only if VPP does not run.
     '''
     def start(self):
         if fwglobals.g.router_api.state_is_started():
@@ -156,7 +192,8 @@ class _RecoverAutosense(_RecoverAbstract):
         fwutils.exec("fwautosense -q --factory", logger=self.log)
 
 class _RecoverReboot(_RecoverAbstract):
-    '''Reboots the device, hoping that will fix the connection problem.
+    '''The _RecoverReboot is the last chance recovery, which just reboots the system.
+    Hopefully that will restore the connectivity.
     '''
     def start(self):
         if fwutils.check_internet():  # if internet is reachable, there is nothing to recover
@@ -168,12 +205,11 @@ class _RecoverReboot(_RecoverAbstract):
 
 class FwRecoverConnection(FwObject):
     '''Encapsulates and manages various types of recovery that run when connection of agent
-    to flexiManage is disconnected. For example, if netplan was broken at some stage,
-    tries to use recovery netplan yaml.
+    to flexiManage is lost. For example, it might run _RecoverNetplan recovery.
     When all types of recovery were tried and all of them failed to recover the connection,
-    the FwRecoverConnection moves to the FAILED state. Otherwise - to the IDLE state.
-    Can be restarted by calling 'start()' method. Calling 'start()' moves the object
-    to the IN_PROGRESS state.
+    the FwRecoverConnection moves to the FAILED state. On success, it moves to the IDLE state.
+    The recovery process can be re/started by calling 'start()' method. This moves the object
+    to IN_PROGRESS state.
     '''
     def __init__(self):
         FwObject.__init__(self)
@@ -259,7 +295,6 @@ class FwRecoverConnection(FwObject):
             if self.active_recovery:
                 self.active_recovery.stop(recovered=True)
                 self.active_recovery = None
-            fwnetplan.generate_recovery_netplan()
             self._change_state(FwRecoveryState.IDLE)
             return
 

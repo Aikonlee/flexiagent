@@ -60,7 +60,7 @@ def netplan_recovery():
                   r"  renderer: networkd\n"
                   r"  ethernets:\n")
         for _, dev in fwutils.get_kernel_interfaces().items():
-            if dev in fwglobals.g.cfg.debug['network']['debugger_interface'].get('ethernets',{}):
+            if dev in fwglobals.g.cfg.debug['network']['debugger_interface']['ethernets']:
                 continue    # skip debugging interfaces found in debug_conf.yaml
             config += (fr"    {dev}:\n"
                         r"      dhcp4: false\n")
@@ -68,7 +68,7 @@ def netplan_recovery():
 
         # Start test - spoil yamls and ensure the agent is recovered
         try:
-            fwglobals.log.debug(f"{test_name}: netplan recovery: start")
+            fwglobals.log.debug(f"{test_name}: netplan recovery: start", to_terminal=False)
 
             os.system(f'printf "{config}" > {spoiled_yaml}')
             for orig_yaml, backup_yaml in yamls.items():
@@ -94,10 +94,10 @@ def netplan_recovery():
         except Exception as e:
             raise e
         finally:
-            fwglobals.log.debug(f"{test_name}: netplan recovery: finalize")
-            fwutils.os_remove(fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE)
-            fwutils.os_remove(f'/etc/netplan/*{fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT}')
-            fwutils.os_remove(spoiled_yaml)
+            fwglobals.log.debug(f"{test_name}: netplan recovery: finalize", to_terminal=False)
+            fwutils.os_remove_files(fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE)
+            fwutils.os_remove_files(f'/etc/netplan/*{fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT}')
+            fwutils.os_remove_files(spoiled_yaml)
             for orig_yaml, backup_yaml in yamls.items():
                 if os.path.exists(backup_yaml):
                     shutil.move(backup_yaml, orig_yaml)
