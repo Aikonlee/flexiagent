@@ -69,17 +69,10 @@ class FwTrafficIdentifications(FwObject):
     def __init__(self, db_file, logger=None):
         FwObject.__init__(self)
 
-        # Traffic id to match rules
-        self.traffic_id_map = SqliteDict(
-            db_file, 'traffic_id', autocommit=True)
-        # Category to traffic id(s)
-        self.category_map = SqliteDict(db_file, 'category', autocommit=True)
-        # Traffic class to traffic id(s)
-        self.traffic_class_map = SqliteDict(
-            db_file, 'traffic_class', autocommit=True)
-        # Importance to traffic id(s)
-        self.importance_map = SqliteDict(
-            db_file, 'importance', autocommit=True)
+        self.traffic_id_map     = SqliteDict(f"{db_file}.traffic_id_to_acl", autocommit=True)
+        self.category_map       = SqliteDict(f"{db_file}.category_to_tid", autocommit=True)
+        self.traffic_class_map  = SqliteDict(f"{db_file}.traffic_class_to_tid", autocommit=True)
+        self.importance_map     = SqliteDict(f"{db_file}.importance_to_tid", autocommit=True)
         if logger:
             self.log = logger   # override default logger created by FwObject.__init__() 
 
