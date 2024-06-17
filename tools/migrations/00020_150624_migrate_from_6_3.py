@@ -76,6 +76,9 @@ def _migrate_traffic_id_database(upgrade):
 
 
 def migrate(prev_version=None, new_version=None, upgrade='upgrade'):
+    '''
+    This method is invoked by Linux dpkg on flexiwan-router package installation.
+    '''
     try:
         if upgrade == 'upgrade' and fwutils.version_less_than(prev_version, '6.4.12'):
             print("* Migrating Traffic Identification database to 6.4.12 format ...")
@@ -89,6 +92,10 @@ def migrate(prev_version=None, new_version=None, upgrade='upgrade'):
         print(f"Migration error: {__file__} : {e}")
 
 if __name__ == "__main__":
+    #
+    # This code is used for unit testing of this script. It does not run on real installation.
+    # Real installation imports this module and invokes the 'migrate()' method.
+    #
     upgrade = True if len(sys.argv) < 2 or sys.argv[1] == "--upgrade" else False
     if upgrade:
         prev_version, new_version, upgrade = '6.3', '6.5', "upgrade"
