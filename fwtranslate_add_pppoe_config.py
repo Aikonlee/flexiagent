@@ -20,6 +20,7 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 ################################################################################
 import fwglobals
+import fwutils
 
 # {
 #   "entity":"agent"
@@ -48,19 +49,21 @@ def modify_pppoe_config(new_params, old_params):
     return pppoe_config_translation_command(new_params, old_params)
 
 def pppoe_config_translation_command(new_params, old_params=None):
+    fwglobals.g.log.error(f'~~~~~pppoe_config_translation_command Enter -----')
     cmd_list = []
 
-    if_name = new_params.get('if_name')
+    dev_id  = new_params.get('dev_id')
+    if_name = fwutils.dev_id_to_linux_if(dev_id)
     params = {
-        'is_enabled': True,
+        'enabled': True,
         'if_name': if_name,
-        'username': new_params.get('username'),
+        'user': new_params.get('username'),
         'password': new_params.get('password'),
         'mtu': int(new_params.get('mtu')),
         'mru': int(new_params.get('mru')),
         'metric': int(new_params.get('metric')),
-        'usepeerdns': bool(new_params.get('usepeerdns')),
-        'nameservers': new_params.get('nameservers')
+        'usepeerdns': bool(new_params.get('usepeerdns', True)),
+        'nameservers': new_params.get('nameservers', [])
     }
 
     cmd = {}
@@ -79,6 +82,7 @@ def pppoe_config_translation_command(new_params, old_params=None):
     cmd['revert']['filter'] = "must"
     cmd_list.append(cmd)
 
+    fwglobals.g.log.error(f'~~~~~pppoe_config_translation_command Exit -----')
     return cmd_list
 
 

@@ -166,6 +166,8 @@ request_handlers = {
     'remove-lte':                   {'name': '_call_system_api', 'sign': True},
     'add-notifications-config':     {'name': '_call_system_api', 'sign': True},
     'remove-notifications-config':  {'name': '_call_system_api', 'sign': True},
+    'add-pppoe-config':             {'name': '_call_system_api', 'sign': True},
+    'remove-pppoe-config':          {'name': '_call_system_api', 'sign': True},
     'add-link-monitor':             {'name': '_call_system_api', 'sign': True},
     'modify-link-monitor':          {'name': '_call_system_api', 'sign': True},
     'remove-link-monitor':          {'name': '_call_system_api', 'sign': True},

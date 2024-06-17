@@ -33,6 +33,7 @@ import warnings
 warnings.filterwarnings(action="ignore", message="ignoring.*/sys/class/hwmon/hwmon", category=RuntimeWarning, module=".*psutil")
 import copy
 import csv
+import json
 import math
 import time
 import os
@@ -89,6 +90,7 @@ class FwStatistics(FwObject):
             'alerts_hash':          '',
             'wan_monitoring':       {},
             'dhcp':                 {},
+            'pppoe_stats':          [],
         }
 
     def __enter__(self):
@@ -274,6 +276,7 @@ class FwStatistics(FwObject):
 
         stats = dict(self.stats)
         system_health = self._get_system_health()
+        pppoe = fwglobals.g.pppoe
         self.updates_list.append({
                 'ok': stats['ok'],
                 'running': stats['running'],
@@ -290,6 +293,7 @@ class FwStatistics(FwObject):
                 'alerts_hash': fwglobals.g.notifications.get_alerts_hash(),
                 'wan_monitoring': fwglobals.g.wan_monitor.get_stats(),
                 'dhcp': stats['dhcp'],
+                'pppoe_stats': pppoe.get_interfaces_stats()
             })
 
     def _get_system_health(self):
@@ -331,12 +335,18 @@ class FwStatistics(FwObject):
 
         :returns: Statistics dictionary.
         """
+        self.log.error(f'~~~~~get_device_stats Enter')
         res_update_list = list(self.updates_list)
         del self.updates_list[:]
 
         reconfig                     = self.device_info.get('reconfig',"")
         ikev2_certificate_expiration = self.device_info.get('ikev2', {})
         apps_stats = fwglobals.g.applications_api.get_stats()
+
+        self.log.error(f'~~~~~get_device_stats getting pppoe')
+        pppoe = fwglobals.g.pppoe
+        self.log.error(json.dumps(pppoe.get_interfaces_stats()))
+        self.log.error(f'~~~~~get_device_stats pppoe stats done')
 
         # If the list of updates is empty, append a dummy update to
         # set the most up-to-date status of the router. If not, update
@@ -371,6 +381,7 @@ class FwStatistics(FwObject):
                 'alerts_hash': fwglobals.g.notifications.get_alerts_hash(),
                 'wan_monitoring': fwglobals.g.wan_monitor.get_stats(),
                 'dhcp': {},
+                'pppoe_stats': pppoe.get_interfaces_stats()
             }
             res_update_list.append(info)
         else:
@@ -382,6 +393,7 @@ class FwStatistics(FwObject):
             res_update_list[-1]['health'] = self._get_system_health()
             res_update_list[-1]['ikev2'] = ikev2_certificate_expiration
             res_update_list[-1]['wan_monitoring'] = fwglobals.g.wan_monitor.get_stats()
+        self.log.error(f'~~~~~get_device_stats Exit')
         return res_update_list
 
     def _prepare_tunnel_info(self, tunnel_ids):

@@ -18,6 +18,7 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 ################################################################################
 
+import glob
 import os
 import psutil
 import subprocess
@@ -412,6 +413,100 @@ class FwPppoeInterface():
     def __str__(self):
         return f'user:{self.user}, password:{self.password}, mtu:{self.mtu}, mru:{self.mru}, usepeerdns:{self.usepeerdns}, nameservers: {self.nameservers}, metric:{self.metric}, enabled:{self.is_enabled}, connected:{self.is_connected}, addr:{self.addr}, gw:{self.gw}'
 
+
+def _get_pppoe_files(pppoe_dirs):
+    """Gets pppoe config files available in any of the specified pppoe directories
+
+    Returns:
+        list: the list of pppoe config file names, beginning with flexiwan-dsl-provider
+        (convention used by agent)
+    """
+    files = []
+    for pppoe_dir in pppoe_dirs:
+        files = files + glob.glob(f"{pppoe_dir}/flexiwan-dsl-provider-*")
+    return files
+
+def _get_matching_pppoe_file(pppoe_files, iface_name):
+    """Performs pppoe config files lookup, in search for configuration
+    related to specified interface name
+
+    Returns:
+        string: pppoe config file name which belongs to specified interface
+    """
+    for pppoe_file in pppoe_files:
+        with open(pppoe_file, "r") as f:
+            for line in iter(f.readline, ''):
+                stripped = line.split('\n')[0].strip()
+                if stripped.startswith('ifname ppp-'):
+                    # check if name matches
+                    extracted_if_name = stripped.split('ifname ppp-')[1]
+                    if extracted_if_name == iface_name:
+                        return pppoe_file.split('/etc/ppp/peers/')[1]
+    return None
+
+def _get_pppoe_pid_by_config(pppoe_file):
+    """Performs running processes lookup
+
+    Returns:
+        string: pid corresponding to specified pppoe config file
+    """
+    for proc in psutil.process_iter(attrs=['name', 'cmdline', 'pid']):
+        if proc.info['name'] != 'pppd':
+            continue
+
+        cmdline = proc.info['cmdline']
+
+        if len(cmdline) > 2 and cmdline[2] == pppoe_file:
+            return proc.info['pid']
+
+    return None
+
+def _get_plog_results(pid):
+    """Returns the list of output produced by plog command, filtered by pid
+
+    Returns:
+        list: plog output entries
+    """
+    pid_lines = []
+    try:
+        res = subprocess.check_output("plog", shell=True)
+    except:
+        user_err = "Exception while checking plog output: "
+        err = user_err + "%s (%s)" % (
+            format(sys.exc_info()[1]),
+            format(sys.exc_info()[0]),
+        )
+        print(err)
+        return pid_lines
+
+    decoded = res.decode("utf-8").splitlines()
+    for line in decoded:
+        if str(pid) in line:
+            pid_lines.append(line)
+    return pid_lines
+
+def get_pppoe_error(interface_name):
+    pppoe_files = _get_pppoe_files({'/etc/ppp/peers'})
+    pppoe_config_file = _get_matching_pppoe_file(pppoe_files, interface_name)
+    print(f"_get_interfaces: found pppoe config file for {interface_name} at {pppoe_config_file}")
+    pppoe_error = ""
+    if pppoe_config_file:
+        pid = _get_pppoe_pid_by_config(pppoe_config_file)
+        print(f"_get_interfaces: found pppd pid for {pppoe_config_file} at {pid}")
+        if pid:
+            plog_results = _get_plog_results(pid)
+            # pay attention to the latest errors first, so the most updated error
+            # will be displayed
+            plog_results.reverse()
+            for plog_result in plog_results:
+                if "Remote message: Login incorrect" in plog_result:
+                    pppoe_error = "Authentication failed: login incorrect"
+                    break
+                if "Unable to complete PPPoE Discovery" in plog_result:
+                    pppoe_error = "Unable to complete PPPoE Discovery"
+                    break
+    return pppoe_error
+
 class FwPppoeClient(FwObject):
     """The object that represents PPPoE client.
     It is used as a high level API from Flexiagent and EdgeUI.
@@ -612,6 +707,29 @@ class FwPppoeClient(FwObject):
                 self.log.error(f'get_interface: both dev_id and if_name are missing')
                 return None
         return self.interfaces.get(dev_id)
+
+    def get_interfaces_stats(self):
+        """Get interfaces stats.
+        """
+        if not self.interfaces:
+            # likely pppoe not enabled
+            return []
+
+        interfaces_stats = []
+
+        for dev_id, pppoe_iface in self.interfaces.items():
+            if_name = fwutils.dev_id_to_linux_if_name_safe(dev_id)
+            status = {
+                "devId": dev_id,
+                "is_connected": pppoe_iface.is_connected,
+                "addr": pppoe_iface.addr,
+                "gw": pppoe_iface.gw,
+                "error": get_pppoe_error(if_name)
+            }
+            self.log.error(f'~~~~~get_interfaces_stats adding status of {dev_id}, {if_name}')
+            interfaces_stats.append(status)
+
+        return interfaces_stats
 
     def is_pppoe_interface(self, if_name = None, dev_id = None):
         """Check if interface is present in database.
