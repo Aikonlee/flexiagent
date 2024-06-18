@@ -310,7 +310,6 @@ class FwLinuxModem(FwObject):
                 # and it sends SIGKILL if process doesn't terminate after 5 second
                 mbimcli_cmd = f'timeout -k 5 10 {mbimcli_cmd}'
 
-            self.log.debug(f"_run_mbimcli_command: {mbimcli_cmd}")
             output = subprocess.check_output(mbimcli_cmd, shell=True, stderr=subprocess.STDOUT).decode()
             if not output:
                 self.log.debug('_run_mbimcli_command: no output from command')
