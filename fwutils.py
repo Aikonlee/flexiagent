@@ -3712,10 +3712,10 @@ def get_file_part(file_path, offset=0, size=1024*1024):
             chunk = fd.read(size)
         result['data'] = base64.b64encode(chunk).decode("utf-8")
     except Exception as err:
-        result['error'] = "Error getting file '%s', error: %s" % (str(file_path), str(err))
-        fwglobals.log.error("Error getting file '%s', error: %s" % (str(file_path), str(err)))
+        result['error'] = f'Error getting file {file_path}, error: {err}'
+        fwglobals.log.error(result['error'])
 
-    return {'data':result['data'], 'file_size':result['file_size'], 'error':result['error']}
+    return result
 
 
 def get_template_data_by_hw(template_fname):
