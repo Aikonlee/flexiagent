@@ -28,6 +28,7 @@ import hashlib
 import inspect
 import ipaddress
 import json
+import linecache
 import os
 import platform
 import re
@@ -4447,3 +4448,48 @@ def allocate_loopback_id(object_id, result_cache):
         result_cache['cache']['loopback_id'] = loopback_id
 
     return loopback_id
+
+def get_backtrace(thread_id, pattern=""):
+    '''Dumps current backtrace of the thread with 'thread_id' value of 'thread.ident' property,
+    while adding name and value of all arguments of dumped functions.
+    The output format is pretty similar to the format of output of traceback.format_stack().
+    The only difference is in stack function arguments - the latest does not print them.
+    '''
+    bt, pattern_found = [], False
+    thread_frame = sys._current_frames().get(thread_id)
+    while thread_frame:
+
+        code, lineno        = thread_frame.f_code, thread_frame.f_lineno
+        filename, function  = code.co_filename, code.co_name
+        line_at_lineno      = linecache.getline(filename, lineno).strip()
+
+        # Skip not interesting lines:
+        #   "/usr/lib/python3.8/threading.py:932, in _bootstrap_inner(self=<FwThread(FwThread PPPOE Client, started 140263406159616)>): self.run()",
+        #   "/usr/lib/python3.8/threading.py:890, in _bootstrap(self=<FwThread(FwThread PPPOE Client, started 140263406159616)>): self._bootstrap_inner()",
+        #   "/root/.vscode-server/extensions/ms-python.debugpy-2024.6.0-linux-x64/bundled/libs/debugpy/_vendored/pydevd/_pydev_bundle/pydev_monkey.py:1118, in __call__(self=<_pydev_bundle.pydev_monkey._New..."
+        #
+        if re.match(r'_bootstrap|__call__', function):
+            thread_frame = thread_frame.f_back
+            continue
+
+        # Skip argument retrival for not flexiwan files, they can be huge:
+        #   "/usr/lib/python3/dist-packages/yaml/__init__.py:290, in dump(data={'api': 'acl_add_replace', 'args': {'acl_index': 4294967295, 'count': 229, 'r': [{'is_permit': 1, 'is_ipv6': ..."
+        argument_str = ""
+        if os.path.basename(filename).startswith("fw"):
+            args, _, _, values  = inspect.getargvalues(thread_frame)
+            if args:
+                for arg in args:
+                    value = values[arg]
+                    if argument_str:
+                        argument_str += ","
+                    argument_str += f"{arg}={repr(value)}"
+
+        thread_frame_str = rf"{filename}:{lineno}, in {function}({argument_str}): {line_at_lineno}"
+        bt.append(thread_frame_str)
+
+        if pattern and not pattern_found:
+            pattern_found = bool(re.search(pattern, thread_frame_str))
+
+        thread_frame = thread_frame.f_back
+
+    return bt, pattern_found
