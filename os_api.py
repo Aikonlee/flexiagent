@@ -25,13 +25,14 @@ os_modules = {
 }
 
 os_api_defs = {
-    'exec_timeout':{'module':'fwutils', 'api':'exec_with_timeout', 'decode':'exec_timeout_decode'}
+    'exec_timeout':{'module':'fwutils', 'api':'exec_with_timeout', 'decode':'default_handle_decode'},
+    'get_file_part':{'module':'fwutils', 'api':'get_file_part', 'decode':'default_handle_decode'}
 }
 
 class OS_DECODERS:
     """OS DECODERS class representation.
     """
-    def exec_timeout_decode(self, handle):
+    def default_handle_decode(self, handle):
         """Read from a descriptor.
 
         :param handle:         Dict with command execution result.

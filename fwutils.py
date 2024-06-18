@@ -3695,6 +3695,29 @@ def exec_with_timeout(cmd, timeout=60):
 
     return {'output':state['output'], 'error':state['error'], 'returncode':state['returncode']}
 
+def get_file_part(file_path, offset=0, size=1024*1024):
+    """Get and return file part from disk
+
+    :param file_path:   Full file path to receive
+    :param offset:      Offset of the file
+    :param size:        Size of part to get
+
+    :returns: File part encoded in base64, number of bytes read full file size
+    """
+    result = {'data':'', 'file_size':0, 'error':''}
+    try:
+        result['file_size'] = os.path.getsize(file_path)
+        with open(file_path, 'rb') as fd:
+            fd.seek(offset)
+            chunk = fd.read(size)
+        result['data'] = base64.b64encode(chunk).decode("utf-8")
+    except Exception as err:
+        result['error'] = "Error getting file '%s', error: %s" % (str(file_path), str(err))
+        fwglobals.log.error("Error getting file '%s', error: %s" % (str(file_path), str(err)))
+
+    return {'data':result['data'], 'file_size':result['file_size'], 'error':result['error']}
+
+
 def get_template_data_by_hw(template_fname):
     system_info = subprocess.check_output('lshw -c system', shell=True).decode().strip()
     match = re.findall('(?<=vendor: ).*?\\n|(?<=product: ).*?\\n', system_info)

@@ -172,7 +172,8 @@ request_handlers = {
     'remove-app-config':           {'name': '_call_applications_api', 'sign': True},
 
     # OS API
-    'exec_timeout':                 {'name': '_call_os_api', 'processing': {'synchronous': True, 'exclusive': False}},
+    'exec_timeout':                {'name': '_call_os_api', 'processing': {'synchronous': True, 'exclusive': False}},
+    'get_file_part':               {'name': '_call_os_api', 'processing': {'synchronous': True, 'exclusive': False}},
 }
 
 g             = None
