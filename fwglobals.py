@@ -173,7 +173,7 @@ request_handlers = {
 
     # OS API
     'exec_timeout':                {'name': '_call_os_api', 'processing': {'synchronous': True, 'exclusive': False}},
-    'get_file_part':               {'name': '_call_os_api', 'processing': {'synchronous': True, 'exclusive': False}},
+    'get_file':                    {'name': '_call_os_api', 'processing': {'synchronous': True, 'exclusive': False}},
 }
 
 g             = None

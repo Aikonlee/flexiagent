@@ -26,11 +26,11 @@ os_modules = {
 
 os_api_defs = {
     'exec_timeout':{'module':'fwutils', 'api':'exec_with_timeout', 'decode':'default_handle_decode'},
-    'get_file_part':{'module':'fwutils', 'api':'get_file_part', 'decode':'default_handle_decode'},
-    # get_file_part request example
+    'get_file':    {'module':'fwutils', 'api':'get_file', 'decode':'default_handle_decode'},
+    # get_file request example
     # {
     #     'entity': 'agent',
-    #     'message': 'get_file_part',
+    #     'message': 'get_file',
     #     'params': {
     #       'file_path': '/home/admin/file.txt',
     #       'offset': 0,

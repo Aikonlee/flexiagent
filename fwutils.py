@@ -3695,7 +3695,7 @@ def exec_with_timeout(cmd, timeout=60):
 
     return {'output':state['output'], 'error':state['error'], 'returncode':state['returncode']}
 
-def get_file_part(file_path, offset=0, size=1024*1024):
+def get_file(file_path, offset=0, size=1024*1024):
     """Get and return file part from disk
 
     :param file_path:   Full file path to receive
