@@ -382,7 +382,7 @@ class FWAGENT_API(FwObject):
         :returns: Dictionary status code.
         """
         try:
-            fwglobals.g.modems.get(params['dev_id']).reset()
+            fwglobals.g.modems.get(params['dev_id']).reset(reset_blocked_network=True)
 
             # restore lte connection if needed
             fwglobals.g.system_api.restore_configuration(types=['add-lte'])
@@ -401,7 +401,7 @@ class FWAGENT_API(FwObject):
             return {'ok': 1, 'message': ''}
 
         try:
-            modem.set_slot(slot=slot, set_switchover_time=True) # Set 'set_switchover_time' to True to avoid premature automatic switchover
+            modem.set_slot(slot=slot, next_switchover_time=fwlte.SWITCHOVER_INTERVAL) # Update next_switchover_time to avoid premature automatic switchover
             reply = {'ok': 1, 'message': ''}
         except Exception as e:
             reply = {'ok': 0, 'message': str(e)}

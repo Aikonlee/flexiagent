@@ -85,13 +85,16 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
             reset_probes = True
 
         if reset_probes:
-            self.probes = {}
-            # Be optimistic and assume connectivity to all servers are OK
-            for server in servers:
-                self.probes[server] = {
-                    'probes': [True] * self.attempts,
-                    'ok': True
-                }
+            self.reset_probes()
+
+    def reset_probes(self):
+        self.probes = {}
+        # Be optimistic and assume connectivity to all servers are OK
+        for server in self.servers:
+            self.probes[server] = {
+                'probes': [True] * self.attempts,
+                'ok': True
+            }
 
     def get_server(self):
         if len(self.servers) <= 0:
