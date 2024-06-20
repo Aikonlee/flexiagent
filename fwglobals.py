@@ -24,7 +24,6 @@ import copy
 import glob
 import json
 import hashlib
-import mergedeep
 import os
 import Pyro4
 import random
@@ -203,8 +202,9 @@ class Fwglobals(FwObject):
             DEFAULT_WAN_MONITOR_SERVERS = ['1.1.1.1','8.8.8.8']
             DEFAULT_WAN_MONITOR_PROBE_TIMEOUT = 1000  # msec
             DEFAULT_DAEMON_SOCKET_NAME  = "127.0.0.1:9090"  # Used for RPC to daemon
-            DEFAULT_WATCHDOG_DEADLOCK_ENABLED = True
-            DEFAULT_WATCHDOG_ROUTER_CFG_WINDOW = 240  # If user changed configuration in last 240 seconds, VPP might be stopped
+            DEFAULT_WATCHDOG_DEADLOCK_ENABLED     = True
+            DEFAULT_WATCHDOG_CONNECTION_ENABLED   = True
+            DEFAULT_WATCHDOG_ROUTER_CFG_WINDOW    = 240  # If user changed configuration in last 240 seconds, VPP might be stopped
             try:
                 with open(filename, 'r') as conf_file:
                     conf = yaml.load(conf_file, Loader=yaml.SafeLoader)
@@ -219,6 +219,7 @@ class Fwglobals(FwObject):
                 self.WAN_MONITOR_PROBE_TIMEOUT         = agent_conf.get('monitor_wan',{}).get('probe_timeout', DEFAULT_WAN_MONITOR_PROBE_TIMEOUT)
                 self.DAEMON_SOCKET_NAME  = agent_conf.get('daemon_socket',  DEFAULT_DAEMON_SOCKET_NAME)
                 self.WATCHDOG_DEADLOCK_ENABLED         = agent_conf.get('watchdog',{}).get('deadlock',{}).get('enabled',  DEFAULT_WATCHDOG_DEADLOCK_ENABLED)
+                self.WATCHDOG_CONNECTION_ENABLED       = agent_conf.get('watchdog',{}).get('connection',{}).get('enabled',  DEFAULT_WATCHDOG_CONNECTION_ENABLED)
                 self.WATCHDOG_ROUTER_CFG_WINDOW        = agent_conf.get('watchdog',{}).get('connection',{}).get('router_cfg_window',  DEFAULT_WATCHDOG_ROUTER_CFG_WINDOW)
                 # Check if config has a valid logical device interface input
                 try:
@@ -245,6 +246,7 @@ class Fwglobals(FwObject):
                 self.WAN_MONITOR_PROBE_TIMEOUT         = DEFAULT_WAN_MONITOR_PROBE_TIMEOUT
                 self.DAEMON_SOCKET_NAME  = DEFAULT_DAEMON_SOCKET_NAME
                 self.WATCHDOG_DEADLOCK_ENABLED         = DEFAULT_WATCHDOG_DEADLOCK_ENABLED
+                self.WATCHDOG_CONNECTION_ENABLED       = DEFAULT_WATCHDOG_CONNECTION_ENABLED
                 self.WATCHDOG_ROUTER_CFG_WINDOW        = DEFAULT_WATCHDOG_ROUTER_CFG_WINDOW
             if self.DEBUG and log:
                 log.set_level(FWLOG_LEVEL_DEBUG)
@@ -493,7 +495,7 @@ class Fwglobals(FwObject):
 
         with open(debug_conf_file, 'r') as debug_conf_file:
             loaded = yaml.load(debug_conf_file, Loader=yaml.SafeLoader)
-            mergedeep.merge(self.cfg.debug, loaded)
+            fwutils.dict_deep_update(self.cfg.debug, loaded)
 
 
     def create_agent(self):

@@ -147,7 +147,7 @@ class FwWatchdogConnection(FwObject):
         if self.recovery.is_idle():
             if self.reconnect_failures < 2:
                 return      # Ignore the first failure - give it one more chance
-            if fwglobals.g.wan_monitor.get_alive_routes():
+            if fwglobals.g.wan_monitor.check_internet():
                 return      # If WAN Monitor has at least one not dead WAN interface, don't recover
             self.recovery.start()
         else:
@@ -171,9 +171,9 @@ class FwWatchdog(FwObject):
 
     def start(self):
         if not self.thread_deadlock and fwglobals.g.cfg.WATCHDOG_DEADLOCK_ENABLED:
-            self.thread_deadlock = threading.Thread(target=self._watchdog, name='FwWatchdogDeadlock', args=([self.deadlock_watchdog]))
+            self.thread_deadlock = threading.Thread(target=self._watchdog, name='FwWatchdogDeadlock', args=([[self.deadlock_watchdog]]))
             self.thread_deadlock.start()
-        if not self.thread_watchdog:
+        if not self.thread_watchdog and fwglobals.g.cfg.WATCHDOG_CONNECTION_ENABLED: # as we have Connection watchdog only today, suppress whole thread if Connection watchdog is disabled
             self.thread_watchdog = threading.Thread(target=self._watchdog, name='FwWatchdog', args=([self.watchdogs]))
             self.thread_watchdog.start()
 

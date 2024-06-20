@@ -43,7 +43,6 @@ import psutil
 import yaml
 
 from netaddr import IPAddress, IPNetwork
-from urllib import parse as uparse
 
 import fw_os_utils
 import fwglobals
@@ -4002,7 +4001,8 @@ def dict_deep_update(dst, src):
     for key, value in src.items():
         if isinstance(value, dict):
             if not key in dst:
-                dst[key] = {}
+                dst[key] = copy.deepcopy(value)
+                return
             dict_deep_update(dst[key], value)
         else:
             dst[key] = value
@@ -4540,41 +4540,6 @@ def allocate_loopback_id(object_id, result_cache):
         result_cache['cache']['loopback_id'] = loopback_id
 
     return loopback_id
-
-def check_internet(addresses=None, url=None):
-    '''Pings some public network and checks if DNS resolution works.
-
-    :param addresses: addresses to be pinged.
-                      If None, fwglobals.g.cfg.WAN_MONITOR_SERVERS will be used.
-                      To suppress ping check use empty list: addresses=[].
-    :param url: the FQDN to be used for resolution check.
-                      If None, fwglobals.g.cfg.MANAGEMENT_URL will be used.
-                      To suppress resolution check use empty string: url="".
-
-    :returns: True if both checkes succeeded, False otherwise.
-    '''
-    if addresses is None:
-        addresses = fwglobals.g.cfg.WAN_MONITOR_SERVERS
-
-    if url is None:
-        parsed_url = uparse.urlparse(fwglobals.g.cfg.MANAGEMENT_URL)
-        url = parsed_url.netloc.split(':')[0]  # get rid of port if exists
-
-    ping_ok = True
-    if addresses:
-        for ip in addresses:
-            ping_ok, _ = fwutils.exec(f"ping -c 1 {ip} > /dev/null")
-            if ping_ok:
-                break
-
-    nslookup_ok = True
-    if url:
-        nslookup_ok, _ = fwutils.exec(f"nslookup {url} > /dev/null")
-
-    internet_ok = ping_ok and nslookup_ok
-    if internet_ok:
-        fwglobals.log.debug(f"check_internet: ping({addresses}) and nslookup({url}) succeeded")
-    return internet_ok
 
 def get_kernel_interfaces():
     '''Retrieves device names and PCI-s from kernel.
