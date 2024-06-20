@@ -688,9 +688,7 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
                     interface['deviceParams'] = cached_values.get('deviceParams')
                 else:
                     interface['deviceParams'] = {
-                        # 'initial_pin1_state': modem.get_active_sim_pin_state(),
                         'default_settings': modem.get_default_settings(),
-                        # 'slotsNum': modem.slots,
                         'activeSimSlot': modem.active_slot
                     }
 
