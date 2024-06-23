@@ -160,7 +160,8 @@ class FwLogSyslog(Fwlog):
         return "syslog" if not self.huge_line_log else f"syslog & {str(self.huge_line_log)}"
 
     def set_huge_line_file(self, huge_line_log_filename):
-        if os.access(huge_line_log_filename, os.W_OK):  # Prevent "Permission denied" when is invoked by non-root (e.g. 'fwagent show', 'fwdump', etc)
+        # Prevent "Permission denied" when is invoked by non-root (e.g. 'fwagent show', 'fwdump', etc)
+        if not os.path.exists(huge_line_log_filename) or os.access(huge_line_log_filename, os.W_OK):
             self.huge_line_log = FwLogFile(huge_line_log_filename)
 
     def _log(self, log_message, to_terminal=True, to_syslog=True, truncate_long_line=True):
@@ -224,7 +225,7 @@ class FwLogDevNull(Fwlog):
 
 
 class FwLogFile(Fwlog):
-    def __init__(self, filename, max_size=30000000, level=FWLOG_LEVEL_INFO):
+    def __init__(self, filename, max_size=100000000, level=FWLOG_LEVEL_INFO):
         """Constructor method
         """
         Fwlog.__init__(self, level=level, name=filename)
