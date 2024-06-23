@@ -29,12 +29,11 @@ def add_lte(params):
     """
     cmd_list = []
 
-    dev_id = params['dev_id']
-    metric = params.get('metric')
-
-    primary_slot = params.get('primarySlot')
-
+    dev_id                = params.get('dev_id')
+    metric                = params.get('metric')
+    primary_slot          = params.get('primarySlot')
     is_switchover_enabled = params.get('automaticSwitchover', False)
+    is_dual_sim_enabled   = params.get('dualSimEnabled', False)
 
     cmd = {}
     cmd['cmd'] = {}
@@ -59,8 +58,8 @@ def add_lte(params):
     cmd['cmd']['descr']  = f"set slots config in modem object for {dev_id}"
     cmd_list.append(cmd)
 
-    # Set the requested slot if switchover is disabled
-    if not is_switchover_enabled:
+    # Activate the primary slot if switchover is disabled
+    if is_dual_sim_enabled and not is_switchover_enabled:
         cmd = {}
         cmd['cmd'] = {}
         cmd['cmd']['func']   = "call"
