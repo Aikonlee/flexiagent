@@ -1093,7 +1093,7 @@ class FwagentDaemon(FwObject):
         #
         thd = fwglobals.g.message_handler.thread_handle_messages
         if thd:
-            curr_frame, line_found = fwutils.get_backtrace(thd.ident, r'self\._handle_received_request')
+            curr_frame, line_found = fwutils.get_backtrace(thd.ident, "self._handle_received_request")
 
             if line_found:
                 snapshot = fwglobals.g.cache.snapshots['threads']

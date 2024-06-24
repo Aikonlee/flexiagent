@@ -4449,11 +4449,18 @@ def allocate_loopback_id(object_id, result_cache):
 
     return loopback_id
 
-def get_backtrace(thread_id, pattern=""):
+def get_backtrace(thread_id, substr=""):
     '''Dumps current backtrace of the thread with 'thread_id' value of 'thread.ident' property,
     while adding name and value of all arguments of dumped functions.
     The output format is pretty similar to the format of output of traceback.format_stack().
     The only difference is in stack function arguments - the latest does not print them.
+
+    :param thread_id: thread.ident property of the thread, backtrace for which should be taken
+    :param substr:    substring to be find in backtrace frames. This function serializes dumped
+                      frames into strings. These strings are searched for the 'substr'.
+
+    :returns: tuple of 1. Thread backtrace in form of list of strings,
+                       2. True if 'substr' was provided and was found in one of these strings.
     '''
     bt, pattern_found = [], False
     thread_frame = sys._current_frames().get(thread_id)
@@ -4468,7 +4475,7 @@ def get_backtrace(thread_id, pattern=""):
         #   "/usr/lib/python3.8/threading.py:890, in _bootstrap(self=<FwThread(FwThread PPPOE Client, started 140263406159616)>): self._bootstrap_inner()",
         #   "/root/.vscode-server/extensions/ms-python.debugpy-2024.6.0-linux-x64/bundled/libs/debugpy/_vendored/pydevd/_pydev_bundle/pydev_monkey.py:1118, in __call__(self=<_pydev_bundle.pydev_monkey._New..."
         #
-        if re.match(r'_bootstrap|__call__', function):
+        if "_bootstrap" in function or "__call__" in function:
             thread_frame = thread_frame.f_back
             continue
 
@@ -4487,8 +4494,8 @@ def get_backtrace(thread_id, pattern=""):
         thread_frame_str = rf"{filename}:{lineno}, in {function}({argument_str}): {line_at_lineno}"
         bt.append(thread_frame_str)
 
-        if pattern and not pattern_found:
-            pattern_found = bool(re.search(pattern, thread_frame_str))
+        if substr and not pattern_found:
+            pattern_found = substr in thread_frame_str
 
         thread_frame = thread_frame.f_back
 
