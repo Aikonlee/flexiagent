@@ -24,7 +24,7 @@ import copy
 import glob
 import os
 import re
-import subprocess
+import shutil
 import time
 import yaml
 
@@ -850,3 +850,59 @@ def add_remove_netplan_vlan(is_add, dev_id, ip, gw, metric, dhcp, type):
         return (False, err_str)
 
     return (True, None)
+
+def generate_recovery_netplan():
+    '''Generates flexiwan.recovery.yaml file - the minimal possible network
+    configuration that should ensure internet connectivity.
+    This file takes the current address of the WAN interface and address
+    of the correspondent GW and put them into file as a static address.
+    Obviously, to generate the proper file, this function should be called,
+    when the networking works and internet is reachable. Therefore we call
+    this function on successful connection to flexiManage.
+    The WAN interface is figured out of the default routing rule.
+    More sophisticated logic will be implemented on demand :)
+    '''
+    # ensure no stale file in system if this function fails for any reason
+    os.system(f'rm -f {fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY}')
+
+    via, dev, dev_id, _, _ = fwutils.get_default_route()
+    if fwutils.is_non_dpdk_interface(dev_id):
+        fwglobals.log.error(f"generate_recovery_netplan: {dev_id} is not dpdk, not supported yet")
+        return
+    linux_dev = fwglobals.g.cache.dev_id_to_linux_name.get(dev_id)
+    if not linux_dev:
+        fwglobals.log.error(f"generate_recovery_netplan: no linux name for {dev_id}")
+        return
+
+    address = fwutils.get_interface_address(dev, log_on_failure=True)
+    recover_yaml = {
+        'network': {
+            'renderer': 'networkd',
+            'ethernets': {
+                linux_dev: {
+                    'dhcp4': False,
+                    'addresses': [ address ],
+                    'nameservers': {
+                        'addresses': fwglobals.g.DEFAULT_DNS_SERVERS
+                    },
+                    'routes': [
+                        { 'to': 'default', 'via': via, 'metric': 0 }
+                    ]
+                }
+            }
+        }
+    }
+
+    # Add network interface that might be used for debugging (or management)
+    debug_devices = fwglobals.g.cfg.debug['interfaces']['debugger_interface']['ethernets']
+    recover_yaml['network']['ethernets'].update(debug_devices)
+    with open(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY, 'w', encoding="utf-8") as fd:
+        yaml.dump(recover_yaml, fd)
+
+
+def activate_recovery_netplan():
+    fwglobals.log.debug("activate_recovery_netplan: replace all yaml-s with recovery one")
+    for filepath in glob.glob("/etc/netplan/*.yaml"):
+        shutil.move(filepath, f"{filepath}{fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT}")
+    shutil.copy(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY, fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE)
+    fwutils.netplan_apply('activate_recovery_netplan')

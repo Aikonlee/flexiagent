@@ -22,6 +22,8 @@
 
 import re
 
+from urllib import parse as uparse
+
 import fwglobals
 import fwnetplan
 import fwpppoe
@@ -55,8 +57,8 @@ class FwWanMonitor(FwObject):
         """Constructor.
 
         """
-        self.standalone = not fwglobals.g.cfg.debug['agent']['features']['wan_monitor']['enabled']
-        if self.standalone:
+        self.disabled = not fwglobals.g.cfg.debug['agent']['features']['wan_monitor']['enabled']
+        if self.disabled:
             return
 
         FwObject.__init__(self)
@@ -88,7 +90,7 @@ class FwWanMonitor(FwObject):
         self.finalize()
 
     def initialize(self):
-        if self.standalone:
+        if not self.disabled:
             return
         self.thread_wan_monitor = fwthread.FwRouterThread(target=self.wan_monitor_thread_func, name="WAN Monitor", log=self.log)
         self.thread_wan_monitor.start()
@@ -97,7 +99,7 @@ class FwWanMonitor(FwObject):
     def finalize(self):
         """Destructor method
         """
-        if self.standalone:
+        if self.disabled:
             return
         if self.thread_wan_monitor:
             self.thread_wan_monitor.join()
@@ -115,6 +117,32 @@ class FwWanMonitor(FwObject):
                 if modem and modem.is_resetting():
                     continue
                 self._check_connectivity(r, server)
+
+    def check_internet(self, check_dns=True):
+        '''Checks if internet is reachable and works. Just checks that there are default routes
+        that are OK from the PING perspective. In addition, if the 'url' was provided, ensures
+        that DNS resolution works.
+        '''
+        if self.disabled:
+            return True     # user thinks that the internet is available always :)
+
+        if not self.routes:
+            self.log.debug("check_internet: no WAN routes are available")
+            return False
+
+        routes = list(self.routes.values())  # get a snapshot to work on it without locks
+        if not [r for r in routes if r.ok]:
+            self.log.debug("check_internet: no WAN routes at the moment")
+            return False
+
+        if check_dns:
+            parsed_url = uparse.urlparse(fwglobals.g.cfg.MANAGEMENT_URL)
+            url = parsed_url.netloc.split(':')[0]  # get rid of port if exists
+            ok, _ = fwutils.exec(f"nslookup {url} > /dev/null")
+            if not ok:
+                self.log.debug(f"check_internet: nslookup({url}) failed")
+                return False
+        return True
 
     def _get_server(self):
         if self.num_servers <= 0:
