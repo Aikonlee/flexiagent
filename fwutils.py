@@ -71,6 +71,8 @@ from fwwan_monitor import get_wan_failover_metric
 from tools.common.fw_vpp_startupconf import FwStartupConf
 
 
+fwutils_dir = os.path.dirname(os.path.realpath(__file__))
+
 libc = None
 
 proto_map = {'any': 0, 'icmp': 1, 'tcp': 6, 'udp': 17}
@@ -4612,7 +4614,7 @@ def get_backtrace(thread_id, substr=""):
         # Skip argument retrival for not flexiwan files, they can be huge:
         #   "/usr/lib/python3/dist-packages/yaml/__init__.py:290, in dump(data={'api': 'acl_add_replace', 'args': {'acl_index': 4294967295, 'count': 229, 'r': [{'is_permit': 1, 'is_ipv6': ..."
         arg_hash = ""
-        if os.path.basename(filename).startswith("fw"):
+        if os.path.dirname(filename).startswith(fwutils_dir):
             args, _, _, values  = inspect.getargvalues(thread_frame)
             if args:
                 arg_hash = sum([hash(repr(values[arg])) for arg in args])
