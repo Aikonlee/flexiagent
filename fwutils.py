@@ -4481,17 +4481,13 @@ def get_backtrace(thread_id, substr=""):
 
         # Skip argument retrival for not flexiwan files, they can be huge:
         #   "/usr/lib/python3/dist-packages/yaml/__init__.py:290, in dump(data={'api': 'acl_add_replace', 'args': {'acl_index': 4294967295, 'count': 229, 'r': [{'is_permit': 1, 'is_ipv6': ..."
-        argument_str = ""
+        arg_hash = ""
         if os.path.basename(filename).startswith("fw"):
             args, _, _, values  = inspect.getargvalues(thread_frame)
             if args:
-                for arg in args:
-                    value = values[arg]
-                    if argument_str:
-                        argument_str += ","
-                    argument_str += f"{arg}={repr(value)}"
+                arg_hash = sum([hash(repr(values[arg])) for arg in args])
 
-        thread_frame_str = rf"{filename}:{lineno}, in {function}({argument_str}): {line_at_lineno}"
+        thread_frame_str = rf"{filename}:{lineno}, in {function}(arg_hash={arg_hash}): {line_at_lineno}"
         bt.append(thread_frame_str)
 
         if substr and not pattern_found:
