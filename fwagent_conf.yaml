@@ -11,6 +11,9 @@ agent:
   watchdog:
     deadlock:
       enabled: true                     # default: true
+    connection:
+      enabled: true                     # default: true
+      router_cfg_window: 240            # default: 240 sec, if 0 - disabled
 
 edgeui:
   enabled: true                         # default or omit: true

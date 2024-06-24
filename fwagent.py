@@ -30,13 +30,13 @@ def fwagent_signal_handler(signum, frame):
     exit(1)
 signal.signal(signal.SIGINT, fwagent_signal_handler)
 
+import enum
 import json
 import os
 import glob
 import ssl
 import socket
 import sys
-import time
 import random
 try:
     import psutil
@@ -490,8 +490,10 @@ class FwAgent(FwObject):
                 retry_sec = random.randint(fwglobals.g.RETRY_INTERVAL_LONG_MIN, fwglobals.g.RETRY_INTERVAL_LONG_MAX)
             self.log.info(f"retry connection in {retry_sec} seconds")
             self.connect_scheduled = ticks + retry_sec
-            return False
-        return True
+
+        if self.connected or not received_reject:  # if not connected update watchdog on no-response only
+            fwglobals.g.watchdog.update_connection_status(connected=self.connected)
+        return self.connected
 
     def receive(self, timeout=0):
         """Implements single read-write iteration on WebSocket connection to flexiManage:
@@ -519,8 +521,10 @@ class FwAgent(FwObject):
                 self.ws.push_logger(fwglobals.g.logger_devnull)
                 self.start_stop_router_seq = msg['seq']
 
-            if req == "sync-device" and fwglobals.g.loadsimulator:
+            if req in fwglobals.g.cfg.debug['agent']['requests']['ignored']:
                 out_msgs = [{'seq':msg['seq'], 'msg':{'ok':1}}]
+                if req == "sync-device":
+                    fwutils.reset_device_config_signature()  # prevent flexiManage to retry 'sync-device'
             else:
                 out_msgs = fwglobals.g.message_handler.handle_incoming_message(msg)
             for msg in out_msgs:
@@ -928,7 +932,6 @@ class FwagentDaemon(FwObject):
         self.agent                  = None
         self.thread_rpc_loop        = None
         self.event_exit             = None
-        self.exiting                = False
 
         signal.signal(signal.SIGTERM, self._signal_handler)
         signal.signal(signal.SIGINT,  self._signal_handler)
@@ -1068,99 +1071,6 @@ class FwagentDaemon(FwObject):
         if what == 'networks':
             return fwutils.get_device_networks_json(**args)
 
-    def watchdog(self):
-        """Monitors health of the agent, and if problem was detected, tries to recover.
-           Following activities are monitored:
-           - No deadlock
-           - The connection for flexiManage is connected
-        """
-        seconds = 0
-        while not self.exiting:
-            if fwglobals.g.cfg.WATCHDOG_DEADLOCK_ENABLED and \
-               seconds % fwglobals.g.DEADLOCK_PROBE_INTERVAL == 0:
-                self._watchdog_deadlock()
-            seconds += 1
-            time.sleep(1)   # Check self.active_main_loop every second to detect Ctrl-C ASAP
-
-    def _watchdog_deadlock(self):
-
-        deadlock_detected = False
-
-        # If Message Handler thread handles received request,
-        # which means there is undergoing router configuration, other threads might be blocked.
-        # In this case, there is no need to monitor rest thread, check the configuration thread only.
-        # Reset all the rest of threads to ensure no false detection.
-        #
-        thd = fwglobals.g.message_handler.thread_handle_messages
-        if thd:
-            curr_frame = traceback.format_stack(sys._current_frames().get(thd.ident))
-            if [s for s in curr_frame if re.search(r'self\._handle_received_request',s)]:
-                snapshot = fwglobals.g.cache.snapshots['threads']
-                counter  = snapshot.get(thd.name,{}).get('deadlock_probes', 0)
-                if counter < fwglobals.g.DEADLOCK_THRESHOLD_PROBES:
-
-                    prev_frame = snapshot.get(thd.name, {}).get('frame')
-                    counter = 0 if curr_frame != prev_frame else counter + 1
-
-                    # If thread is blocked because there is undergoing configuration modification,
-                    # e.g. start-router initiated by VPP watchdog, reset probe counter to prevent
-                    # false alarm. The latest might happen if undergoing configuration is so heavy,
-                    # that it takes more time then the deadlock detection threshold.
-                    # In this case the backtrace should look like:
-                    #     "frame": [
-                    #       "  File \"/usr/lib/python3.8/threading.py\", line 890, in _bootstrap\n    self._bootstrap_inner()\n",
-                    #       "  File \"/usr/lib/python3.8/threading.py\", line 932, in _bootstrap_inner\n    self.run()\n",
-                    #       "  File \"/usr/share/flexiwan/agent/fwthread.py\", line 89, in run\n    self._thread_func(self._args, self._kwargs)\n",
-                    #       "  File \"/usr/share/flexiwan/agent/fwthread.py\", line 75, in _thread_func\n    self._call_user_func(ticks, args, kwargs)\n",
-                    #       "  File \"/usr/share/flexiwan/agent/fwthread.py\", line 60, in _call_user_func\n    self.func(ticks, *args, **kwargs)\n",
-                    #       "  File \"/usr/share/flexiwan/agent/fwmessage_handler.py\", line 191, in thread_handle_messages_func\n    msg['reply'] = self._handle_received_request(msg['request'], msg['msg'])\n",
-                    #       "  File \"/usr/share/flexiwan/agent/fwmessage_handler.py\", line 239, in _handle_received_request\n    rt.request_cond_var.wait_for(rt.is_no_active_threads)\n",
-                    #       "  File \"/usr/lib/python3.8/threading.py\", line 337, in wait_for\n    self.wait(waittime)\n",
-                    #       "  File \"/usr/lib/python3.8/threading.py\", line 302, in wait\n    waiter.acquire()\n"
-                    #     ]
-                    #
-                    if [s for s in curr_frame if re.search(r'rt\.request_cond_var.wait_for',s)]:
-                        counter = 0
-
-                    fwglobals.g.cache.snapshots['threads'] = {}
-                    fwglobals.g.cache.snapshots['threads'].update({
-                        thd.name: {
-                            'frame':            curr_frame,
-                            'deadlock_probes':  counter
-                            }
-                        })
-                    return
-
-        # Now check all threads.
-        #
-        for thd in threading.enumerate():
-
-            if not re.match(r'FwThread|FwagentDaemon Main Thread', thd.name):
-                continue
-
-            snapshot   = fwglobals.g.cache.snapshots['threads']
-            curr_frame = traceback.format_stack(sys._current_frames().get(thd.ident))
-            if not curr_frame:
-                continue
-            prev_frame = snapshot.get(thd.name, {}).get('frame')
-            if curr_frame != prev_frame:
-                snapshot.update({thd.name: {'frame': curr_frame, 'deadlock_probes': 0}})
-            elif re.search(r'ssl|time\.sleep|sock\.sendto', curr_frame[-1]):
-                # ignore waiting on sockets, timers and queues
-                snapshot[thd.name]['deadlock_probes'] = 0
-            else:
-                snapshot[thd.name]['deadlock_probes'] += 1
-
-            if snapshot[thd.name]['deadlock_probes'] > fwglobals.g.DEADLOCK_THRESHOLD_PROBES:
-                self.log.excep(f"suspect for deadlock: {thd.name}: {snapshot[thd.name]['frame']}")
-                deadlock_detected = True
-
-        if deadlock_detected:
-            snapshot_str = json.dumps(fwglobals.g.cache.snapshots['threads'], indent=2, sort_keys=True, default=lambda x: x.__dict__)
-            self.log.error(snapshot_str)
-            self.log.excep("deadlock detected -> exit()")
-            os._exit(os.EX_TEMPFAIL)   # os._exit() terminates the process, so systemd should restart the daemon again
-
 
     def api(self, api_name, api_module=None, api_object=None, **api_args):
         """Wrapper for Fwagent methods
@@ -1257,8 +1167,7 @@ def daemon(debug_conf_filename=None):
         try:
             agent_daemon.start_agent()
 
-            watchdog = threading.Thread(target=agent_daemon.watchdog, name='FwagentDaemon Watchdog')
-            watchdog.start()
+            fwglobals.g.watchdog.start()
 
             # Initialize 'event_exit' after start_agent()! It is needed to handle properly
             # the Ctrl-C during agent start! See FwagentDaemon._signal_handler().
@@ -1267,8 +1176,7 @@ def daemon(debug_conf_filename=None):
             agent_daemon.event_exit.wait()
             agent_daemon.event_exit.clear()
 
-            agent_daemon.exiting = True
-            watchdog.join()
+            fwglobals.g.watchdog.stop()
 
             agent_daemon.stop_agent(destroy_agent=True)
 
