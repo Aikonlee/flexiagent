@@ -19,7 +19,6 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 ################################################################################
-import fwglobals
 import fwutils
 
 # {
@@ -49,7 +48,6 @@ def modify_pppoe_config(new_params, old_params):
     return pppoe_config_translation_command(new_params, old_params)
 
 def pppoe_config_translation_command(new_params, old_params=None):
-    fwglobals.g.log.error(f'~~~~~pppoe_config_translation_command Enter -----')
     cmd_list = []
 
     dev_id  = new_params.get('dev_id')
@@ -82,7 +80,6 @@ def pppoe_config_translation_command(new_params, old_params=None):
     cmd['revert']['filter'] = "must"
     cmd_list.append(cmd)
 
-    fwglobals.g.log.error(f'~~~~~pppoe_config_translation_command Exit -----')
     return cmd_list
 
 

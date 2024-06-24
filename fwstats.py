@@ -335,7 +335,6 @@ class FwStatistics(FwObject):
 
         :returns: Statistics dictionary.
         """
-        self.log.error(f'~~~~~get_device_stats Enter')
         res_update_list = list(self.updates_list)
         del self.updates_list[:]
 
@@ -343,10 +342,6 @@ class FwStatistics(FwObject):
         ikev2_certificate_expiration = self.device_info.get('ikev2', {})
         apps_stats = fwglobals.g.applications_api.get_stats()
 
-        self.log.error(f'~~~~~get_device_stats getting pppoe')
-        pppoe = fwglobals.g.pppoe
-        self.log.error(json.dumps(pppoe.get_interfaces_stats()))
-        self.log.error(f'~~~~~get_device_stats pppoe stats done')
 
         # If the list of updates is empty, append a dummy update to
         # set the most up-to-date status of the router. If not, update
