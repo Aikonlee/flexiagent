@@ -752,8 +752,12 @@ class FWROUTER_API(FwCfgRequestHandler):
         if os.path.exists(fwglobals.g.ROUTER_STATE_FILE):
             self.state_change(FwRouterState.FAILED, 'recorded failure was restored')
 
-        # If vpp runs already, or if management didn't request to start it, return.
         vpp_runs = fw_os_utils.vpp_does_run()
+        if not vpp_runs:
+            fwglobals.g.cache.dev_id_to_linux_name = fwutils.get_kernel_interfaces()
+
+        # If vpp runs already, or if management didn't request to start it, return.
+        #
         vpp_should_be_started = self.cfg_db.exists({'message': 'start-router'})
         if vpp_runs or not vpp_should_be_started:
             self.log.debug("initialize: no need to restore(vpp_runs=%s, vpp_should_be_started=%s)" %
@@ -825,19 +829,19 @@ class FWROUTER_API(FwCfgRequestHandler):
             fwglobals.g.inject_request({'message': 'start-router'}, "Start agent")
         self.log.info("start_router: started")
 
-    def stop_router(self):
+    def stop_router(self, activity="stop agent"):
         """Execute stop router command.
         """
-        self.log.info("stop_router")
+        self.log.info(f"stop_router by {activity}")
         if self.router_state == FwRouterState.STARTED or self.router_state == FwRouterState.STARTING:
-            fwglobals.g.inject_request({'message':'stop-router'}, "Stop agent")
+            fwglobals.g.inject_request({'message':'stop-router'}, activity)
         self.log.info("stop_router: stopped")
 
     def state_change(self, new_state, reason='', extended=''):
         if self.router_state != new_state:
             old_state = self.router_state
             self.router_state = new_state
-            self.log.debug(f"state_change: {old_state} -> {new_state}, reason: {reason}")
+            self.log.debug(f"state_change: {old_state} -> {new_state}{f', reason: {reason}' if reason else ''}")
 
         # On failure record the failure reason into file and kill vpp.
         # The file is used to persist reboot and to update flexiManage of

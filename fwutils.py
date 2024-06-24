@@ -41,6 +41,7 @@ import zlib
 
 import psutil
 import yaml
+
 from netaddr import IPAddress, IPNetwork
 
 import fw_os_utils
@@ -3015,6 +3016,8 @@ def is_non_dpdk_interface(dev_id):
         return True
     if fwlte.is_lte_interface_by_dev_id(dev_id):
         return True
+    if fwpppoe.is_pppoe_interface(dev_id=dev_id):
+        return True
     if fwutils.is_vlan_interface(dev_id=dev_id):
         return True
 
@@ -3658,7 +3661,7 @@ def linux_check_gateway_exist(gw):
                     return True
     return False
 
-def exec(cmd, timeout=60):
+def exec(cmd, timeout=60, logger=None):
     """Runs bash command and return result in format suitable for
     fwcfg_request_handler (see _parse_result() function for details).
 
@@ -3666,18 +3669,20 @@ def exec(cmd, timeout=60):
 
     :returns: tuple of (<boolean success>, <output/error string>)
     """
-    success = False
     try:
         p = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
         (out, err) = p.communicate(timeout=timeout)
-        if p.returncode != 0:
-            return (False, err)
-        return (True, out)
+        ok = bool(p.returncode == 0)
+        if ok:
+            err = out
     except subprocess.TimeoutExpired:
         p.kill()
-        return (False, f"timeout ({timeout} seconds) on waiting for command to return")
+        ok, err = False, f"timeout ({timeout} seconds) on waiting for command to return"
     except Exception as err:
-        return (False, str(err))
+        ok, err = False, str(err)
+    if logger:
+        logger.debug(f"{cmd}: {ok}: {err}")
+    return (ok, err)
 
 def exec_with_timeout(cmd, timeout=60):
     """Run bash command with timeout option
@@ -3700,6 +3705,29 @@ def exec_with_timeout(cmd, timeout=60):
     state['returncode'] = state['proc'].returncode
 
     return {'output':state['output'], 'error':state['error'], 'returncode':state['returncode']}
+
+def get_file(file_path, offset=0, size=1024*1024):
+    """Get and return file part from disk
+
+    :param file_path:   Full file path to receive
+    :param offset:      Offset of the file
+    :param size:        Size of part to get
+
+    :returns: File part encoded in base64, number of bytes read full file size
+    """
+    result = {'data':'', 'file_size':0, 'error':''}
+    try:
+        result['file_size'] = os.path.getsize(file_path)
+        with open(file_path, 'rb') as fd:
+            fd.seek(offset)
+            chunk = fd.read(size)
+        result['data'] = base64.b64encode(chunk).decode("utf-8")
+    except Exception as err:
+        result['error'] = f'Error getting file {file_path}, error: {err}'
+        fwglobals.log.error(result['error'])
+
+    return result
+
 
 def get_template_data_by_hw(template_fname):
     system_info = subprocess.check_output('lshw -c system', shell=True).decode().strip()
@@ -4007,7 +4035,8 @@ def dict_deep_update(dst, src):
     for key, value in src.items():
         if isinstance(value, dict):
             if not key in dst:
-                dst[key] = {}
+                dst[key] = copy.deepcopy(value)
+                return
             dict_deep_update(dst[key], value)
         else:
             dst[key] = value
@@ -4036,6 +4065,16 @@ def os_system(cmd, log_prefix="", log=True, print_error=True, raise_exception_on
             raise Exception(error)
 
     return (not bool(rc), error)
+
+def os_remove_files(glob_pattern, raise_exception_on_error=False):
+    failed = {}
+    for filepath in glob.glob(glob_pattern):
+        try:
+            os.remove(filepath)
+        except Exception as e:
+            failed.update({filepath: str(e)})
+    if failed and raise_exception_on_error:
+        raise Exception(str(failed))
 
 def detect_gcp_vm():
     '''Detect if the machine is a VM of Google Cloud Platform.
@@ -4113,6 +4152,29 @@ def exec_with_retrials(cmd, retrials = 30, expected_to_fail=False):
                 return True
         time.sleep(1)
     return False
+
+def call_func_with_retrials(func, kargs=[], kwargs={}, check_func=None, check_kargs=[], check_kwargs={}, retrials=30):
+    '''Calls the python function, and if the function fails, retries the call.
+    The retrials are repeated every 1 second until either function succeeds or
+    'retrials' limit is reached.
+        Function is considered to be failed if:
+    1. The 'check_func' was provided and it returned value that was evaluated to False
+    2. The 'check_func' was not provided and 'func' returned value evaluated to False
+    '''
+    ret = None
+    for _ in range(retrials):
+        try:
+            ret = func(*kargs, **kwargs)
+            if check_func:
+                ret_check = check_func(*check_kargs, **check_kwargs)
+                if ret_check:
+                    break
+            elif ret:
+                break
+        except Exception as e:
+            raise e
+        time.sleep(1)
+    return ret
 
 def exec_to_file(cmd, file_name):
     with open(file_name, 'w') as f:
@@ -4245,6 +4307,60 @@ class FwJsonEncoder(json.JSONEncoder):
         except:
             serialized = o.__dict__  # As a last resort, assume complex object
         return serialized
+
+class FwJsonEncoderFwObject(json.JSONEncoder):
+    '''Customization of the JSON encoder that is able to serialize objects that
+    are inherited from the FwObject and/or include enum-s, e.g. _RecoverNetplan.
+    It strips out real values of some heavy to serialize objects, which are not
+    needed for our logic, replacing them with "null". Than, the FwJsonDecoderFwObject
+    that should be used to decode output of FwJsonEncoderFwObject, will ignore
+    these fields.
+    This encoder should be used within json.dump/json.dumps calls.
+    '''
+    def default(self, o):
+        if o.__class__.__module__ == 'fwlog':  # Filter out too common FwObject attributes
+            return None
+        elif str(o.__class__).startswith('<enum '):
+            return f"enum.{str(o)}"
+        serialized = o.__dict__
+        return serialized
+
+class FwJsonDecoderFwObject(json.JSONDecoder):
+    '''Customization of the JSON decoder that works in conjunction with
+    FwJsonEncoderFwObject encoder - it strips out values, marked by the latest
+    as out of our interest. The mark is done by assigning "null" value.
+    This deecoder should be used within json.load/json.loads calls.
+    '''
+    def decode(self, s):
+        _dict = super().decode(s)
+
+        from fwrecover_connection import FwRecoveryState
+        keys_to_strip = []
+        for key, val in _dict.items():
+            if val is None:                 # remove element stripped out by FwJsonEncoderFwObject
+                keys_to_strip.append(key)
+            elif type(val) == list and None in val:
+                keys_to_strip.append(key)   # remove list if it has element stripped out by FwJsonEncoderFwObject
+            elif type(val) == str and val.startswith('enum.'):
+                parsed = val.split('.')     # 'enum.FwRecoveryState.IDLE' -> ['enum','FwRecoveryState','IDLE']
+                if parsed[1] == 'FwRecoveryState':
+                    val = FwRecoveryState[parsed[2]]
+                _dict[key] = val
+        for key in keys_to_strip:
+            del _dict[key]
+        return _dict
+
+def deserialize(obj, obj_str):
+    '''Deserializes object from string. String should be formatted by json.dumps().
+    The attributes that present in string and that exist in the object, are overrode.
+    The attributes that do not present in string and that exist in the object, are not removed from the object.
+    The attributes that present in string and do not exist in the object causes exception.
+    '''
+    loaded = json.loads(obj_str, cls=FwJsonDecoderFwObject)
+    for key, val in loaded.items():
+        if not hasattr(obj, key):
+            raise KeyError(f'_restore: illegal attribute "{key}: {val}"')
+        setattr(obj, key, val)
 
 def is_loopback_interface(dev_id=None, if_name=None):
     '''Check if dev_id/if_name stands for Edge Loopback interface.
@@ -4462,3 +4578,17 @@ def allocate_loopback_id(object_id, result_cache):
         result_cache['cache']['loopback_id'] = loopback_id
 
     return loopback_id
+
+def get_kernel_interfaces():
+    '''Retrieves device names and PCI-s from kernel.
+    Returns dictionary that maps PCI addresses into device names.
+    '''
+    devices = {}
+    out = subprocess.check_output("ls -l /sys/class/net/*/device", shell=True).decode().strip()
+    # lrwxrwxrwx 1 root root 0 Feb 24 19:21 /sys/class/net/enp0s10/device -> ../../../0000:00:0a.0
+    for dev_line in out.split('\n'):
+        m = re.match(r'.*/sys/class/net/(.*).device -> .*/([.:0-9a-f]+)$', dev_line)
+        if m:
+            devices.update(
+                {f"pci:{fwutils.dev_id_to_full(m.group(2))}": m.group(1)})
+    return devices

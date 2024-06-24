@@ -25,13 +25,24 @@ os_modules = {
 }
 
 os_api_defs = {
-    'exec_timeout':{'module':'fwutils', 'api':'exec_with_timeout', 'decode':'exec_timeout_decode'}
+    'exec_timeout':{'module':'fwutils', 'api':'exec_with_timeout', 'decode':'default_handle_decode'},
+    'get_file':    {'module':'fwutils', 'api':'get_file', 'decode':'default_handle_decode'},
+    # get_file request example
+    # {
+    #     'entity': 'agent',
+    #     'message': 'get_file',
+    #     'params': {
+    #       'file_path': '/home/admin/file.txt',
+    #       'offset': 0,
+    #       'size:' 256 * 1024
+    #     }
+    #   }
 }
 
 class OS_DECODERS:
     """OS DECODERS class representation.
     """
-    def exec_timeout_decode(self, handle):
+    def default_handle_decode(self, handle):
         """Read from a descriptor.
 
         :param handle:         Dict with command execution result.

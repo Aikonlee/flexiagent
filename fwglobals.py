@@ -64,6 +64,7 @@ from fwstun import FwStun
 from fwpppoe import FwPppoeClient
 from fwthread import FwRouterThreading
 from fwwan_monitor import FwWanMonitor
+from fwwatchdog import FwWatchdog
 from fwikev2 import FwIKEv2
 from fw_traffic_identification import FwTrafficIdentifications
 from fwnotifications import FwNotifications
@@ -176,7 +177,8 @@ request_handlers = {
     'remove-app-config':           {'name': '_call_applications_api', 'sign': True},
 
     # OS API
-    'exec_timeout':                 {'name': '_call_os_api', 'processing': {'synchronous': True, 'exclusive': False}},
+    'exec_timeout':                {'name': '_call_os_api', 'processing': {'synchronous': True, 'exclusive': False}},
+    'get_file':                    {'name': '_call_os_api', 'processing': {'synchronous': True, 'exclusive': False}},
 }
 
 g             = None
@@ -207,7 +209,9 @@ class Fwglobals(FwObject):
             DEFAULT_WAN_MONITOR_WINDOW_SIZE = 20
             DEFAULT_WAN_MONITOR_THRESHOLD = 12
             DEFAULT_DAEMON_SOCKET_NAME  = "127.0.0.1:9090"  # Used for RPC to daemon
-            DEFAULT_WATCHDOG_DEADLOCK_ENABLED = True
+            DEFAULT_WATCHDOG_DEADLOCK_ENABLED     = True
+            DEFAULT_WATCHDOG_CONNECTION_ENABLED   = True
+            DEFAULT_WATCHDOG_ROUTER_CFG_WINDOW    = 240  # If user changed configuration in last 240 seconds, VPP might be stopped
             try:
                 with open(filename, 'r') as conf_file:
                     conf = yaml.load(conf_file, Loader=yaml.SafeLoader)
@@ -227,6 +231,10 @@ class Fwglobals(FwObject):
                 self.WAN_MONITORING_WINDOW_SIZE        = DEFAULT_WAN_MONITOR_WINDOW_SIZE
                 self.WAN_MONITORING_THRESHOLD          = DEFAULT_WAN_MONITOR_THRESHOLD
 
+                self.DAEMON_SOCKET_NAME  = agent_conf.get('daemon_socket',  DEFAULT_DAEMON_SOCKET_NAME)
+                self.WATCHDOG_DEADLOCK_ENABLED         = agent_conf.get('watchdog',{}).get('deadlock',{}).get('enabled',  DEFAULT_WATCHDOG_DEADLOCK_ENABLED)
+                self.WATCHDOG_CONNECTION_ENABLED       = agent_conf.get('watchdog',{}).get('connection',{}).get('enabled',  DEFAULT_WATCHDOG_CONNECTION_ENABLED)
+                self.WATCHDOG_ROUTER_CFG_WINDOW        = agent_conf.get('watchdog',{}).get('connection',{}).get('router_cfg_window',  DEFAULT_WATCHDOG_ROUTER_CFG_WINDOW)
                 # Check if config has a valid logical device interface input
                 try:
                     device_ip = agent_conf.get('logical_interface_ip')
@@ -254,26 +262,14 @@ class Fwglobals(FwObject):
                 self.WAN_MONITOR_PROBE_TIMEOUT         = DEFAULT_WAN_MONITOR_PROBE_TIMEOUT
                 self.WAN_MONITORING_WINDOW_SIZE        = DEFAULT_WAN_MONITOR_WINDOW_SIZE
                 self.WAN_MONITORING_THRESHOLD          = DEFAULT_WAN_MONITOR_THRESHOLD
+
+                self.DAEMON_SOCKET_NAME                = DEFAULT_DAEMON_SOCKET_NAME
+                self.WATCHDOG_DEADLOCK_ENABLED         = DEFAULT_WATCHDOG_DEADLOCK_ENABLED
+                self.WATCHDOG_CONNECTION_ENABLED       = DEFAULT_WATCHDOG_CONNECTION_ENABLED
+                self.WATCHDOG_ROUTER_CFG_WINDOW        = DEFAULT_WATCHDOG_ROUTER_CFG_WINDOW
             if self.DEBUG and log:
                 log.set_level(FWLOG_LEVEL_DEBUG)
-            self.debug = {
-                'daemon': {
-                    'standalone': False,
-                },
-                'agent': {
-                    'features': {
-                        'pppoe': {
-                            'enabled': True
-                        },
-                        'stun': {
-                            'enabled': True
-                        },
-                        'wan_monitor': {
-                            'enabled': True
-                        },
-                    },
-                },
-            }
+            self.debug = None
 
 
     class FwCache:
@@ -284,6 +280,7 @@ class Fwglobals(FwObject):
                 'LINUX_INTERFACES': {},
                 'DEV_ID_TO_VPP_IF_NAME': {},
                 'DEV_ID_TO_VPP_TAP_NAME': {},
+                'DEV_ID_TO_LINUX_NAME': {},
                 'STUN': {},
                 'SYMMETRIC_NAT': {},
                 'SYMMETRIC_NAT_TUNNELS': {},
@@ -303,6 +300,7 @@ class Fwglobals(FwObject):
             self.linux_interfaces           = self.db['LINUX_INTERFACES']
             self.dev_id_to_vpp_if_name      = self.db['DEV_ID_TO_VPP_IF_NAME']
             self.dev_id_to_vpp_tap_name     = self.db['DEV_ID_TO_VPP_TAP_NAME']
+            self.dev_id_to_linux_name       = self.db['DEV_ID_TO_LINUX_NAME']
             self.stun_cache                 = self.db['STUN']
             self.sym_nat_cache              = self.db['SYMMETRIC_NAT']
             self.sym_nat_tunnels_cache      = self.db['SYMMETRIC_NAT_TUNNELS']
@@ -314,7 +312,7 @@ class Fwglobals(FwObject):
             self.snapshots                  = self.db['SNAPSHOTS']
 
 
-    def __init__(self, log=None):
+    def __init__(self, log=None, debug_conf_file=None):
         """Constructor method
         """
         FwObject.__init__(self, log=log)
@@ -383,7 +381,10 @@ class Fwglobals(FwObject):
         self.HOSTAPD_CONFIG_DIRECTORY = '/etc/hostapd/'
         self.NETPLAN_FILES       = {}
         self.NETPLAN_FILE        = '/etc/netplan/99-flexiwan.fwrun.yaml'
-        self.WS_STATUS_NOT_APPROVED = 403
+        self.NETPLAN_RECOVERY_FILE_STANDBY= '/etc/netplan/flexiwan.yaml.recovery'
+        self.NETPLAN_RECOVERY_FILE_ACTIVE = '/etc/netplan/flexiwan.recovery.yaml'
+        self.NETPLAN_RECOVERY_BAD_FILE_EXT= '.disabled'
+        self.WS_STATUS_NOT_APPROVED       = 403
         self.WS_TIMEOUT                   = 180 # seconds, if no requests were received in X seconds - reconnect
         self.fwagent = None
         self.pppoe = None
@@ -408,7 +409,7 @@ class Fwglobals(FwObject):
         self.is_gcp_vm                     = fwutils.detect_gcp_vm()
         self.default_vxlan_port            = 4789
         self.DEADLOCK_PROBE_INTERVAL       = 5   # seconds, between snapshot-ing thread frames
-        self.DEADLOCK_THRESHOLD_PROBES     = 24  # number of probes before deadlock recovery is triggered
+        self.DEADLOCK_THRESHOLD_PROBES     = 60  # number of probes before deadlock recovery is triggered
 
         # Config limit for QoS scheduler memory usage (limits to 'x' % of configured VPP memory)
         self.QOS_SCHED_MAX_MEMORY_PERCENT = 5
@@ -418,7 +419,7 @@ class Fwglobals(FwObject):
 
         # Load configuration from file
         self.cfg = self.FwConfiguration(self.FWAGENT_CONF_FILE, self.DATA_PATH, log=log)
-        self.load_debug_configuration_from_file(self.DEBUG_CONF_FILE)
+        self.load_debug_configuration_from_file(debug_conf_file if debug_conf_file else self.DEBUG_CONF_FILE)
 
         self.FWAGENT_DAEMON_HOST = self.cfg.DAEMON_SOCKET_NAME.split(":")[0]
         self.FWAGENT_DAEMON_PORT = int(self.cfg.DAEMON_SOCKET_NAME.split(":")[1])
@@ -448,8 +449,12 @@ class Fwglobals(FwObject):
 
         :returns: None.
         """
+        # Store aside parameters that we don't want to be overrode
+        debug_cfg = self.cfg.debug
         # Load configuration
         self.cfg.__init__(self.FWAGENT_CONF_FILE, self.DATA_PATH)
+        # Restore parameter that we don't want to be overrode
+        self.cfg.debug = debug_cfg
         # Print loaded configuration into log
         if self.cfg.DEBUG:
             self.log.debug("Fwglobals configuration: " + self.__str__(), to_terminal=False)
@@ -467,6 +472,40 @@ class Fwglobals(FwObject):
 
         :returns: None.
         """
+        # First of all load default values on the very first call.
+        # That makes an accessing code a bit more nice, as it won't need to check filed existence.
+        #
+        if self.cfg.debug is None:
+            self.cfg.debug = {
+                'daemon': {
+                    'standalone': False,
+                },
+                'agent': {
+                    'features': {
+                        'pppoe': {
+                            'enabled': True
+                        },
+                        'stun': {
+                            'enabled': True
+                        },
+                        'wan_monitor': {
+                            'enabled': True
+                        },
+                        'autosense': {
+                            'enabled': bool(os.path.exists('/usr/bin/fwautosense'))
+                        }
+                    },
+                    'requests': {
+                        'ignored': [],
+                    }
+                },
+                'interfaces': {
+                    'debugger_interface': {
+                        'ethernets': {}
+                    }
+                }
+            }
+
         if not os.path.isfile(debug_conf_file):
             # The default file might not exist - we do not expose it to users.
             if debug_conf_file != self.DEBUG_CONF_FILE:
@@ -474,7 +513,9 @@ class Fwglobals(FwObject):
             return
 
         with open(debug_conf_file, 'r') as debug_conf_file:
-            self.cfg.debug = yaml.load(debug_conf_file, Loader=yaml.SafeLoader)
+            loaded = yaml.load(debug_conf_file, Loader=yaml.SafeLoader)
+            fwutils.dict_deep_update(self.cfg.debug, loaded)
+
 
     def create_agent(self):
         """Create the fwagent and the rest of supporting objects (that are globals for historical reasons).
@@ -526,6 +567,7 @@ class Fwglobals(FwObject):
         self.traffic_identifications = FwTrafficIdentifications(self.TRAFFIC_ID_DB_FILE, logger=self.logger_add_application)
         self.message_handler  = FwMessageHandler()
         self.firewall         = fwfirewall.FwFirewall()
+        self.watchdog         = FwWatchdog()
 
         fwutils.set_default_linux_reverse_path_filter(2)  # RPF set to Loose mode
         fwutils.disable_ipv6()
@@ -552,6 +594,7 @@ class Fwglobals(FwObject):
         """
         self.finalize_agent()
 
+        del self.watchdog
         del self.message_handler
         del self.routes
         del self.pppoe; self.pppoe = None
@@ -595,12 +638,15 @@ class Fwglobals(FwObject):
         self.qos.initialize()
         self.message_handler.initialize()
 
+        self.watchdog.start()
+
         self.log.debug('initialize_agent: completed')
 
     def finalize_agent(self):
         self.log.debug('finalize_agent: started')
         self.router_threads.teardown = True   # Stop all threads in parallel to speedup gracefull exit
         try:
+            self.watchdog.stop()
             if self.message_handler.initialized:
                 self.message_handler.finalize()
             if self.qos.initialized:
@@ -722,7 +768,7 @@ class Fwglobals(FwObject):
 
         except Exception as e:
             global log
-            err_str = "%s(%s): %s" % (req, format(params), str(e))
+            err_str = "%s(%s): %s" % (req, format(request.get('params')), str(e))
             if isinstance(e, fw_os_utils.CalledProcessSigTerm):
                 log.debug(err_str)
             else:
@@ -830,9 +876,7 @@ class Fwglobals(FwObject):
 
         # Go over list of aggregations and execute their requests one by one.
         #
-        apis = list(aggregations.keys())
         executed_apis = []
-
         for api in ['_call_system_api', '_call_router_api', '_call_applications_api']:
             if api in aggregations:
                 api_call_func = self._get_api_object_attr(api, 'call')
@@ -963,7 +1007,7 @@ class Fwglobals(FwObject):
             return None
         return func
 
-def initialize(log_level=FWLOG_LEVEL_INFO, quiet=False):
+def initialize(log_level=FWLOG_LEVEL_INFO, quiet=False, debug_conf_file=None):
     """Initialize global instances of LOG, and GLOBALS.
 
     :param log_level:    LOG severity level.
@@ -977,5 +1021,5 @@ def initialize(log_level=FWLOG_LEVEL_INFO, quiet=False):
         if quiet:
             log.set_target(to_terminal=False)
         global g
-        g = Fwglobals(log)
+        g = Fwglobals(log=log, debug_conf_file=debug_conf_file)
         g_initialized = True

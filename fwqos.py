@@ -2169,19 +2169,21 @@ class FwQoS(FwObject):
                 ##
                 ## Inbound QoS Setup
                 ##
-                rx_Bps = self.get_interface_rx_bandwidth_Bps (interface_params)
-                classifier_policer_name = self.__CLASSIFIER_POLICER_NAME_PREFIX + dev_id
-                policer_params = policy['inbound']['policerBandwidthLimitPercent']
+                if policy['inbound']['enabled']:
+                    rx_Bps = self.get_interface_rx_bandwidth_Bps (interface_params)
+                    classifier_policer_name = self.__CLASSIFIER_POLICER_NAME_PREFIX + dev_id
+                    policer_params = policy['inbound']['policerBandwidthLimitPercent']
 
-                ## Create policer interface policer - Limits interface bandwidth
-                self.get_create_interface_policer_command (dev_id, rx_Bps, cmd_list)
-                self.get_interface_policer_attach_command (dev_id, dev_id, cmd_list)
+                    if policy['inbound']['enforceRxBandwidthLimit']:
+                        ## Create policer interface policer - Limits interface bandwidth
+                        self.get_create_interface_policer_command (dev_id, rx_Bps, cmd_list)
+                        self.get_interface_policer_attach_command (dev_id, dev_id, cmd_list)
 
-                ## Create classification policer - Limits based on importance
-                self.get_create_classification_policer_command\
-                    (classifier_policer_name, rx_Bps, policer_params, cmd_list)
-                self.get_classifier_policer_attach_command (dev_id, classifier_policer_name,
-                                                            cmd_list)
+                    ## Create classification policer - Limits based on importance
+                    self.get_create_classification_policer_command\
+                        (classifier_policer_name, rx_Bps, policer_params, cmd_list)
+                    self.get_classifier_policer_attach_command (dev_id, classifier_policer_name,
+                                                                cmd_list)
         return cmd_list
 
 
