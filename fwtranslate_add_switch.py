@@ -67,6 +67,7 @@ def add_switch(params):
                         'arp_term': 0,
                         'substs': [ { 'add_param':'bd_id', 'val_by_key':bridge_cache_key} ]
                     },
+                    'ignore_retval': False,
     }
     cmd['cmd']['descr']     = "create bridge for %s" % addr
     cmd['revert'] = {}
@@ -92,6 +93,7 @@ def add_switch(params):
                         'is_specified': 1,
                         'substs': [ { 'add_param':'user_instance', 'val_by_key':bridge_cache_key} ]
                     },
+                    'ignore_retval': False,
     }
     cmd['cmd']['cache_ret_val'] = (loopback_ret_attr, loopback_cache_key)
     cmd['cmd']['descr']         = "create loopback interface for bridge %s" % addr
@@ -122,6 +124,7 @@ def add_switch(params):
                             { 'add_param':'bd_id', 'val_by_key':bridge_cache_key}
                         ]
                     },
+                    'ignore_retval': False,
     }
     cmd['revert'] = {}
     cmd['revert']['func']   = "call_vpp_api"

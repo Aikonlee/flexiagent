@@ -369,7 +369,8 @@ def add_interface(params):
             'args': {
                 'is_specified'  : 1,
                 'substs': [ { 'add_param':'user_instance', 'val_by_key':loopback_id_cache_key} ]
-            }
+            },
+            'ignore_retval': False,
         }
         cmd['cmd']['cache_ret_val'] = (loopback_ret_attr, loopback_cache_key)
 
@@ -508,6 +509,7 @@ def add_interface(params):
                     { 'add_param':'bd_id', 'val_by_func': 'fwutils.get_bridge_id', 'arg':[bridge_addr, 'switch_bridges'] }
                 ]
             },
+            'ignore_retval': False,
         }
         cmd['revert'] = {}
         cmd['revert']['func']   = "call_vpp_api"
@@ -564,6 +566,7 @@ def add_interface(params):
                                 { 'add_param':'sw_if_index', 'val_by_func':'dev_id_to_vpp_sw_if_index', 'arg':dev_id }
                             ],
                         },
+                        'ignore_retval': False,
         }
         cmd_list.append(cmd)
 
