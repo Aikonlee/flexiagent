@@ -90,7 +90,8 @@ def add_lan_nat_policy(params):
                 'flexiwan_flags': (2), #TUN Mode
                 'is_specified': 1,
                 'user_instance' : fwglobals.g.LOOPBACK_ID_LAN_NAT,
-            }
+            },
+            'ignore_retval': False,
         }
         cmd['cmd']['cache_ret_val'] = ('sw_if_index', LAN_NAT_LOOPBACK_CACHE_KEY)
 

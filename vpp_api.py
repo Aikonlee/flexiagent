@@ -71,7 +71,7 @@ class VPP_API_CLIENT(VPPApiClient):
 #        print("vpp.api.methods: " + format(vpp_api_methods))
 
 
-    def call(self, api_name, **kwargs):
+    def call(self, api_name, ignore_retval=True, **kwargs):
         """Calls VPP API.
 
         :param api_name:       name of the VPP API to be called.
@@ -110,17 +110,13 @@ class VPP_API_CLIENT(VPPApiClient):
                 if api_name.endswith("_dump"):
                     retval = 0
 
-            # Commenting the code to return error where VPP API fails.
-            # Reason - Till 6.2.X, the VPP API fail was not treated as error.
-            # The plan is to be conservative in 6.3.X and uncomment the code to
-            # return error after more testing
-            #if retval is None or retval != 0:
-            #    self.log.error('VPP API call failed rv=%s: API: %s)' % (retval, api_name))
-            #    return None
-            #else:
-            #    return rv
             if retval is None or retval != 0:
-                self.log.warning('VPP API call failed rv=%s: API: %s)' % (retval, api_name))
+                error_str = f'VPP API call failed rv={retval}: API: {api_name})'
+                if ignore_retval:
+                    self.log.warning(error_str)
+                else:
+                    self.log.error(error_str)
+                    return None
             return rv
 
 
@@ -191,7 +187,7 @@ class VPP_API(FwObject):
         else:
             self.log.debug("disconnect_from_vpp: not connected")
 
-    def call_vpp_api(self, api, args={}, result_cache=None):
+    def call_vpp_api(self, api, args={}, result_cache=None, ignore_retval=True):
         """Calls VPP API specified by function name.
 
         :param api:           Name of the VPP API function to be called.
@@ -212,7 +208,7 @@ class VPP_API(FwObject):
         if not self.connected_to_vpp:
             return (False, "vpp doesn't run")
 
-        rv = self.vpp.call(api, **args)
+        rv = self.vpp.call(api, ignore_retval=ignore_retval, **args)
         if rv:
             if result_cache:  # If asked to store some attribute of the returned object in cache
                 res = getattr(rv, result_cache['result_attr'])

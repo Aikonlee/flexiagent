@@ -187,6 +187,7 @@ def set_loopback_ip_and_bring_up(cmd_list, addr, cache_key, internal=False):
                             'prefix': addr,
                             'substs': [ { 'add_param':'sw_if_index', 'val_by_key':cache_key} ]
                         },
+                        'ignore_retval': False,
         }
         cmd['revert'] = {}
         cmd['revert']['func']   = "call_vpp_api"
@@ -214,6 +215,7 @@ def set_loopback_ip_and_bring_up(cmd_list, addr, cache_key, internal=False):
                             'flags':  1, # VppEnum.vl_api_if_status_flags_t.IF_STATUS_API_FLAG_ADMIN_UP
                             'substs': [ { 'add_param':'sw_if_index', 'val_by_key':cache_key} ]
                         },
+                        'ignore_retval': False,
         }
         cmd['revert'] = {}
         cmd['revert']['func']   = "call_vpp_api"
@@ -311,7 +313,8 @@ def _add_loopback(cmd_list, cache_key, iface_params, tunnel_params, bridge_cache
                                 'is_specified': 1,
                                 'flexiwan_flags': (no_vppsb|vppsb_tun),
                                 'substs': [ { 'add_param':'user_instance', 'val_by_key':bridge_cache_key} ],
-                            }
+                    },
+                    'ignore_retval': False,
     }
     cmd['cmd']['cache_ret_val'] = (ret_attr,cache_key)
     cmd['cmd']['descr']         = "create loopback interface (mac=%s, addr=%s)" % (mac, addr)
@@ -340,6 +343,7 @@ def _add_loopback(cmd_list, cache_key, iface_params, tunnel_params, bridge_cache
                         'feature_bitmap': 1,    # 1 stands for LEARN (see test\test_l2bd_multi_instance.py)
                         'substs': [{ 'add_param':'sw_if_index', 'val_by_key':cache_key} ],
                     },
+                    'ignore_retval': False,
     }
     cmd_list.append(cmd)
 
@@ -389,7 +393,8 @@ def _add_loopback(cmd_list, cache_key, iface_params, tunnel_params, bridge_cache
                     'args': {
                         'mtu': [ mtu , 0, 0, 0 ],
                         'substs': [ { 'add_param':'sw_if_index', 'val_by_key':cache_key} ]
-                    }
+                    },
+                    'ignore_retval': False,
     }
     cmd_list.append(cmd)
 
@@ -512,7 +517,8 @@ def _add_bridge(cmd_list, bridge_cache_key):
                         'uu_flood': 1,
                         'flood':    1,
                         'arp_term': 0
-                    }
+                    },
+                    'ignore_retval': False,
     }
     cmd['cmd']['descr']     = "create bridge"
     cmd['revert'] = {}
@@ -557,6 +563,7 @@ def _add_interface_to_bridge(cmd_list, iface_description, bridge_cache_key, bvi,
                             { 'add_param':'rx_sw_if_index', 'val_by_key':cache_key}
                         ]
                     },
+                    'ignore_retval': False,
     }
     cmd['revert'] = {}
     cmd['revert']['func']   = "call_vpp_api"
@@ -663,6 +670,7 @@ def _add_gre_tunnel(cmd_list, cache_key, src, dst, local_sa_id = None, remote_sa
                             'flags':  1,   # VppEnum.vl_api_if_status_flags_t.IF_STATUS_API_FLAG_ADMIN_UP
                             'substs': [ { 'add_param':'sw_if_index', 'val_by_key':cache_key} ]
                         },
+                        'ignore_retval': False,
         }
         cmd_list.append(cmd)
 
@@ -718,6 +726,7 @@ def _add_ipip_tunnel(cmd_list, cache_key, params, addr, instance):
                         'prefix': addr,
                         'substs': [ { 'add_param':'sw_if_index', 'val_by_key':cache_key} ]
                     },
+                    'ignore_retval': False,
     }
     cmd['revert'] = {}
     cmd['revert']['func']   = "call_vpp_api"
@@ -831,7 +840,8 @@ def _add_vxlan_tunnel(cmd_list, cache_key, dev_id, vni, src, dst, params):
     cmd['cmd']['object'] = "fwglobals.g.router_api.vpp_api"
     cmd['cmd']['params'] = {
                     'api':  "vxlan_add_del_tunnel",
-                    'args': cmd_params
+                    'args': cmd_params,
+                    'ignore_retval': False,
     }
     cmd['cmd']['cache_ret_val'] = (ret_attr , cache_key)
     cmd['cmd']['descr']         = "create vxlan tunnel %s -> %s" % (src, dst)
@@ -858,6 +868,7 @@ def _add_vxlan_tunnel(cmd_list, cache_key, dev_id, vni, src, dst, params):
                         'flags':  1, # VppEnum.vl_api_if_status_flags_t.IF_STATUS_API_FLAG_ADMIN_UP
                         'substs': [ { 'add_param':'sw_if_index', 'val_by_key':cache_key} ]
                     },
+                    'ignore_retval': False,
     }
     cmd_list.append(cmd)
 
@@ -1628,7 +1639,8 @@ def _add_loop_bridge_vxlan(cmd_list, params, loop_cfg, remote_loop_cfg, vxlan_ip
         cmd['cmd']['object']    = "fwglobals.g.router_api.vpp_api"
         cmd['cmd']['params']    = {
                         'api': "ip_neighbor_add_del",
-                        'args': { 'neighbor': neighbor, 'is_add':1 }
+                        'args': { 'neighbor': neighbor, 'is_add':1 },
+                        'ignore_retval': False,
         }
         cmd['cmd']['descr']     = "add static arp entry %s %s" % (remote_loop_ip, remote_loop_mac)
         cmd['revert'] = {}
@@ -1750,6 +1762,7 @@ def _add_peer(cmd_list, params, peer_loopback_cache_key, bridge_cache_key):
                         'mtu':    [ mtu , 0, 0, 0 ],
                         'substs': [ { 'add_param':'sw_if_index', 'val_by_key':tunnel_cache_key} ]
                     },
+                    'ignore_retval': False,
     }
     cmd_list.append(cmd)
 
