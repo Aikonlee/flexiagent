@@ -90,7 +90,7 @@ class FwWanMonitor(FwObject):
         self.finalize()
 
     def initialize(self):
-        if not self.disabled:
+        if self.disabled:
             return
         self.thread_wan_monitor = fwthread.FwRouterThread(target=self.wan_monitor_thread_func, name="WAN Monitor", log=self.log)
         self.thread_wan_monitor.start()
