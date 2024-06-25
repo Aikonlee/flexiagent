@@ -156,9 +156,11 @@ class FwWatchdog(FwObject):
         ]
         self.connection_watchdog = self.watchdogs[0]
         self.deadlock_watchdog   = FwWatchdogDeadlock()
+        self.teardown            = False
 
 
     def start(self):
+        self.teardown = False
         if not self.thread_deadlock and fwglobals.g.cfg.WATCHDOG_DEADLOCK_ENABLED:
             self.thread_deadlock = threading.Thread(target=self._watchdog, name='FwWatchdogDeadlock', args=([[self.deadlock_watchdog]]))
             self.thread_deadlock.start()
@@ -167,6 +169,7 @@ class FwWatchdog(FwObject):
             self.thread_watchdog.start()
 
     def stop(self):
+        self.teardown = True
         if self.thread_watchdog:
             self.thread_watchdog.join()
             self.thread_watchdog = None
@@ -184,7 +187,7 @@ class FwWatchdog(FwObject):
 
     def _watchdog(self, watchdogs):
         seconds = 0
-        while not fwglobals.g.router_threads.teardown:
+        while not self.teardown:
             for wd in watchdogs:
                 try:
                     wd.watch(seconds)
