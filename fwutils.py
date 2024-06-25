@@ -28,6 +28,7 @@ import hashlib
 import inspect
 import ipaddress
 import json
+import linecache
 import os
 import platform
 import re
@@ -69,6 +70,8 @@ from fwsystem_cfg import FwSystemCfg
 from fwwan_monitor import get_wan_failover_metric
 from tools.common.fw_vpp_startupconf import FwStartupConf
 
+
+fwutils_dir = os.path.dirname(os.path.realpath(__file__))
 
 libc = None
 
@@ -4577,3 +4580,51 @@ def get_kernel_interfaces():
             devices.update(
                 {f"pci:{fwutils.dev_id_to_full(m.group(2))}": m.group(1)})
     return devices
+
+def get_backtrace(thread_id, substr=""):
+    '''Dumps current backtrace of the thread with 'thread_id' value of 'thread.ident' property,
+    while adding name and value of all arguments of dumped functions.
+    The output format is pretty similar to the format of output of traceback.format_stack().
+    The only difference is in stack function arguments - the latest does not print them.
+
+    :param thread_id: thread.ident property of the thread, backtrace for which should be taken
+    :param substr:    substring to be find in backtrace frames. This function serializes dumped
+                      frames into strings. These strings are searched for the 'substr'.
+
+    :returns: tuple of 1. Thread backtrace in form of list of strings,
+                       2. True if 'substr' was provided and was found in one of these strings.
+    '''
+    bt, pattern_found = [], False
+    thread_frame = sys._current_frames().get(thread_id)
+    while thread_frame:
+
+        code, lineno        = thread_frame.f_code, thread_frame.f_lineno
+        filename, function  = code.co_filename, code.co_name
+        line_at_lineno      = linecache.getline(filename, lineno).strip()
+
+        # Skip not interesting lines:
+        #   "/usr/lib/python3.8/threading.py:932, in _bootstrap_inner(self=<FwThread(FwThread PPPOE Client, started 140263406159616)>): self.run()",
+        #   "/usr/lib/python3.8/threading.py:890, in _bootstrap(self=<FwThread(FwThread PPPOE Client, started 140263406159616)>): self._bootstrap_inner()",
+        #   "/root/.vscode-server/extensions/ms-python.debugpy-2024.6.0-linux-x64/bundled/libs/debugpy/_vendored/pydevd/_pydev_bundle/pydev_monkey.py:1118, in __call__(self=<_pydev_bundle.pydev_monkey._New..."
+        #
+        if "_bootstrap" in function or "__call__" in function:
+            thread_frame = thread_frame.f_back
+            continue
+
+        # Skip argument retrival for not flexiwan files, they can be huge:
+        #   "/usr/lib/python3/dist-packages/yaml/__init__.py:290, in dump(data={'api': 'acl_add_replace', 'args': {'acl_index': 4294967295, 'count': 229, 'r': [{'is_permit': 1, 'is_ipv6': ..."
+        arg_hash = ""
+        if os.path.dirname(filename).startswith(fwutils_dir):
+            args, _, _, values  = inspect.getargvalues(thread_frame)
+            if args:
+                arg_hash = sum([hash(repr(values[arg])) for arg in args])
+
+        thread_frame_str = rf"{filename}:{lineno}, in {function}(arg_hash={arg_hash}): {line_at_lineno}"
+        bt.append(thread_frame_str)
+
+        if substr and not pattern_found:
+            pattern_found = substr in thread_frame_str
+
+        thread_frame = thread_frame.f_back
+
+    return bt, pattern_found
