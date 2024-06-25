@@ -22,10 +22,8 @@
 
 import datetime
 import json
-import filecmp
 import os
 import psutil
-import pytest
 import re
 import subprocess
 import sys
@@ -50,6 +48,7 @@ class TestFwagent:
     def __init__(self):
         self.fwagent_py = 'python3 ' + os.path.join(CODE_ROOT, 'fwagent.py')
         self.fwkill_py  = 'python3 ' + os.path.join(CODE_ROOT, 'tools', 'common', 'fwkill.py')
+        self.template   = fwutils.get_template_data_by_hw(template_path)
         self.set_log_start_marker()
 
     def __enter__(self):
@@ -88,7 +87,28 @@ class TestFwagent:
         time.sleep(1)   # Ensure that all further log times are greater than now()
                         # The now() uses microseconds, when log uses seconds only.
 
-    def cli(self, args, daemon=False, debug_conf_file=None, standalone=True, expected_vpp_cfg=None, expected_router_cfg=None, check_log=False):
+    def run_as_daemon(self, debug_conf_file=None, standalone=True):
+        if not debug_conf_file and standalone:  # debug_conf_file should have 'standalone' property
+            debug_conf_file = os.path.abspath(TEST_ROOT + '/debug_conf.yaml.standalone_no_features')
+        debug_conf = f"--debug_conf={debug_conf_file}" if debug_conf_file else ''
+        cmd = f'{self.fwagent_py} daemon {debug_conf} &'
+        os.system(cmd)
+
+        # Poll daemon status until it becomes 'running'
+        #
+        timeout = 120
+        cmd = '%s show --status daemon' % (self.fwagent_py)
+        out = subprocess.check_output(cmd, shell=True).decode()
+        while out.strip() != 'running' and timeout > 0:
+            time.sleep(1)
+            timeout -= 1
+            out = subprocess.check_output(cmd, shell=True).decode()
+        if timeout == 0:
+            raise Exception(f"timeout ({timeout} seconds) on waiting for daemon to start")
+
+    def cli(self, args, daemon=False, debug_conf_file=None, standalone=True,
+            expected_vpp_cfg=None, expected_router_cfg=None,
+            check_log=False, set_log_start_marker=False):
         '''Invokes fwagent API.
 
         :param args:   the API function name and parameters to be invoked.
@@ -147,6 +167,9 @@ class TestFwagent:
 
         :param check_log: if True, the log since API execution will be grepped
                     for 'error: '. If found, the error will be returned.
+
+        :param set_log_start_marker: if True, the self.set_log_start_marker() will be called.
+                    It sets mark on log, where from the 'grep_log()' starts search.
         '''
 
         if check_log:
@@ -154,26 +177,13 @@ class TestFwagent:
             time.sleep(1)   # Ensure that all further log times are greater than now()
                             # The now() uses microseconds, when log uses seconds only.
 
+        if set_log_start_marker:
+            self.set_log_start_marker()
+
         # Create instance of background fwagent if asked.
         if daemon:
             try:
-                if not debug_conf_file and standalone:
-                    debug_conf_file = os.path.abspath(TEST_ROOT + '/debug_conf.yaml.standalone_no_features')
-                debug_conf = f"--debug_conf={debug_conf_file}" if debug_conf_file else ''
-                cmd = f'{self.fwagent_py} daemon {debug_conf} &'
-                os.system(cmd)
-
-                # Poll daemon status until it becomes 'running'
-                #
-                timeout = 120
-                cmd = '%s show --status daemon' % (self.fwagent_py)
-                out = subprocess.check_output(cmd, shell=True).decode()
-                while out.strip() != 'running' and timeout > 0:
-                    time.sleep(1)
-                    timeout -= 1
-                    out = subprocess.check_output(cmd, shell=True).decode()
-                if timeout == 0:
-                    return (False, "timeout (%s seconds) on wainting for daemon to start" % (timeout))
+                self.run_as_daemon(debug_conf_file, standalone)
             except Exception as e:
                 return (False, "'%s' failed: %s" % (cmd, str(e)))
 
@@ -213,6 +223,42 @@ class TestFwagent:
 
         return (True, ret)
 
+    def inject_requests(self, requests):
+        '''Wrapper for the 'fwagent cli --api inject_request "json_requests=...' call.
+
+        :param requests: string formatted as a JSON that contains one or more router configuration request.
+                         Examples:
+                           '{"message": "get-device-stats"}'
+                           '[ {"message": "get-device-stats"}, {"message": "get-device-info"} ]'
+                         If you watn to get reply for multiple requests, use aggregated request:
+                           '{"message": "aggregated", "params": { "requests": [ ... ] } }'
+
+        :returns: reply returned by agent inject_request() function.
+        '''
+        requests_str = json.dumps(requests).replace("\"", "\\\"")
+
+        cmd = f'{self.fwagent_py} cli --api inject_requests "json_requests={requests_str}"'
+        out = subprocess.check_output(cmd, shell=True).decode().strip()
+
+        # deserialize reply: ".... return-value-start <reply> return-value-end" -> reply
+        try:
+            m = re.search('return-value-start (.*) return-value-end', out)
+            reply = json.loads(m.group(1))
+        except Exception as e:
+            reply = { 'ok': 0, 'error': str(e) }
+        return reply
+
+    def get_template_parameter(self, name):
+        '''Fetches parameter from the fwtemplates.yaml file by name.
+
+        :param name: path to parameter in format "__INTERFACE_<num>__<parameter name>.
+                     For example, "__INTERFACE_1__gateway".
+
+        :returns: parameter value, e.g. "10.0.0.10"
+        '''
+        m = re.search('(__.*__)(.*)', name)
+        interface, parameter = m.group(1), m.group(2)
+        return self.template[interface][parameter]
 
     def show(self, args):
         cmd = '%s show %s' % (self.fwagent_py, args)
@@ -222,6 +268,10 @@ class TestFwagent:
     def clean_log(self):
         os.system(f"sudo echo '' > {g.ROUTER_LOG_FILE}")
         os.system(f"sudo echo '' > {g.SYSLOG_FILE}")
+
+    def wait_log_line(self, pattern, timeout=30):
+        found = fwutils.call_func_with_retrials(self.grep_log, kargs=[pattern],  kwargs={"print_findings": False}, retrials=timeout)
+        return found
 
     def grep_log(self, pattern, print_findings=True, since=None):
         found = []
@@ -246,25 +296,6 @@ class TestFwagent:
         except subprocess.CalledProcessError:
             pass   # 'grep' returns failure on no match!
         return found
-
-    def wait_log_line(self, pattern, timeout=1):
-        '''Periodically greps agent log for pattern until the pattern is found.
-
-        :param pattern: the pattern for grep.
-        :param timeout: how much seconds wait for pattern to appear in log.
-
-        :returns: True on success, False if pattern was not found.
-        '''
-        # If 'cfg_to_check' is a file, convert it into list of tuples.
-        #
-        found = self.grep_log(pattern, print_findings=False)
-        while not found and timeout > 0:
-            time.sleep(1)
-            timeout -= 1
-            found = self.grep_log(pattern, print_findings=False)
-        if timeout == 0:
-            return False
-        return True
 
 
 def vpp_does_run():

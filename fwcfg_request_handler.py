@@ -129,6 +129,7 @@ class FwCfgRequestHandler(FwObject):
         :returns: dictionary with status code and optional error message.
         """
         self.set_request_logger(request)   # Use request specific logger (this is to offload heavy 'add-application' logging)
+        self.cmd_cache = {}
         try:
             # Translate request to list of commands to be executed
             cmd_list = self._translate(request)
@@ -253,8 +254,6 @@ class FwCfgRequestHandler(FwObject):
                             If None, the check for filter is not applied.
         :returns: None.
         """
-        cmd_cache = {}
-
         req = request['message']
 
         self.log.debug("=== start execution of %s ===" % (req))
@@ -275,18 +274,20 @@ class FwCfgRequestHandler(FwObject):
             try:
                 # Firstly perform substitutions if needed.
                 # The params might include 'substs' key with list of substitutions.
-                self.substitute(cmd_cache, cmd.get('params'))
+                self.substitute(self.cmd_cache, cmd.get('params'))
 
                 self.log.debug(f"_execute: {self._dump_translation_cmd_params(cmd)}")
 
                 # Now execute command
                 execute_result = None if not 'cache_ret_val' in cmd else \
-                    { 'result_attr' : cmd['cache_ret_val'][0] , 'cache' : cmd_cache , 'key' :  cmd['cache_ret_val'][1] }
+                    { 'result_attr' : cmd['cache_ret_val'][0] , 'cache' : self.cmd_cache , 'key' :  cmd['cache_ret_val'][1] }
                 err_str = self._execute_translation_command(cmd, execute_result)
                 if err_str:   # On failure go back revert already executed commands
                     fwglobals.g.jobs.update_current_record({'request': req, 'command': cmd, 'error': err_str})
                     self.log.debug(f"_execute_translation_command('{cmd['func']}') failed")
-                    raise Exception("API failed: %s" % cmd['func'])
+                    raise Exception(err_str)
+                if req == 'remove-tunnel':
+                    fwglobals.g.notifications.removeDeletedTunnelNotifications(request.get('params').get('tunnel-id'))
 
             except Exception as e:
                 err_str = "_execute: %s(%s) failed: %s, %s" % (cmd['func'], format(cmd.get('params')), str(e), str(traceback.format_exc()))
@@ -294,18 +295,19 @@ class FwCfgRequestHandler(FwObject):
                 self.log.debug("=== failed execution of %s ===" % (req))
                 if fwglobals.g.router_api.state_is_starting_stopping() and \
                    self.fwdump_counter_on_start_router==0:
-                    fwutils.fwdump()
+                    fwutils.fwdump(filename="start_stop_router_failure")
                     self.fwdump_counter_on_start_router += 1
                 # On failure go back to the begining of list and revert executed commands.
                 self._revert(cmd_list, idx)
                 self.log.debug("=== finished revert of %s ===" % (req))
-                raise Exception('failed to %s. (error: %s)' % (cmd['descr'], str(e)))
+                cmd_descr = cmd['descr'][0].lower() + cmd['descr'][1:] # ensure the first letter is not capital
+                raise Exception(f'failed to {cmd_descr}: {str(e)}')
 
             # At this point the execution succeeded.
             # Now substitute the revert command, as it will be needed for complement request, e.g. for remove-tunnel.
             if 'revert' in t and 'params' in t['revert']:
                 try:
-                    self.substitute(cmd_cache, t['revert'].get('params'))
+                    self.substitute(self.cmd_cache, t['revert'].get('params'))
                 except Exception as e:
                     self.log.excep("_execute: failed to substitute revert command: %s\n%s, %s" % \
                                 (str(t), str(e), str(traceback.format_exc())))
@@ -393,13 +395,16 @@ class FwCfgRequestHandler(FwObject):
                 rev_cmd = t['revert']
                 self.log.debug(f"_revert: {self._dump_translation_cmd_params(rev_cmd)}")
                 try:
-                    err_str = self._execute_translation_command(rev_cmd)
+                    execute_result = None if not 'cache_ret_val' in rev_cmd else \
+                        { 'result_attr' : rev_cmd['cache_ret_val'][0] ,
+                         'cache' : self.cmd_cache , 'key' :  rev_cmd['cache_ret_val'][1] }
+                    err_str = self._execute_translation_command(rev_cmd, execute_result)
                     if err_str:
                         self.log.error(f"_revert('{rev_cmd['func']}') failed")
                         raise Exception(err_str)
                 except Exception as e:
                     err_str = "_revert: exception while '%s': %s(%s): %s" % \
-                                (t['cmd']['descr'], rev_cmd['func'], format(rev_cmd['params']), str(e))
+                                (t['cmd']['descr'], rev_cmd['func'], format(rev_cmd.get('params',"")), str(e))
                     self.log.excep(err_str)
                     return   # Don't continue, system is in undefined state now!
 
@@ -472,8 +477,7 @@ class FwCfgRequestHandler(FwObject):
         #
         if type(params)==list:
             for p in params:
-                if type(p)==list or\
-                (type(p)==dict and not 'substs' in p):  # Escape 'substs' element
+                if type(p)==list or type(p)==dict:
                     self.substitute(cache, p)
         elif type(params)==dict:
             for item in list(params.items()):
@@ -510,14 +514,13 @@ class FwCfgRequestHandler(FwObject):
                         module = __import__(module_name)
                     func = getattr(module, func_name)
                 old  = s['arg'] if 'arg' in s else cache[s['arg_by_key']]
-                func_uses_cmd_cache = s['func_uses_cmd_cache']  if 'func_uses_cmd_cache' in s else False
-                if func_uses_cmd_cache:
-                    # The parameter indicates that the command cache need to be passed as
-                    # parameter to the transforming function
-                    # (For an example: refer function add_interface_attachment())
-                    new = func(old, cache)
+
+                if type(old) == list:
+                    new = func(*old)
+                elif type(old) == dict:
+                    new = func(**old)
                 else:
-                    new  = func(*old) if type(old) == list else func(old)
+                    new = func(old)
                 if new is None:
                     raise Exception("fwutils.py:substitute: %s failed to map %s in '%s'" % (func, old, format(params)))
             elif 'val_by_key' in s:
@@ -712,9 +715,9 @@ class FwCfgRequestHandler(FwObject):
             out_requests = [request]
         else:  # aggregated request
             inp_requests = request['params']['requests']
-            for _request in inp_requests:
-                if _should_be_stripped(_request, inp_requests):
-                    self.log.debug("_strip_noop_request: embedded request has no impact: %s" % json.dumps(request))
+            for idx, _request in enumerate(inp_requests):
+                if _should_be_stripped(_request, inp_requests[:idx]):
+                    self.log.debug("_strip_noop_request: embedded request has no impact: %s" % json.dumps(_request))
                 else:
                     out_requests.append(_request)
             if not out_requests:
@@ -753,7 +756,7 @@ class FwCfgRequestHandler(FwObject):
             requests = self.cfg_db.dump(keys=True, types=types)
             if requests:
                 for req in requests:
-                    reply = fwglobals.g.handle_request(req)
+                    fwglobals.g.inject_request(req, "Restore configuration")
         except Exception as e:
             self.log.excep("restore_configuration failed: %s" % str(e))
 
@@ -824,7 +827,7 @@ class FwCfgRequestHandler(FwObject):
         only. In this case there is no need to execute it at all, just save
         the update into configuration database. Example of not impacting
         parameters can be 'PublicPort' and 'PublicIp' for 'modify-interface'.
-        They are no provisioned into VPP, just saved for FwStunWrapper needs.
+        They are no provisioned into VPP, just saved for FwStun needs.
 
         :param request: the modify-X request received from flexiManage.
                         Can include partial set of parameters of configuration item.
@@ -867,15 +870,20 @@ class FwCfgMultiOpsWithRevert():
     to clean the system of settings that were not completed correctly.
     """
 
-    def __init__(self):
+    def __init__(self, lock=None):
         """Constructor.
         """
+        self.lock = lock
         self.revert_functions = []
 
     def __enter__(self):
+        if self.lock:
+            self.lock.acquire()
         return self
 
     def __exit__(self, exc_type, exc_value, traceback):
+        if self.lock:
+            self.lock.release()
         return
 
     def exec(self, func, params=None, revert_func=None, revert_params=None):

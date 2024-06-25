@@ -57,6 +57,7 @@ class VPP_API_CLIENT(VPPApiClient):
         VPPApiClient.__init__(self, apifiles=self.jsonfiles, use_socket=False, read_timeout=30, loglevel='WARNING')
         self.logger.addHandler(SysLogHandler(address='/dev/log'))
         self.lock = threading.RLock()
+        self.log = log
 
 #        vpp_methods = []
 #        for method_name in dir(self):
@@ -91,14 +92,37 @@ class VPP_API_CLIENT(VPPApiClient):
             assert api_func, 'vpp_api: api=%s not found' % (api_name)
 
             rv = api_func(**kwargs)
-            if isinstance(rv, type) == False:  # If returned value is built-in type
+
+            # Skip return code check for vmxnet3_create and vmxnet3_delete API.
+            # The root cause of the error code is yet to be analyzed. The retval check had been
+            # missing (not working right) for a long time. When retval check was corrected,
+            # vmxnet3 API started to fail.
+            if api_name == 'vmxnet3_create' or api_name == 'vmxnet3_delete':
                 return rv
-            else:                              # If returned value is object that represents VPP API reply
-                if rv.retval == 0:
-                    return rv
-                else:
-                    self.log.error('rv=%s: %s(%s)' % (rv.retval, api_name, str(**kwargs)))
-                    return None
+
+
+            retval = None
+            try:
+                # 'retval' is the attribute returned by the VPP API to indicate success or error
+                # Note: VPP Dump APIs do not return this attribute
+                retval = getattr(rv, 'retval')
+            except:
+                if api_name.endswith("_dump"):
+                    retval = 0
+
+            # Commenting the code to return error where VPP API fails.
+            # Reason - Till 6.2.X, the VPP API fail was not treated as error.
+            # The plan is to be conservative in 6.3.X and uncomment the code to
+            # return error after more testing
+            #if retval is None or retval != 0:
+            #    self.log.error('VPP API call failed rv=%s: API: %s)' % (retval, api_name))
+            #    return None
+            #else:
+            #    return rv
+            if retval is None or retval != 0:
+                self.log.warning('VPP API call failed rv=%s: API: %s)' % (retval, api_name))
+            return rv
+
 
     def connect(self, name):
         with self.lock:
@@ -138,7 +162,7 @@ class VPP_API(FwObject):
             return True
         self.log.debug("connect_to_vpp: connecting")
 
-        num_retries = 7
+        num_retries = 9
         for i in range(num_retries):
             try:
                 self.log.debug("connect_to_vpp: trying to connect, num " + str(i))

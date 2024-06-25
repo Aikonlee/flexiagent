@@ -20,16 +20,11 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 ################################################################################
 
-import os
 import re
-import subprocess
-import sys
-import threading
-import time
-import traceback
+
+from urllib import parse as uparse
 
 import fwglobals
-import fwlte
 import fwnetplan
 import fwpppoe
 import fwroutes
@@ -37,6 +32,14 @@ import fwthread
 import fwutils
 
 from fwobject import FwObject
+
+class FwWanMonitorRoute(fwroutes.FwRoute):
+    def __init__(self, route):
+        fwroutes.FwRoute.__init__(self, route.prefix, route.via, route.dev, route.proto, route.metric, dev_id=route.dev_id)
+        self.probes     = {}        # Ping results per server
+        self.ok         = True      # If True there is connectivity to internet
+        self.stats      = {'ifname': '', 'rtt': 0, 'drop_rate':0}    # Connectivity stats results
+        self.stale      = 0         # Counter of thread iterations where route was not found in OS
 
 class FwWanMonitor(FwObject):
     """This object monitors internet connectivity over default WAN interface,
@@ -54,8 +57,8 @@ class FwWanMonitor(FwObject):
         """Constructor.
 
         """
-        self.standalone = not fwglobals.g.cfg.debug['agent']['features']['wan_monitor']['enabled']
-        if self.standalone:
+        self.disabled = not fwglobals.g.cfg.debug['agent']['features']['wan_monitor']['enabled']
+        if self.disabled:
             return
 
         FwObject.__init__(self)
@@ -87,28 +90,59 @@ class FwWanMonitor(FwObject):
         self.finalize()
 
     def initialize(self):
-        if self.standalone:
+        if not self.disabled:
             return
         self.thread_wan_monitor = fwthread.FwRouterThread(target=self.wan_monitor_thread_func, name="WAN Monitor", log=self.log)
         self.thread_wan_monitor.start()
+        super().initialize()
 
     def finalize(self):
         """Destructor method
         """
-        if self.standalone:
+        if self.disabled:
             return
         if self.thread_wan_monitor:
             self.thread_wan_monitor.join()
             self.thread_wan_monitor = None
+        super().finalize()
 
     def wan_monitor_thread_func(self, ticks):
         server = self._get_server()
         if server:
             routes = self._get_routes()
             for r in routes:
-                if fwlte.get_cache_val(r.dev_id, 'state') == 'resetting':
+                if r.stale:  # the route does not present in OS currently
+                    continue
+                modem = fwglobals.g.modems.get(r.dev_id, raise_exception_on_not_found=False)
+                if modem and modem.is_resetting():
                     continue
                 self._check_connectivity(r, server)
+
+    def check_internet(self, check_dns=True):
+        '''Checks if internet is reachable and works. Just checks that there are default routes
+        that are OK from the PING perspective. In addition, if the 'url' was provided, ensures
+        that DNS resolution works.
+        '''
+        if self.disabled:
+            return True     # user thinks that the internet is available always :)
+
+        if not self.routes:
+            self.log.debug("check_internet: no WAN routes are available")
+            return False
+
+        routes = list(self.routes.values())  # get a snapshot to work on it without locks
+        if not [r for r in routes if r.ok]:
+            self.log.debug("check_internet: no WAN routes at the moment")
+            return False
+
+        if check_dns:
+            parsed_url = uparse.urlparse(fwglobals.g.cfg.MANAGEMENT_URL)
+            url = parsed_url.netloc.split(':')[0]  # get rid of port if exists
+            ok, _ = fwutils.exec(f"nslookup {url} > /dev/null")
+            if not ok:
+                self.log.debug(f"check_internet: nslookup({url}) failed")
+                return False
+        return True
 
     def _get_server(self):
         if self.num_servers <= 0:
@@ -129,8 +163,11 @@ class FwWanMonitor(FwObject):
             # Filter out routes on tunnel interfaces.
             # Tunnels use loopback interfaces that has no physical device, so dev_id should be None.
             #
-            if not route.dev_id:
+            # Skip Null interface routes
+            if not route.dev_id or route.dev_id == fwroutes.FRR_NULL_INTERFACE:
                 continue
+
+            route = FwWanMonitorRoute(route)
 
             # Filter out routes on interfaces where flexiManage disabled monitoring.
             # Note the 'monitorInternet' flag might not exist (in case of device
@@ -166,6 +203,7 @@ class FwWanMonitor(FwObject):
                 route.probes    = cached.probes
                 route.ok        = cached.ok
                 route.stats     = cached.stats
+                route.stale     = 0
             else:
                 self.log.debug("Start WAN Monitoring on '%s'" % (str(route)))
 
@@ -182,6 +220,15 @@ class FwWanMonitor(FwObject):
         #
         stale_keys = list(set(self.routes.keys()) - set(os_routes.keys()))
         for key in stale_keys:
+            self.routes[key].stale += 1
+            if self.routes[key].stale < 4:
+                # The route might disappear from OS temporary due to 'netplan apply'
+                # run by fwagent for any reason. That happens because netplan has
+                # flaw in design: it reruns DHCP negotiation on interfaces even
+                # if they were not changed since previous 'netplan apply'.
+                # During this renegotiation routes through these interfaces are
+                # removed from OS.
+                continue
             self.log.debug("Stop WAN Monitoring on '%s'" % (str(self.routes[key])))
             del self.routes[key]
 
@@ -240,13 +287,13 @@ class FwWanMonitor(FwObject):
         # Remove duplications from the 'routes' object and from kernel
         #
         for key, route in routes_to_remove.items():
-            fwroutes.remove_route(route)
+            route.uninstall()
             del routes[key]
 
 
     def _check_connectivity(self, route, server_address):
 
-        cmd = "fping %s -C 1 -q -R -I %s 2>&1" % (server_address, route.dev)
+        cmd = "fping %s -C 1 -q -R -I %s -t %s 2>&1" % (server_address, route.dev, fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT)
         (ok, output) = fwutils.exec(cmd)
 
         new_rtt = 0.0
@@ -360,7 +407,7 @@ class FwWanMonitor(FwObject):
         self.log.debug("'%s' update metric: %d -> %d" % \
             (str(route), route.metric, new_metric))
 
-        # Firsly update the route status, so if get_wan_failover_metric() is called
+        # Firstly update the route status, so if get_wan_failover_metric() is called
         # from the other thread it will reflect the actual status.
         #
         prev_ok  = route.ok
@@ -369,9 +416,9 @@ class FwWanMonitor(FwObject):
         # Go and update Linux.
         # Note we do that directly by 'ip route del' command
         # and not relay on 'netplan apply', as in last case VPPSB does not handle
-        # properly kernel NETLINK messsages and does not update VPP FIB.
+        # properly kernel NETLINK messages and does not update VPP FIB.
         #
-        success = fwroutes.update_route_metric(route, new_metric)
+        success = route.update(new_metric)
         if not success:
             route.ok = prev_ok
             self.log.error(f"failed to modify metric in OS for {route.dev}: {route.metric} -> {new_metric}")
@@ -398,36 +445,43 @@ class FwWanMonitor(FwObject):
             #       default via 192.168.43.1 dev vpp1 proto dhcp src 192.168.43.99 metric 600
             #       192.168.43.1 dev vpp1 proto dhcp scope link src 192.168.43.99 metric 600
             #
+            # Note, we don't save metric into netplan, if the route was installed
+            # by user using the 'add-route' request (we call such routes static routes).
+            # This is to simplify code, as in this case there is no need to synchronize
+            # static route database with WAN monitor / netplan database.
+            # Implement that on demand :)
             #
-            try:
-                name = fwutils.dev_id_to_tap(route.dev_id) # as vpp runs we fetch ip from taps
-                if not name:
-                    name = route.dev
+            static_route = fwglobals.g.router_cfg.get_routes(addr=route.prefix, via=route.via, dev_id=route.dev_id)
+            if not static_route:
+                try:
+                    name = fwutils.dev_id_to_tap(route.dev_id) # as vpp runs we fetch ip from taps
+                    if not name:
+                        name = route.dev
 
-                ip   = fwutils.get_interface_address(name, log=False)
-                proto = route.proto
-                dhcp = 'yes' if proto == 'dhcp' else 'no'
-                via = route.via
+                    ip   = fwutils.get_interface_address(name, log=False)
+                    proto = route.proto
+                    dhcp = 'yes' if proto == 'dhcp' else 'no'
+                    via = route.via
 
-                ifc = db_if[0] if db_if else {}
-                mtu = ifc.get('mtu')
-                dnsServers  = ifc.get('dnsServers', [])
-                # If for any reason, static IP interface comes without static dns servers, we set the default automatically
-                if dhcp == 'no' and len(dnsServers) == 0:
-                    dnsServers = fwglobals.g.DEFAULT_DNS_SERVERS
-                dnsDomains  = ifc.get('dnsDomains', None)
+                    ifc = db_if[0] if db_if else {}
+                    mtu = ifc.get('mtu')
+                    dnsServers  = ifc.get('dnsServers', [])
+                    # If for any reason, static IP interface comes without static dns servers, we set the default automatically
+                    if dhcp == 'no' and len(dnsServers) == 0:
+                        dnsServers = fwglobals.g.DEFAULT_DNS_SERVERS
+                    dnsDomains  = ifc.get('dnsDomains', None)
 
-                (success, err_str) = fwnetplan.add_remove_netplan_interface(\
-                                     True, route.dev_id, ip, via, new_metric, dhcp,
-                                     'WAN', dnsServers, dnsDomains,
-                                     mtu, if_name=route.dev)
+                    (success, err_str) = fwnetplan.add_remove_netplan_interface(\
+                                        True, route.dev_id, ip, via, new_metric, dhcp,
+                                        'WAN', dnsServers, dnsDomains,
+                                        mtu, if_name=route.dev)
 
-                if not success:
-                    route.ok = prev_ok
-                    self.log.error("failed to update metric in netplan: %s" % err_str)
-                    return
-            except Exception as e:
-                self.log.error("_update_metric failed: %s" % str(e))
+                    if not success:
+                        route.ok = prev_ok
+                        self.log.error("failed to update metric in netplan: %s" % err_str)
+                        return
+                except Exception as e:
+                    self.log.error("_update_metric failed: %s" % str(e))
 
         self.log.debug("'%s' update metric: %d -> %d - done" % \
             (str(route), route.metric, new_metric))

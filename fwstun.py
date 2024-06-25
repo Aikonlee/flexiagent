@@ -1,24 +1,28 @@
 import threading
 import sys
 import os
-import re
-import socket
-import psutil
 import fwglobals
 import fwtunnel_stats
 import fwutils
 import time
 import traceback
-import copy
-from sqlitedict import SqliteDict
 
+import fwthread
 tools = os.path.join(os.path.dirname(os.path.realpath(__file__)) , 'tools')
 sys.path.append(tools)
-import fwstun
+import stun
 
 from fwobject import FwObject
 
-class FwStunWrap(FwObject):
+class FwStunTimeouts():
+    def __init__(self):
+        self.reset_all              = 10 * 60
+        self.update_cache_from_os   = 2 * 60
+        self.send_stun              = 3
+        self.probe_sym_nat          = 30
+        self.send_sym_nat           = 3
+        self.handle_down_tunnels    = 10
+class FwStun(FwObject):
     'Class to handle STUN requests and responses'
     """
     The router configuration file contains a list of interfaces that are
@@ -64,17 +68,27 @@ class FwStunWrap(FwObject):
         self.thread_stun   = None
         self.standalone    = not fwglobals.g.cfg.debug['agent']['features']['stun']['enabled']
         self.stun_retry    = 60
-        fwstun.set_log(fwglobals.log)
+        self.timeouts      = FwStunTimeouts()
+        stun.set_log(fwglobals.log)
 
-    def _log_address_cache(self):
-        """ prints the content on the local cache
+    def _log_address_cache(self, dev_id=None):
+        """Print the content of the local cache for WAN addresses.
+
+        : param dev_id : (optional) If specified, only print data for the given dev_id.
         """
         if self.stun_cache:
-            for dev_id in self.stun_cache:
-                # print only WAN address
-                if self.stun_cache[dev_id].get('local_ip') != '' and \
-                    self.stun_cache[dev_id].get('gateway') != '':
-                    self.log.debug(dev_id + ':' + str(self.stun_cache[dev_id]))
+            if dev_id:
+                cache_data = self.stun_cache.get(dev_id)
+                if cache_data and cache_data.get('local_ip') and cache_data.get('gateway'):
+                    self.log.debug(f"{dev_id}: {cache_data}")
+            else:
+                for dev_id, cache_data in self.stun_cache.items():
+                    local_ip = cache_data.get('local_ip')
+                    gateway = cache_data.get('gateway')
+                    if local_ip and gateway:
+                        self.log.debug(f"{dev_id}: {cache_data}")
+        else:
+            self.log.debug("Stun_cache is empty")
 
     def initialize(self):
         """ Initialize STUN cache by sending STUN requests on all WAN interfaces before the first
@@ -89,14 +103,16 @@ class FwStunWrap(FwObject):
 
         self._initialize_stun_cache()
 
-        fwstun.stun_servers_list = fwstun.STUN_SERVERS_SHORT_LIST  # reduce initialization time by using a few servers
+        stun.stun_servers_list = stun.STUN_SERVERS_SHORT_LIST  # reduce initialization time by using a few servers
         self._send_stun_requests()
-        fwstun.stun_servers_list = fwstun.STUN_SERVERS
+        stun.stun_servers_list = stun.STUN_SERVERS
 
-        self._log_address_cache()
-
-        self.thread_stun = threading.Thread(target=self._stun_thread, name='STUN Thread')
+        self.thread_stun  = fwthread.FwThread(
+                                            target=self.thread_stun_func,
+                                            name='STUN',
+                                            log=self.log)
         self.thread_stun.start()
+        super().initialize()
 
     def _initialize_stun_cache(self):
         self.stun_cache.clear()
@@ -121,18 +137,16 @@ class FwStunWrap(FwObject):
         self._initialize_stun_cache()
 
     def finalize(self):
-        fwstun.finalize()
+        stun.finalize()
         if self.thread_stun:
-            self.thread_stun.join()
+            self.thread_stun.stop()
             self.thread_stun = None
+        super().finalize()
 
     def _update_cache_from_OS(self):
         """ Check the OS to find newly added/removed WAN interfaces and add/remove them
         to/from the cache
         """
-        tunnel_stats        = fwtunnel_stats.tunnel_stats_get()
-        tunnels             = fwglobals.g.router_cfg.get_tunnels()
-        tunnel_up_addr_list = fwtunnel_stats.get_if_addr_in_connected_tunnels(tunnel_stats, tunnels)
         os_dev_id_dict, os_wan_ips = fwutils.get_all_interfaces()
         cache_ip_list       = [self.stun_cache[dev_id].get('local_ip') for dev_id in self.stun_cache \
                                 if self.stun_cache[dev_id].get('local_ip') != '' and self.stun_cache[dev_id].get('gateway') != '']
@@ -153,14 +167,10 @@ class FwStunWrap(FwObject):
                 os_dev_id_dict[dev_id].get('gw') == self.stun_cache[dev_id].get('gateway'):
                 continue
             else:
-                # update STUN cache only if address is not part of connected tunnels. If the address
-                # was updated in the OS, the tunnel will eventually get disconnected, and we will
-                # deal with that later.
                 addr = os_dev_id_dict[dev_id].get('addr')
                 gw   = os_dev_id_dict[dev_id].get('gw')
-                if addr not in tunnel_up_addr_list:
-                    self.add_addr(dev_id, addr, gw)
-                    changed_flag = True
+                self.add_addr(dev_id, addr, gw)
+                changed_flag = True
         if changed_flag == True:
             self._log_address_cache()
 
@@ -240,7 +250,9 @@ class FwStunWrap(FwObject):
             # Do not reset info on interface participating in a connected tunnel
             if cached_addr.get('local_ip') in ip_up_set:
                 continue
-            self.initialize_addr(dev_id)
+            # Check if the STUN request was successful before resetting
+            if cached_addr.get('success') == True:
+                self.initialize_addr(dev_id)
 
     def _handle_stun_none_response(self, dev_id):
         """ Handle non response after STUN request was sent.
@@ -274,14 +286,15 @@ class FwStunWrap(FwObject):
             return
 
         self.log.debug(f"found external {p_ip}:{p_port} for {cached_addr['local_ip']}:{self.vxlan_port}")
-        cached_addr['success']     = True
-        cached_addr['send_time']   = 0
+        cached_addr['success']          = True
+        cached_addr['send_time']        = 0
         cached_addr['nat_type']         = nat_type
         cached_addr['public_ip']        = p_ip
         cached_addr['public_port']      = p_port
         cached_addr['server_index']     = st_index
 
         fwutils.set_linux_interfaces_stun(dev_id, p_ip, p_port, nat_type)
+        self._log_address_cache(dev_id)
 
     def _send_stun_requests(self):
         """ Send STUN request for each address that has no public IP and port
@@ -328,153 +341,134 @@ class FwStunWrap(FwObject):
         self.log.debug("trying to find external %s:%s for device %s" %(lcl_src_ip,lcl_src_port, dev_name))
 
         nat_type, nat_ext_ip, nat_ext_port, stun_index = \
-            fwstun.get_ip_info(lcl_src_ip, lcl_src_port, None, None, dev_name, stun_idx)
+            stun.get_ip_info(lcl_src_ip, lcl_src_port, None, None, dev_name, stun_idx)
 
         return nat_type, nat_ext_ip, nat_ext_port, stun_index
 
-    def _stun_thread(self, *args):
+    def thread_stun_func(self, ticks):
         """STUN thread
         Its function is to send STUN requests for address:{self.vxlan_port} in a timely manner
         according to some algorithm-based calculations.
         """
-        self.log.debug(f"tid={fwutils.get_thread_tid()}: {threading.current_thread().name}")
+        # Don't STUN if vpp is being initializing / shutting down,
+        # as querying vpp for interface names/ip-s might generate exception.
+        if fwglobals.g.router_api.state_is_starting_stopping():
+            return
 
-        slept = 1
-        reset_all_timeout = 10 * 60
-        update_cache_from_os_timeout = 2 * 60
-        send_stun_timeout = 3
-        probe_sym_nat_timeout = 30
-        send_sym_nat_timeout = 3
+        # send STUN requests for addresses that a request was not sent for
+        # them, or for ones that did not get reply previously
+        if ticks % self.timeouts.send_stun == 0:
+            self._send_stun_requests()
 
-        while not fwglobals.g.router_threads.teardown:
+        # run over all tunnels in not connected state and try to recover them
+        if ticks % self.timeouts.handle_down_tunnels == 0:
+            self._handle_down_tunnels()
 
-            try:  # Ensure thread doesn't exit on exception
+        # probe tunnels in down state to see if we could find remote edge
+        # address/port from incoming packets for symmetric NAT traversal
 
-                # Don't STUN if vpp is being initializing / shutting down,
-                # as quering vpp for interface names/ip-s might generate exception.
-                if not fwglobals.g.router_api.state_is_starting_stopping():
+        if ticks % self.timeouts.send_sym_nat == 0:
+            self._send_symmetric_nat()
 
-                    # send STUN requests for addresses that a request was not sent for
-                    # them, or for ones that did not get reply previously
-                    if slept % send_stun_timeout == 0:
-                        self._send_stun_requests()
+        if ticks % self.timeouts.probe_sym_nat == 0:
+            self._probe_symmetric_nat()
 
-                    # probe tunnels in down state to see if we could find remote edge
-                    # address/port from incoming packets for symmetric NAT traversal
+        if ticks % self.timeouts.reset_all == 0:
+            # reset all STUN information every 10 minutes
+            self._reset_all()
 
-                    if slept % send_sym_nat_timeout == 0:
-                        self._send_symmetric_nat()
+        if ticks % self.timeouts.update_cache_from_os == 0:
+            # every update_cache_timeout, refresh cache with updated IP addresses from OS
+            self._update_cache_from_OS()
 
-                    if slept % probe_sym_nat_timeout == 0:
-                        self._probe_symmetric_nat()
 
-                    if slept % reset_all_timeout == 0:
-                        # reset all STUN information every 10 minutes
-                        self._reset_all()
-
-                    if slept % update_cache_from_os_timeout == 0:
-                        # every update_cache_timeout, refresh cache with updated IP addresses from OS
-                        self._update_cache_from_OS()
-
-            except Exception as e:
-                self.log.error("%s: %s (%s)" %
-                    (threading.current_thread().getName(), str(e), traceback.format_exc()))
-                pass
-
-            time.sleep(1)
-            slept += 1
-
-    def handle_down_tunnels(self, tunnel_stats):
-        """ Run over all tunnels and get the source IP address of the tunnels that are not connected.
+    def _handle_down_tunnels(self):
+        """ Run over all tunnels that are not connected and try to recover them.
         If it was disconnected due to changes in its source IP address, check if this IP address is still
-        valid. If it is, check that it is not used in other connected tunnels. If it is not used but still
-        valid, add it to the STUN cache. It it is in use, do not add it to the STUN cache, because we don't
-        want to start sending STUN requests on its behalf as it will lead to disconnection of the other
-        tunnels with that IP address.
-
-        : param tunnel_stats : dictionary of tunnel statistics. One of its properties is the tunnel status
-                            ("up" or "down")
+        valid. If it is, add it to the STUN cache.
         """
         if self.standalone:
             return
 
-        self.sym_nat_tunnels_cache.clear()
-
         tunnels = fwglobals.g.router_cfg.get_tunnels()
+        tunnel_stats = fwtunnel_stats.tunnel_stats_get()
 
-        if not tunnels:
+        if not tunnels or not tunnel_stats:
             return
 
-        # Get list if IP addresses used by tunnels
-        ip_up_set = fwtunnel_stats.get_if_addr_in_connected_tunnels(tunnel_stats, tunnels)
+        self.sym_nat_tunnels_cache.clear()
+        tun_dev_up_set = set()
+        tun_dev_down_dict = {}
+
         # Get list of all IP addresses in the system
         ifaces, os_wan_ips = fwutils.get_all_interfaces()
         for tunnel in tunnels:
-            tunnel_id = tunnel['tunnel-id']
-            dev_id = self._get_tunnel_source_dev_id(tunnel_id)
-            stats = tunnel_stats.get(tunnel_id)
+            tunnel_id = tunnel.get('tunnel-id')
+            tunnel_stat = tunnel_stats.get(tunnel_id)
+            if not tunnel_stat:
+                #there is no stats for this tunnel yet so skip it
+                continue
+            if tunnel_stat.get('status') == 'up':
+                # at least one tunnel is UP on this dev_id
+                tun_dev_up_set.add(tunnel['dev_id'])
+            else:
+                # Down tunnel found. However, the tunnel might be disconnected due to changes in
+                # source IP address. In that case, the current source address of the tunnel
+                # is no longer valid. To make things safe, we check if the IP address exists
+                # in the system. If it is not, no point on adding it to the STUN cache.
+                if tunnel['src'] not in os_wan_ips:
+                    self.log.debug("Tunnel %d is down, but its source address %s was not found in the system"\
+                        %(tunnel_id, tunnel['src']))
+                    continue
 
-            # If tunnel is UP, skip it while clearing the cache
-            if not stats or stats.get('status') != 'down':
+                # For IKEv2 tunnels, if we are behind symmetric NAT, and if we are IKE responder,
+                # we have to send VxLAN packet to the remote end of the tunnel in order to pinhole the NAT.
+                # Otherwise the remote end, which is IKE initiator, will be not able to intiate the IKE negotiation.
+                encryption_mode = tunnel.get("encryption-mode", "psk")
+                role = tunnel.get("ikev2", {}).get("role", "")
+                if encryption_mode == "ikev2" and role == "responder":
+                    self.log.debug("ikev2 tunnel %d responder side is down on dev %s"%(tunnel_id, tunnel['dev_id']))
+                    self.sym_nat_tunnels_cache[tunnel_id] = {
+                                'src'       : tunnel['src'],
+                                'dst'       : tunnel['dst'],
+                                'dstPort'   : tunnel['dstPort'],
+                                'vni'       : self._get_vni(tunnel_id, encryption_mode)
+                            }
+
+                # at least one tunnel is DOWN on this dev_id
+                tun_dev_down_dict[tunnel['dev_id']] = tunnel['src']
+
+        # If all tunnels are UP, skip it while clearing the cache
+        for dev_id in tun_dev_up_set:
+            if dev_id not in tun_dev_down_dict:
                 if self.stun_cache.get(dev_id):
                     self.stun_cache[dev_id]['success'] = True
                     self.stun_cache[dev_id]['send_time'] = 0
                 if self.sym_nat_cache.get(dev_id):
                     self.sym_nat_cache['probe_time'] = 0
-                continue
 
-            # Down tunnel found. However, the tunnel might be disconnected due to changes in
-            # source IP address. In that case, the current source address of the tunnel
-            # is no longer valid. To make things safe, we check if the IP address exists
-            # in the system. If it is not, no point on adding it to the STUN cache.
-            if tunnel['src'] not in os_wan_ips:
-                self.log.debug("Tunnel %d is down, but its source address %s was not found in the system"\
-                    %(tunnel_id, tunnel['src']))
-                continue
+        for dev_id in tun_dev_down_dict.keys():
 
-            # If valid IP, check if the IP is part of other connected tunnels. If so,
-            # do not add it to the STUN hash, as it might cause other connected tunnels
-            # with that IP to disconnect. If it is not part of any connected tunnel,
-            # updates its source IP address to the cache of addresses for which
-            # we will send STUN requests.
-            if tunnel['src'] not in ip_up_set:
-                self.log.debug("Tunnel %d is down, updating address %s in STUN interfaces cache"\
-                    %(tunnel_id, tunnel['src']))
-                # Force sending STUN request on behalf of the tunnel's source address
-                if self.stun_cache.get(dev_id):
-                    self.stun_cache[dev_id]['success'] = False
-                    # it takes around 30 seconds to create a tunnel, so don't
-                    # start sending STUN requests right away
-                    self.stun_cache[dev_id]['send_time'] = time.time() + 30
+            # Force sending STUN request on behalf of the tunnel's source address
+            if self.stun_cache.get(dev_id) and self.stun_cache[dev_id]['success'] == True:
+                self.log.debug(f"Updating address on dev {dev_id} in STUN interfaces cache")
+                self.stun_cache[dev_id]['success'] = False
+                # it takes around 30 seconds to create a tunnel, so don't
+                # start sending STUN requests right away
+                self.stun_cache[dev_id]['send_time'] = time.time() + 30
 
             # Assume that remote edge is behind symmetric NAT
             # Try to discover remote edge ip and port from incoming packets.
             if self.sym_nat_cache.get(dev_id):
                 if self.sym_nat_cache[dev_id]['probe_time'] == 0:
-                    self.log.debug("Re-try to discover remote edge for tunnel: %d on dev %s"%(tunnel_id, dev_id))
-                    self.sym_nat_cache[dev_id]['local_ip'] = tunnel['src']
+                    self.log.debug(f"Re-try to discover remote edge on dev {dev_id} ip {tun_dev_down_dict.get(dev_id)}")
+                    self.sym_nat_cache[dev_id]['local_ip'] = tun_dev_down_dict.get(dev_id)
                     self.sym_nat_cache[dev_id]['probe_time'] = time.time() + 25
-            elif dev_id is not None:
-                self.log.debug("Try to discover remote edge for tunnel %d on dev %s"%(tunnel_id, dev_id))
-                self.sym_nat_cache[dev_id] = {
-                            'local_ip'    : tunnel['src'],
-                            'probe_time'  : time.time() + 25,
-                        }
             else:
-                self.log.debug("Dev is %s for tunnel %d"%(dev_id, tunnel_id))
-
-            # For IKEv2 tunnels, if we are behind symmetric NAT, and if we are IKE responder,
-            # we have to send VxLAN packet to the remote end of the tunnel in order to pinhole the NAT.
-            # Otherwise the remote end, which is IKE initiator, will be not able to intiate the IKE negotiation.
-            encryption_mode = tunnel.get("encryption-mode", "psk")
-            role = tunnel.get("ikev2", {}).get("role", "")
-            if encryption_mode == "ikev2" and role == "responder":
-                self.log.debug("ikev2 tunnel %d responder side is down on dev %s"%(tunnel_id, dev_id))
-                self.sym_nat_tunnels_cache[tunnel_id] = {
-                            'src'       : tunnel['src'],
-                            'dst'       : tunnel['dst'],
-                            'dstPort'   : tunnel['dstPort'],
-                            'vni'       : self._get_vni(tunnel_id, encryption_mode)
+                self.log.debug(f"Try to discover remote edge on dev {dev_id} ip {tun_dev_down_dict.get(dev_id)}")
+                self.sym_nat_cache[dev_id] = {
+                            'local_ip'    : tun_dev_down_dict.get(dev_id),
+                            'probe_time'  : time.time() + 25,
                         }
 
 
@@ -501,16 +495,6 @@ class FwStunWrap(FwObject):
         if not gw:
             return False
         return True
-
-    def _get_tunnel_source_dev_id(self, tunnel_id):
-        """ get the interface bus address of the tunnel's source IP address
-        : param tunnel_id : the ID of the tunnel for which we need the dev id for
-        : return : Bus address, or None -> str
-        """
-        tunnel = fwglobals.g.router_cfg.get_tunnel(tunnel_id)
-        if tunnel:
-            return tunnel.get('dev_id')
-        return None
 
     def _get_vni(self, tunnel_id, encryption_mode):
         if encryption_mode == "none":
@@ -542,7 +526,7 @@ class FwStunWrap(FwObject):
 
                 self.log.debug("Tunnel: discovering remote ip for tunnels with src %s:%s on device %s" \
                     %(src_ip, src_port, dev_name))
-                probe_tunnels_dev = fwstun.get_remote_ip_info(src_ip, src_port, dev_name)
+                probe_tunnels_dev = stun.get_remote_ip_info(src_ip, src_port, dev_name)
                 self.log.debug("Tunnel: discovered tunnels %s on dev %s" %(probe_tunnels_dev, dev_name))
                 probe_tunnels.update(probe_tunnels_dev)
                 cached_addr['probe_time'] = 0

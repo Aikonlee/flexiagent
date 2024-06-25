@@ -21,6 +21,7 @@
 ################################################################################
 
 from fw_traffic_identification import TRAFFIC_IMPORTANCE_VALUES, TRAFFIC_SERVICE_CLASS_VALUES
+from fw_traffic_identification import APP_CLASSIFICATION_ACLS_LIST_ID
 import fwglobals
 import fw_acl_command_helpers
 
@@ -91,12 +92,13 @@ def _add_traffic_identification_acl(traffic, acl_key_list, cmd_list):
     destination = {}
     destination['ipProtoPort'] = traffic['rules']
     rule_id1 = 'fw_app_rule_%s' % (traffic_id)
+    acl_user_attr = fw_acl_command_helpers.build_acl_user_attributes (0, service_class, importance)
     cmd1 = fw_acl_command_helpers.add_acl_rule\
-               (rule_id1, None, destination, True, service_class, importance, False, False)
+               (rule_id1, None, destination, True, False, False, acl_user_attr)
     if cmd1:
         rule_id2 = 'fw_app_rule_%s_reverse' % (traffic_id)
         cmd2 = fw_acl_command_helpers.add_acl_rule\
-                    (rule_id2, None, destination, True, service_class, importance, True, False)
+                    (rule_id2, None, destination, True, True, False, acl_user_attr)
     if cmd1 and cmd2:
         cmd_list.append(cmd1)
         cmd_list.append(cmd2)
@@ -124,9 +126,10 @@ def _get_classification_setup_command(app_acl_ids, cmd_list):
     cmd['cmd']['descr'] = "Setup classification ACLs"
     cmd['cmd']['object'] = "fwglobals.g.router_api.vpp_api"
     cmd['cmd']['params'] = {
-        'api':  "classifier_acls_set_acl_list",
+        'api':  "classifier_acls_set_acls",
         'args': {
             'count' : len(app_acl_ids),
+            'acl_list_id': APP_CLASSIFICATION_ACLS_LIST_ID,
         }
     }
     args = cmd['cmd']['params']['args']
@@ -134,8 +137,10 @@ def _get_classification_setup_command(app_acl_ids, cmd_list):
         args['substs'] = [{
             'add_param':            'acls',
             'val_by_func':          'map_keys_to_acl_ids',
-            'arg':                  {'keys': app_acl_ids},
-            'func_uses_cmd_cache':  True
+            'arg': {
+                'keys': app_acl_ids,
+                'cmd_cache': fwglobals.g.router_api.cmd_cache
+            }
         }]
     else:
         args['acls'] = app_acl_ids
@@ -145,9 +150,10 @@ def _get_classification_setup_command(app_acl_ids, cmd_list):
     cmd['revert']['descr'] = "Clear classification ACLs"
     cmd['revert']['object'] = "fwglobals.g.router_api.vpp_api"
     cmd['revert']['params'] = {
-        'api': "classifier_acls_set_acl_list",
+        'api': "classifier_acls_set_acls",
         'args': {
             'count': 0,
+            'acl_list_id': APP_CLASSIFICATION_ACLS_LIST_ID,
             'acls': [],
         }
     }

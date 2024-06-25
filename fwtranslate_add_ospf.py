@@ -20,6 +20,8 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 ################################################################################
 
+import fwglobals
+
 def add_ospf(params):
     """OSPF configuration to frr.
 
@@ -70,6 +72,61 @@ def add_ospf(params):
                     'commands'   : ["router ospf", "no redistribute bgp"],
         }
         cmd['revert']['descr']   =  "remove 'redistribute bgp' from OSPF configuration"
+        cmd_list.append(cmd)
+
+    # "custom" includes a list of commands for FRR CLI (vtysh) under the "routr ospf"
+    custom_commands = params.get('custom', [])
+    if custom_commands:
+        frr_commands = ["router ospf"]
+        remove_commands = ["router ospf"]
+        for custom_command in custom_commands:
+            frr_commands.append(custom_command)
+            remove_commands.append(f'no {custom_command}')
+
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']   = "frr_vtysh_run"
+        cmd['cmd']['module'] = "fwutils"
+        cmd['cmd']['descr']  =  "add custom OSPF commands"
+        cmd['cmd']['params'] = {
+                    'commands'   : frr_commands,
+                    'on_error_commands': remove_commands,
+        }
+        cmd['revert'] = {}
+        cmd['revert']['func']   = "frr_vtysh_run"
+        cmd['revert']['module'] = "fwutils"
+        cmd['revert']['params'] = {
+                    'commands'   : remove_commands,
+        }
+        cmd['revert']['descr']   =  "remove custom OSPF commands"
+        cmd_list.append(cmd)
+
+    # Add logical interface IP to the network
+    if fwglobals.g.cfg.DEVICE_LOGICAL_INTERFACE_IP:
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']   = "frr_vtysh_run"
+        cmd['cmd']['module'] = "fwutils"
+        cmd['cmd']['params'] = {
+            'commands': [
+                "router ospf",
+                f"network {fwglobals.g.cfg.DEVICE_LOGICAL_INTERFACE_IP} area 0"
+            ]
+        }
+        cmd['cmd']['descr']   = "add logical interface %s to ospf" %\
+            fwglobals.g.cfg.DEVICE_LOGICAL_INTERFACE_IP
+
+        cmd['revert'] = {}
+        cmd['revert']['func']   = "frr_vtysh_run"
+        cmd['revert']['module'] = "fwutils"
+        cmd['revert']['params'] = {
+            'commands': [
+                "router ospf",
+                f"no network {fwglobals.g.cfg.DEVICE_LOGICAL_INTERFACE_IP} area 0"
+            ],
+        }
+        cmd['revert']['descr']  = "remove logical interface %s from ospf" %\
+            fwglobals.g.cfg.DEVICE_LOGICAL_INTERFACE_IP
         cmd_list.append(cmd)
 
     return cmd_list

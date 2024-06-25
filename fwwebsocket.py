@@ -50,10 +50,8 @@ class FwWebSocketClient(FwObject):
         CLOSING       = 6
 
 
-    def __init__(self, on_message, on_open=None, on_close=None):
+    def __init__(self, on_open=None, on_close=None):
         """
-        :params on_message: the user callback which provides user with received
-                            message, when receiving is done by the run_loop_send_recv() method.
         :params on_open:    the user callback which notifies user of established connection.
         :params on_closed:  the user callback which notifies user of connection closure.
         """
@@ -61,7 +59,6 @@ class FwWebSocketClient(FwObject):
 
         self.ws           = None
         self.on_open      = on_open
-        self.on_message   = on_message
         self.on_close     = on_close
         self.ssl_context  = ssl.create_default_context()
         self.state        = self.FwWebSocketState.IDLE
@@ -150,7 +147,8 @@ class FwWebSocketClient(FwObject):
                 elif sock:
                     sock.shutdown(socket.SHUT_RDWR)
                     sock.close()
-                self.log.error(f"failed to connect to {remote_host}: {str(e)}")
+                self.log.warning(f"failed to connect to {remote_host}: {e}")
+                self.state = self.FwWebSocketState.IDLE
                 raise e
 
 
@@ -160,13 +158,13 @@ class FwWebSocketClient(FwObject):
         """
         with self.lock:
             if self.state != self.FwWebSocketState.CONNECTED:
-                self.log.debug(f"disconnect(): not connected -> return")
+                self.log.debug(f"disconnect(): not connected")
                 return
             self.state = self.FwWebSocketState.DISCONNECTING
             self.log.debug(f"disconnecting from {self.remote_host}")
 
             #self.ws.shutdown() # The shutdown() actually calls the close()
-            self.ws.close()     # The close() performs shutdown as well, though not graceful :(
+            self.close()        # The close() performs shutdown as well, though not graceful :(
 
     def close(self):
         with self.lock:
@@ -186,32 +184,6 @@ class FwWebSocketClient(FwObject):
                     self.lock.acquire()
             self.state = self.FwWebSocketState.IDLE
 
-    def run_loop_send_recv(self, timeout=None):
-        """Runs infinite loop of recv/recv-n-send operations.
-        The loop exits in two cases:
-            - on timeout on waiting for incoming data to be read from connection
-            - on connection closure by remote peer (OPCODE_CLOSE is received).
-        In the first case the WebSocketTimeoutException exception is raised,
-        in the second - the function returns normally.
-
-        :params timeout: how much second to wait for the data to be received.
-                         If no data was received within 'timeout' seconds,
-                         raises the websocket.WebSocketTimeoutException exception.
-        """
-        while self.state == self.FwWebSocketState.CONNECTED:
-            received = self.recv(timeout)
-            if received:
-                to_send = None
-                try:
-                    to_send = self.on_message(received)
-                except Exception as e:
-                    self.log.error(f"run_loop_send_recv: exception in on_message() callback: {str(e)} ({traceback.format_exc()})")
-                    self.close()
-                    continue
-                if to_send:
-                    self.send(to_send)
-
-
     def recv(self, timeout=None):
         """Reads data from connection.
 
@@ -221,7 +193,7 @@ class FwWebSocketClient(FwObject):
 
         :returns: the received data or None if connection was closed.
         """
-        if not timeout:
+        if timeout is None:
             timeout = 0xffffffff
         self.ws.settimeout(timeout)
 
@@ -246,18 +218,34 @@ class FwWebSocketClient(FwObject):
             else:
                 raise Exception(f"not supported opcode {opcode}")
 
+        except websocket.WebSocketTimeoutException:
+            return None
+
+        except (ssl.SSLWantReadError, ssl.SSLWantWriteError):   # handle non blocking recv()
+            return None
+
         except Exception as e:
-            self.log.error(f"recv: exception: {str(e)}")
+            self.log.warning(f"recv: exception: {e}")
             self.close()
             raise e
 
     def send(self, data):
         """Pushes data into connection.
         """
-        if self.ws:
+        with self.lock:
+            if self.state != self.FwWebSocketState.CONNECTED or not self.ws:
+                self.log.warning(f"send: not connected: {self.state}")
+                return False
             try:
                 self.ws.send(data)
             except Exception as e:
-                self.log.error(f"send: exception: {str(e)}")
+                self.log.warning(f"send: exception: {e}")
                 self.close()     # close yourself gracefully on corrupted connection: report the closure to user
-                raise e
+                return False
+        return True
+
+    def is_connected(self):
+        return self.state == self.FwWebSocketState.CONNECTED
+
+    def is_idle(self):
+        return self.state == self.FwWebSocketState.IDLE

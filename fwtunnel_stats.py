@@ -66,7 +66,7 @@ def peer_stats_get_ping_time(tunnels):
         hosts =  tunnel['hosts']
         rows = None
 
-        cmd = "fping {hosts} -C 1 -q".format(hosts=" ".join(hosts))
+        cmd = "fping %s -C 1 -q -t %s" % (" ".join(hosts), fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT)
         cmd += " -I %s" % interface
         if tunnel_id in fping_processes:
             if fping_processes[tunnel_id].poll() is not None:
@@ -101,7 +101,7 @@ def tunnel_stats_get_ping_time(tunnels):
     if not tunnels:
         return ret
 
-    cmd = "fping {hosts} -C 1 -q".format(hosts=" ".join(tunnels.keys()))
+    cmd = "fping %s -C 1 -q -t %s" % (" ".join(tunnels.keys()), fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT)
 
     # use single process with process_id = 0 for all non-peering tunnels
     # and combine fping into one call with multiple destinations
@@ -175,7 +175,7 @@ def tunnel_stats_test():
             status = fwutils.vpp_get_interface_status(sw_if_index).get('admin')
             if 'status' not in stats or ('status' in stats and stats['status'] != status):
                 stats['status'] = status
-                loss = 100 if status == 'down' else 0
+                loss = 100 if status == 'down' else stats.get('loss', 0)
                 vppctl_cmd = 'fwabf quality %s loss %u delay 0 jitter 0' % (vpp_peer_tunnel_name, loss)
                 fwutils.vpp_cli_execute([vppctl_cmd])
 
@@ -184,10 +184,11 @@ def tunnel_stats_test():
             continue
 
         if rtt > 0:
-            stats['timestamp'] = time.time()
             stats['drops'].add_datapoint(0)
+            stats['subsequent_drops'] = 0
         else:
             stats['drops'].add_datapoint(1)
+            stats['subsequent_drops'] += 1
 
         stats['rtt'] = stats['rtt'] + (rtt - stats['rtt']) / APPROX_FACTOR
         stats['drop_rate'] = 100.0 * stats['drops'].get_average()
@@ -239,7 +240,7 @@ def tunnel_stats_get():
         tunnel_stats[tunnel_id]['status'] = status if status else 'down'
 
         if tunnel_stats[tunnel_id]['rtt'] and tunnel_stats[tunnel_id]['rtt'] > 0:
-            if ((stats['timestamp'] == 0) or (cur_time - stats['timestamp'] > TIMEOUT)):
+            if ((stats['subsequent_drops'] > TIMEOUT)):
                 tunnel_stats[tunnel_id]['status'] = 'down'
             else:
                 tunnel_stats[tunnel_id]['status'] = 'up'
@@ -296,16 +297,16 @@ def tunnel_stats_add(params):
     stats_entry = dict()
     stats_entry['drop_rate'] = 0
     stats_entry['drops'] = fwutils.SlidingWindow(WINDOW_SIZE)
+    stats_entry['subsequent_drops'] = TIMEOUT+1   # Enforce initial status of tunnel as 'down'
     stats_entry['rtt'] = 0
-    stats_entry['timestamp'] = 0
     stats_entry['loss'] = 0
     stats_entry['delay'] = 0
 
     if 'peer' in params:
-        stats_entry['vpp_peer_tunnel_name'] = fwutils.peer_tunnel_to_vpp_if_name(params)
-        stats_entry['loopback_tap_name'] = fwutils.tunnel_to_tap(params)
+        stats_entry['vpp_peer_tunnel_name'] = fwutils.peer_tunnel_to_vpp_if_name(params['tunnel-id'])
+        stats_entry['loopback_tap_name'] = fwutils.tunnel_to_tap(params['tunnel-id'])
     else:
-        stats_entry['vpp_if_name'] = fwutils.tunnel_to_vpp_if_name(params)
+        stats_entry['vpp_if_name'] = fwutils.tunnel_to_vpp_if_name(params['tunnel-id'])
 
     if 'peer' in params:
         hosts_to_ping =  copy.deepcopy(params['peer']['ips'])

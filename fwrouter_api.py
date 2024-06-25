@@ -29,10 +29,12 @@ import threading
 import time
 import traceback
 
+from datetime import datetime
 from netaddr import IPAddress, IPNetwork
 
 import fw_acl_command_helpers
 import fw_nat_command_helpers
+import fwfirewall
 import fw_vpp_coredump_utils
 import fwglobals
 import fwlte
@@ -97,6 +99,13 @@ fwrouter_translators = {
     'modify-vxlan-config':      {'module': __import__('fwtranslate_add_vxlan_config'), 'api':'modify_vxlan_config',
                                     'supported_params': 'modify_vxlan_config_supported_params'
                                 },
+    'add-routing-general':      {'module': __import__('fwtranslate_add_routing_general'), 'api':'add_routing_general'},
+    'remove-routing-general':   {'module': __import__('fwtranslate_revert'),          'api':'revert'},
+
+    'add-vrrp-group':           {'module': __import__('fwtranslate_add_vrrp_group'), 'api':'add_vrrp_group'},
+    'remove-vrrp-group':        {'module': __import__('fwtranslate_revert'),   'api':'revert'},
+    'add-lan-nat-policy':       {'module': __import__('fwtranslate_add_lan_nat_policy'), 'api':'add_lan_nat_policy'},
+    'remove-lan-nat-policy':    {'module': __import__('fwtranslate_revert'),   'api':'revert'},
 }
 
 class FwRouterState(enum.Enum):
@@ -136,6 +145,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         self.thread_monitor_interfaces = None
         self.vpp_coredump_in_progress = False
         self.monitor_interfaces  = {}  # Interfaces that are monitored for IP changes
+        self.vrrp_state      = fwglobals.g.db.fetch('router_api/vrrp/state')
 
         pending_cfg_db = fwrouter_cfg.FwRouterCfg(pending_cfg_file)
         FwCfgRequestHandler.__init__(self, fwrouter_translators, cfg, pending_cfg_db)
@@ -148,6 +158,8 @@ class FWROUTER_API(FwCfgRequestHandler):
         """
         self._stop_threads()  # IMPORTANT! Do that before rest of finalizations!
         self.vpp_api.finalize()
+        super().finalize()
+        fwglobals.g.db.put('router_api/vrrp/state', self.vrrp_state)
 
     def vpp_watchdog_thread_func(self, ticks):
         """Watchdog thread function.
@@ -156,8 +168,10 @@ class FWROUTER_API(FwCfgRequestHandler):
         """
         if not self.state_is_started():
             return
-        if not fw_os_utils.vpp_does_run():      # This 'if' prevents debug print by restore_vpp_if_needed() every second
+        if not fw_os_utils.vpp_does_run():      # This 'if' prevents debug print by router_api.initialize() every second
             self.log.debug("watchdog: initiate restore")
+
+            fwutils.fwdump(filename="vpp_watchdog")
 
             self.state_change(FwRouterState.STOPPED)    # Reset state ASAP, so:
                                                         # 1. Monitoring Threads will suspend activity
@@ -206,6 +220,105 @@ class FWROUTER_API(FwCfgRequestHandler):
             self.thread_monitor_interfaces.log_error(
                 f"_sync_interfaces: {str(e)} ({traceback.format_exc()})")
 
+        try:
+            self._sync_vrrp_state()
+        except Exception as e:
+            self.thread_monitor_interfaces.log_error(
+                f"_sync_vrrp_state: {str(e)} ({traceback.format_exc()})")
+
+
+    def _sync_vrrp_state(self):
+
+        if not fwglobals.g.router_cfg.get_vrrp_groups() and self.vrrp_state is None:
+            return
+
+        # Figure out the current master/backup state.
+        #
+        vrrp_dump  = fwglobals.g.router_api.vpp_api.vpp.call('vrrp_vr_dump')
+        if vrrp_dump:
+            # to deduce BACKUP state all VRRP groups should be BACKUP
+            vrrp_state = 'BACKUP'
+            for vrrp in vrrp_dump:
+                if not (vrrp.runtime.state & 1):
+                    vrrp_state = 'MASTER'
+                    break
+        else:
+            # If no VRRP was found in VPP, there is a chance user removed them.
+            # If it was removed when VR was in BACKUP state, OSPF & BGP were disabled.
+            # In this case we must enable them back. MASTER state should do the work.
+            #
+            vrrp_state = 'MASTER'
+
+        if self.vrrp_state == vrrp_state:
+            return
+
+        # Update OSPF/BGP with the new master/backup state
+        #
+        ospf_interfaces = fwglobals.g.router_api.frr.get_ospf_interfaces_json().get('interfaces', {})
+        if ospf_interfaces:
+            # As we use global 'passive-interface' flag, it should appear in all interfaces.
+            # Therefore it is enough to check one interface only.
+            passive = 'timerPassiveIface' in list(ospf_interfaces.values())[0]
+            if vrrp_state == 'BACKUP' and not passive:
+                no_passive = ""
+            elif vrrp_state == 'MASTER' and passive:
+                no_passive = "no "
+            else:
+                no_passive = None
+            if no_passive is not None:
+                self.log.debug(f"VRRP switched to {vrrp_state}: mark interfaces in OSPF as {no_passive}passive")
+                fwutils.frr_vtysh_run(['router ospf', f'{no_passive}passive-interface default', 'end', 'clear ip ospf interface'])
+
+        if fwglobals.g.router_cfg.get_bgp(): # if BGP enabled
+            bgp_neighbors = fwglobals.g.router_api.frr.get_bgp_neighbors_json()
+            for neighbor_ip, neighbor in bgp_neighbors.items():
+                active = not neighbor.get('adminShutDown')
+                if vrrp_state == 'BACKUP' and active:
+                    no_shutdown = ""
+                elif vrrp_state == 'MASTER' and not active:
+                    no_shutdown = "no "
+                else:
+                    no_shutdown = None
+                if no_shutdown is not None:
+                    self.log.debug(f"VRRP switched to {vrrp_state} - {no_shutdown}shutdown BGP neighbor {neighbor_ip}")
+                    fwutils.frr_vtysh_run(['router bgp', f'{no_shutdown}neighbor {neighbor_ip} shutdown'])
+
+        self.vrrp_state = vrrp_state
+
+
+    def _get_vrrp_optional_tracked_interfaces(self):
+        '''This function builds helper mappings between dev-id of the VRRP tracked interfaces
+           and VRRP Virtual Router ID-s. As well it fetches dev-ids of the interfaces actually
+           tracked by VPP.
+        '''
+        router_ids_by_dev_id = {} # -> { dev_id: [5] }
+        vrrp_group_by_router_id  = {} # -> { 5: vrrp_group  }
+        tracked_dev_ids = [] # -> [dev_id, dev_id]
+
+        vrrp_groups = fwglobals.g.router_cfg.get_vrrp_groups()
+        for vrrp_group in vrrp_groups:
+            router_id = vrrp_group.get('virtualRouterId')
+
+            if not router_id in vrrp_group_by_router_id:
+                vrrp_group_by_router_id[router_id] = vrrp_group
+
+            for track_interface in vrrp_group.get('trackInterfaces', []):
+                is_optional = not track_interface.get('isMandatory', True)
+                if not is_optional:
+                    continue
+
+                track_ifc_dev_id = track_interface.get('devId')
+                if not track_ifc_dev_id in router_ids_by_dev_id:
+                    router_ids_by_dev_id[track_ifc_dev_id] = []
+                router_ids_by_dev_id[track_ifc_dev_id].append(router_id)
+
+        vpp_vrrp_groups = fwglobals.g.router_api.vpp_api.vpp.call('vrrp_vr_track_if_dump', dump_all=1)
+        for vpp_vrrp_group in vpp_vrrp_groups:
+            for tracked_interface in vpp_vrrp_group.ifs:
+                dev_id = fwutils.vpp_sw_if_index_to_dev_id(tracked_interface.sw_if_index)
+                tracked_dev_ids.append(dev_id)
+
+        return router_ids_by_dev_id, vrrp_group_by_router_id, tracked_dev_ids
 
     def _sync_link_status(self):
         '''Monitors link status (CARRIER-UP / NO-CARRIER or CABLE PLUGGED / CABLE UNPLUGGED)
@@ -236,30 +349,131 @@ class FWROUTER_API(FwCfgRequestHandler):
         restart_dhcpd = False
 
         interfaces = fwglobals.g.router_cfg.get_interfaces()
+
+        vrrp_router_ids_by_tracked_dev_id, \
+        vrrp_group_by_router_id, \
+        vpp_vrrp_tracked_dev_ids \
+            = self._get_vrrp_optional_tracked_interfaces()
+
+        vrrp_tracked_dev_ids_by_router_id = {id: {} for id in vrrp_group_by_router_id}
+
         for interface in interfaces:
-            if (fwutils.is_vlan_interface(dev_id=interface['dev_id']) or
-               fwpppoe.is_pppoe_interface(dev_id=interface['dev_id'])):
+            dev_id = interface['dev_id']
+            if (fwutils.is_vlan_interface(dev_id=dev_id) or
+               fwutils.is_loopback_interface(dev_id=dev_id) or
+               fwpppoe.is_pppoe_interface(dev_id=dev_id)):
                 continue
-            tap_name    = fwutils.dev_id_to_tap(interface['dev_id'])
-            if fwlte.is_lte_interface_by_dev_id(dev_id=interface['dev_id']):
-                connected = fwlte.mbim_is_connected(interface['dev_id'])
+            tap_name = fwutils.dev_id_to_tap(dev_id)
+            if fwlte.is_lte_interface_by_dev_id(dev_id):
+                connected = fwglobals.g.modems.get(dev_id).is_connected()
                 status_vpp = 'up' if connected else 'down'
             else:
-                status_vpp = fwutils.vpp_get_interface_status(dev_id=interface['dev_id']).get('link')
-            (ok, status_linux) = fwutils.exec(f"cat /sys/class/net/{tap_name}/carrier")
-            if status_vpp == 'down' and ok and status_linux and int(status_linux)==1:
+                status_vpp = fwutils.vpp_get_interface_status(dev_id=dev_id).get('link')
+            status_linux = fwutils.get_interface_linux_carrier_value(tap_name)
+            if status_vpp == 'down' and status_linux == '1':
                 self.log.debug(f"detected NO-CARRIER for {tap_name}")
                 fwutils.os_system(f"echo 0 > /sys/class/net/{tap_name}/carrier")
-            elif status_vpp == 'up' and ok and status_linux and int(status_linux)==0:
+            elif status_vpp == 'up' and status_linux == '0':
                 self.log.debug(f"detected CARRIER UP for {tap_name}")
                 fwutils.os_system(f"echo 1 > /sys/class/net/{tap_name}/carrier")
-                if interface['dev_id'] in fwglobals.g.db.get('router_api',{}).get('dhcpd',{}).get('interfaces',{}):
+                if dev_id in fwglobals.g.db.get('router_api',{}).get('dhcpd',{}).get('interfaces',{}):
                     restart_dhcpd = True
+
+                # When we use sys/class/net/carrier, the VPP fails to handle the VRRP status correctly,
+                # causing it to stay in the "Interface down" state even after the carrier is restored.
+                # To fix this, we need to restart VRRP.
+                dev_id_vrrp_groups = self.cfg_db.get_vrrp_groups(dev_id=dev_id)
+                for dev_id_vrrp_group_params in dev_id_vrrp_groups:
+                    virtual_router_id = dev_id_vrrp_group_params['virtualRouterId']
+                    self.log.debug(f"restarting VRRP ID {virtual_router_id}. dev_id={dev_id}. tap_name={tap_name}")
+                    fwutils.vpp_vrrp_restart(vr_id=virtual_router_id, dev_id=dev_id)
+
+            virtual_router_ids = vrrp_router_ids_by_tracked_dev_id.get(dev_id, [])
+            if status_vpp == 'down':
+                for virtual_router_id in virtual_router_ids:
+                    vrrp_tracked_dev_ids_by_router_id[virtual_router_id].update({dev_id: False})
+            elif status_vpp == 'up':
+                for virtual_router_id in virtual_router_ids:
+                    vrrp_tracked_dev_ids_by_router_id[virtual_router_id].update({dev_id: True})
 
         if restart_dhcpd:
             time.sleep(1)  # give a second to Linux to reconfigure interface
-            cmd = 'systemctl restart isc-dhcp-server'
-            fwutils.os_system(cmd, '_sync_link_status')
+            fwglobals.g.dhcp_server.restart()
+
+        self._check_and_update_vrrp_tracked_interfaces(
+            vrrp_tracked_dev_ids_by_router_id,
+            vrrp_group_by_router_id,
+            vpp_vrrp_tracked_dev_ids
+        )
+
+    def _check_and_update_vrrp_tracked_interfaces(self, dev_ids_by_router_id, vrrp_group_by_router_id, vpp_tracked_dev_ids):
+        '''
+        We have two types of VRRP tracked interfaces - Mandatory and Optional.
+        Mandatory means that the router should go to the Backup state if this interface fails. Regardless of other interfaces.
+        Optional means that the router should go to the Backup state only if *all* optional interfaces fail.
+
+        VPP doesn't support this functionality and terminology of Mandatory and optional.
+        We introduced it to simplify the configuration for our users.
+        The Mandatory interfaces, we add in "fwtranslate_add_vrrp".
+        For optional, we added the logic below.
+        1. We monitor the link status of the optional interfaces.
+        2. If *all* of them fail and they don't exist in VPP, we add them to VPP.
+        3. If one of them is OK and they exist in VPP, we remove them from VPP.
+        '''
+        for router_id in dev_ids_by_router_id:
+            # "dev_ids_by_router_id[router_id]" is a dict looks as follows:
+            # {
+            #   5: {
+            #       [dev_id_1]: False,
+            #       [dev_id_2]: True,
+            #   }
+            # }
+            # Each interface's link status can be True, False indicates if link is up or down.
+            #
+            # First, check if all optional links are down to figure out what should be configured in vpp.
+            is_all_optional_links_down = False if True in dev_ids_by_router_id[router_id].values() else True
+
+            # once we know what should be configured in vpp, go and check if vpp is synced
+            is_vpp_synced = True
+            if is_all_optional_links_down:
+                # If all down, all of them should be in vpp
+                for dev_id in dev_ids_by_router_id[router_id]:
+                    if dev_id not in vpp_tracked_dev_ids:
+                        is_vpp_synced = False
+                        break
+            else:
+                # If not all down, none of them should be in vpp
+                for dev_id in dev_ids_by_router_id[router_id]:
+                    if dev_id in vpp_tracked_dev_ids:
+                        is_vpp_synced = False
+                        break
+            if is_vpp_synced:
+                return
+
+            self.log.debug(f"Going to change optional VRRP tracked interfaces")
+            # if all down, we adding all interfaces, mandatory and optionals,
+            # if not all down, we adding only mandatory interfaces
+            mandatory_only = 0 if is_all_optional_links_down else 1
+            vrrp_group = vrrp_group_by_router_id[router_id]
+            sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(vrrp_group['devId'])
+
+            fwutils.vpp_vrrp_add_del_track_interfaces(
+                is_add=0,
+                track_interfaces=vrrp_group['trackInterfaces'],
+                vr_id=router_id,
+                track_ifc_priority=(vrrp_group['priority'] - 1), # vpp allows priority less than VRID priority
+                mandatory_only=0,
+                sw_if_index=sw_if_index
+            )
+
+            fwutils.vpp_vrrp_add_del_track_interfaces(
+                is_add=1,
+                track_interfaces=vrrp_group['trackInterfaces'],
+                vr_id=router_id,
+                track_ifc_priority=(vrrp_group['priority'] - 1), # vpp allows priority less than VRID priority
+                mandatory_only=mandatory_only, # if even one optional is ok, add only mandatory,
+                sw_if_index=sw_if_index
+            )
 
     def _sync_addresses(self, old_interfaces, new_interfaces):
         """Monitors VPP interfaces for IP/GW change and updates system as follows:
@@ -282,6 +496,11 @@ class FWROUTER_API(FwCfgRequestHandler):
 
             if old['gw'] != new['gw']:
                 if new['type'] == 'wan':
+
+                    # Update interface cache with new GW
+                    #
+                    fwutils.update_linux_interfaces(dev_id, new['gw'])
+
                     # Update FWABF link with new GW, it is used for multilink policies
                     #
                     link = self.multilink.get_link(dev_id)
@@ -292,13 +511,19 @@ class FWROUTER_API(FwCfgRequestHandler):
                     # Update ARP entry of LTE interface
                     try:
                         if new['deviceType'] == 'lte':
-                            fwlte.set_arp_entry(is_add=False, dev_id=dev_id, gw=old['gw'])
-                            fwlte.set_arp_entry(is_add=True,  dev_id=dev_id, gw=new['gw'])
+                            fwglobals.g.modems.get(dev_id).set_arp_entry(is_add=False, gw=old['gw'])
+                            fwglobals.g.modems.get(dev_id).set_arp_entry(is_add=True, gw=new['gw'])
                     except:
                         pass
 
             if old['addr'] != new['addr']:
                 if new['type'] == 'lan' and 'OSPF' in new['routing']:
+                    # There are no IP addresses on interfaces within a bridge.
+                    # Instead, the IP address exists on the BVI TAP interface.
+                    # If an IP address is removed from an interface upon joining a bridge,
+                    # there is no need to remove the network from OSPF.
+                    if new['addr'] is None and fwutils.is_bridged_interface(dev_id):
+                        continue
                     self.frr.ospf_network_update(dev_id, new['addr'])
 
     def _get_monitor_interfaces(self, cached=True):
@@ -316,6 +541,9 @@ class FWROUTER_API(FwCfgRequestHandler):
         if not self.monitor_interfaces:
             for interface in fwglobals.g.router_cfg.get_interfaces():
                 dev_id  = interface['dev_id']
+                if fwutils.is_loopback_interface(dev_id=dev_id):
+                    # no need to monitor virtual loopback interfaces
+                    continue
                 if_name = fwutils.dev_id_to_tap(dev_id)
                 cached_interface = {}
                 cached_interface['if_name'] = if_name
@@ -331,7 +559,7 @@ class FWROUTER_API(FwCfgRequestHandler):
     def _clear_monitor_interfaces(self):
         self.monitor_interfaces = {}
 
-    def restore_vpp_if_needed(self):
+    def initialize(self):
         """Restore VPP.
         If vpp doesn't run because of crash or device reboot,
         and it was started by management, start vpp and restore it's configuration.
@@ -344,19 +572,21 @@ class FWROUTER_API(FwCfgRequestHandler):
         # Restore failure state if recorded on disk:
         if os.path.exists(fwglobals.g.ROUTER_STATE_FILE):
             self.state_change(FwRouterState.FAILED, 'recorded failure was restored')
-            self.log.excep("router is in failed state, try to start it from flexiManage \
-                or use 'fwagent reset [--soft]' to recover")
+
+        vpp_runs = fw_os_utils.vpp_does_run()
+        if not vpp_runs:
+            fwglobals.g.cache.dev_id_to_linux_name = fwutils.get_kernel_interfaces()
 
         # If vpp runs already, or if management didn't request to start it, return.
-        vpp_runs = fw_os_utils.vpp_does_run()
+        #
         vpp_should_be_started = self.cfg_db.exists({'message': 'start-router'})
         if vpp_runs or not vpp_should_be_started:
-            self.log.debug("restore_vpp_if_needed: no need to restore(vpp_runs=%s, vpp_should_be_started=%s)" %
+            self.log.debug("initialize: no need to restore(vpp_runs=%s, vpp_should_be_started=%s)" %
                 (str(vpp_runs), str(vpp_should_be_started)))
             if vpp_runs:
                 self.state_change(FwRouterState.STARTED)
             if self.state_is_started():
-                self.log.debug("restore_vpp_if_needed: vpp_pid=%s" % str(fw_os_utils.vpp_pid()))
+                self.log.debug("initialize: vpp_pid=%s" % str(fw_os_utils.vpp_pid()))
                 self._start_threads()
                 # We use here read_from_disk because we can't fill the netplan cache from scratch when vpp is running.
                 # We use the original interface names in this cache,
@@ -364,12 +594,15 @@ class FWROUTER_API(FwCfgRequestHandler):
                 # Hence, we fill the cache with the backup in the disk
                 fwnetplan.load_netplan_filenames(read_from_disk=vpp_runs)
             else:
-                fwnetplan.restore_linux_netplan_files()
+                fwglobals.g.dhcp_server.restore_config()
+                fwnetplan.restore_linux_netplan_files_created_by_vpp()
                 fwutils.get_linux_interfaces(cached=False) # Refill global interface cache once netplan was restored
+            super().initialize()
             return False
 
         self._restore_vpp()
         fwutils.get_linux_interfaces(cached=False) # Refill global interface cache once VPP is on air
+        super().initialize()
         return True
 
     def _restore_vpp(self):
@@ -389,7 +622,7 @@ class FWROUTER_API(FwCfgRequestHandler):
             # during start-router execution. To avoid that we restore original
             # Linux netplan files to remove any lte related information.
             #
-            fwnetplan.restore_linux_netplan_files()
+            fwnetplan.restore_linux_netplan_files_created_by_vpp()
 
             # Reset cache of interfaces for address monitoring.
             # This is needed, when VPP is restored by watchdog on VPP crash.
@@ -397,11 +630,16 @@ class FWROUTER_API(FwCfgRequestHandler):
             #
             self._clear_monitor_interfaces()
             fwpppoe.pppoe_reset()
+            fwutils.reset_traffic_control()
 
-            fwglobals.g.handle_request({'message': 'start-router'})
+            fwglobals.g.dhcp_server.restore_config()
+
+            fwglobals.g.inject_request({'message': 'start-router'}, "Restore VPP")
         except Exception as e:
-            self.log.excep("restore_vpp_if_needed: %s" % str(e))
-            self.state_change(FwRouterState.FAILED, "failed to restore vpp configuration")
+            self.log.excep("initialize: %s" % str(e))
+            self.state_change(FwRouterState.FAILED,
+                "failed to restore vpp configuration",
+                str(e))
         self.log.info("====restore vpp: finished===")
 
     def start_router(self):
@@ -409,24 +647,22 @@ class FWROUTER_API(FwCfgRequestHandler):
         """
         self.log.info("start_router")
         if self.router_state == FwRouterState.STOPPED or self.router_state == FwRouterState.STOPPING:
-            fwglobals.g.handle_request({'message': 'start-router'})
+            fwglobals.g.inject_request({'message': 'start-router'}, "Start agent")
         self.log.info("start_router: started")
 
-    def stop_router(self):
+    def stop_router(self, activity="stop agent"):
         """Execute stop router command.
         """
-        self.log.info("stop_router")
+        self.log.info(f"stop_router by {activity}")
         if self.router_state == FwRouterState.STARTED or self.router_state == FwRouterState.STARTING:
-            fwglobals.g.handle_request({'message':'stop-router'})
+            fwglobals.g.inject_request({'message':'stop-router'}, activity)
         self.log.info("stop_router: stopped")
 
-    def state_change(self, new_state, reason=''):
-        log_reason = '' if not reason else ' (%s)' % reason
-        self.log.debug("%s -> %s%s" % (str(self.router_state), str(new_state), log_reason))
-        if self.router_state == new_state:
-            return
-        old_state = self.router_state
-        self.router_state = new_state
+    def state_change(self, new_state, reason='', extended=''):
+        if self.router_state != new_state:
+            old_state = self.router_state
+            self.router_state = new_state
+            self.log.debug(f"state_change: {old_state} -> {new_state}{f', reason: {reason}' if reason else ''}")
 
         # On failure record the failure reason into file and kill vpp.
         # The file is used to persist reboot and to update flexiManage of
@@ -435,11 +671,27 @@ class FWROUTER_API(FwCfgRequestHandler):
         #
         if new_state == FwRouterState.FAILED:
             if not os.path.exists(fwglobals.g.ROUTER_STATE_FILE):
+                if reason and extended:
+                    # generate detailed reason information
+                    current_job_id = fwglobals.g.jobs.current_job_id
+                    datetime_now = datetime.now()
+                    reason = json.dumps({
+                        "reason": reason,
+                        "extended": extended,
+                        "job_id": current_job_id,
+                        "received_at": datetime_now.strftime('%b %d, %Y, %I:%M %p')
+                    })
+                if not fwutils.valid_message_string(reason):
+                    self.log.excep("state_change: not valid router failure reason string: '%s'" % reason)
+                    # regenerate detailed reason information, this time with validation error
+                    reason = json.dumps({
+                                    "reason": "Validation error",
+                                    "extended": "The error string has not allowed characters, please see the job for more details",
+                                    "job_id": current_job_id,
+                                    "received_at": datetime_now.strftime('%b %d, %Y, %I:%M %p')
+                                })
                 with open(fwglobals.g.ROUTER_STATE_FILE, 'w') as f:
-                    if fwutils.valid_message_string(reason):
-                        fwutils.file_write_and_flush(f, reason + '\n')
-                    else:
-                        self.log.excep("Not valid router failure reason string: '%s'" % reason)
+                    fwutils.file_write_and_flush(f, reason + '\n')
             fwutils.stop_vpp()
         elif old_state == FwRouterState.FAILED:
             if os.path.exists(fwglobals.g.ROUTER_STATE_FILE):
@@ -480,16 +732,12 @@ class FWROUTER_API(FwCfgRequestHandler):
             #    It should be restarted on addition/removal interfaces in order
             #    to capture new interface /release old interface back to Linux.
             # 2. Agent should reconnect proactively to flexiManage.
-            #    It should reconnect on add-/remove-/modify-interface, as they might
-            #    impact on connection under the connection legs. So it might take
-            #    a time for connection to detect the change, to report error and to
-            #    reconnect again by the agent infinite connection loop with random
-            #    sleep between retrials.
+            #    It should reconnect on QoS policy change.
             # 3. Gateway of WAN interfaces are going to be modified.
             #    In this case we have to ping the GW-s after modification.
             #    See explanations on that workaround later in this function.
             #
-            (restart_router, reconnect_agent, gateways, restart_dhcp_service) = self._analyze_request(request)
+            (restart_router, gateways, restart_dhcp_service, reconnect_agent) = self._analyze_request(request)
 
             # Some requests require preprocessing.
             # For example before handling 'add-application' the currently configured
@@ -507,7 +755,6 @@ class FWROUTER_API(FwCfgRequestHandler):
 
             # Finally handle the request
             #
-
             reply = FwCfgRequestHandler.call(self, request, dont_revert_on_failure)
 
             # Start vpp if it should be restarted
@@ -515,18 +762,12 @@ class FWROUTER_API(FwCfgRequestHandler):
             if restart_router:
                 fwglobals.g.router_api._call_simple({'message':'start-router'})
 
-            # Restart DHCP service if needed
-            #
-            if restart_dhcp_service:
-                if not restart_router: # on router restart DHCP service is restarted as well
-                    cmd = 'systemctl restart isc-dhcp-server'
-                    fwutils.os_system(cmd, 'call')
-
-            # Reconnect agent if needed
-            #
             if reconnect_agent:
                 fwglobals.g.fwagent.reconnect()
 
+            if restart_dhcp_service:
+                if not restart_router: # on router restart DHCP service is restarted as well
+                    fwglobals.g.dhcp_server.restart()
 
             ########################################################################
             # Workaround for following problem:
@@ -579,6 +820,7 @@ class FWROUTER_API(FwCfgRequestHandler):
                 (req == 'add-application' or
                 req == 'add-multilink-policy' or
                 req == 'add-firewall-policy' or
+                req == 'add-lan-nat-policy' or
                 req == 'add-qos-traffic-map' or
                 (req == 'add-qos-policy' or req == 'remove-qos-policy')):
                 self.cfg_db.update(request)
@@ -621,10 +863,11 @@ class FWROUTER_API(FwCfgRequestHandler):
             FwCfgRequestHandler._call_simple(self, request, execute, filter)
 
         except Exception as e:
-            err_str = "FWROUTER_API::_call_simple: %s" % str(traceback.format_exc())
-            self.log.error(err_str)
+            self.log.error(f"FWROUTER_API::_call_simple {req}: {str(traceback.format_exc())}")
             if req == 'start-router':
-                self.state_change(FwRouterState.FAILED, 'failed to start router')
+                self.state_change(FwRouterState.FAILED,
+                    "failed to start router",
+                    str(e))
             raise e
 
         return {'ok':1}
@@ -692,8 +935,8 @@ class FWROUTER_API(FwCfgRequestHandler):
                     return False
                 # Check unassigned interfaces
                 #
-                if_name = fwutils.get_interface_name(request['params']['via'], by_subnet=True)
-                if if_name:
+                address = fwutils.get_interface_address(dev_id=request['params']['dev_id'], support_unassigned_dev_id=True)
+                if address:
                     return False
                 return True
             else:
@@ -739,13 +982,6 @@ class FWROUTER_API(FwCfgRequestHandler):
                         'remove-interface' was detected in request.
                         These operations require vpp restart as vpp should
                         capture or should release interfaces back to Linux.
-            reconnect_agent - Agent should reconnect proactively to flexiManage
-                        as add-/remove-/modify-interface was detected in request.
-                        These operations might cause connection failure on TCP
-                        timeout, which might take up to few minutes to detect!
-                        As well the connection retrials are performed with some
-                        interval. To short no connectivity periods we close and
-                        retries the connection proactively.
             gateways - List of gateways to be pinged after request handling
                         in order to solve following problem:
                         today 'modify-interface' request is replaced by pair of
@@ -768,16 +1004,6 @@ class FWROUTER_API(FwCfgRequestHandler):
 
         """
 
-        def _should_reconnect_agent_on_modify_interface(old_params, new_params):
-            if new_params.get('addr') and new_params.get('addr') != old_params.get('addr'):
-                return True
-            if new_params.get('gateway') != old_params.get('gateway'):
-                return True
-            if new_params.get('metric') != old_params.get('metric'):
-                return True
-            return False
-
-
         def _should_restart_on_qos_policy(request):
             hqos_enabled, total_cpu_workers = fwglobals.g.qos.get_hqos_worker_state()
             if (self.state_is_started() is False) or (total_cpu_workers < 2):
@@ -793,44 +1019,43 @@ class FWROUTER_API(FwCfgRequestHandler):
                     return True
             return False
 
-        (restart_router, reconnect_agent, gateways, restart_dhcp_service) = \
-        (False,          False,           [],       False,              )
+        restart_router, gateways, restart_dhcp_service, reconnect_agent = \
+        False,          [],       False,                False
 
         def _return_val():
-            return (restart_router, reconnect_agent, gateways, restart_dhcp_service)
+            return (restart_router, gateways, restart_dhcp_service, reconnect_agent)
 
         if re.match('(add|remove)-interface', request['message']):
             if self.state_is_started():
-                if not fwutils.is_vlan_interface(dev_id=request['params']['dev_id']):
+                if not fwutils.is_vlan_interface(dev_id=request['params']['dev_id']) and \
+                   not fwutils.is_loopback_interface(dev_id=request['params']['dev_id']):
                     restart_router  = True
-                    reconnect_agent = True
-            return _return_val()
-        elif re.match('(start|stop)-router', request['message']):
-            reconnect_agent = True
             return _return_val()
         elif re.match('(add|remove)-qos-policy', request['message']):
             if (_should_restart_on_qos_policy(request)):
                 restart_router  = True
-                reconnect_agent = True
+            return _return_val()
+        elif re.match('(add|remove)-dhcp-config', request['message']):
+            restart_dhcp_service  = True
             return _return_val()
         elif request['message'] != 'aggregated':
             return _return_val()
         else:   # aggregated request
             add_remove_requests = {}
             modify_requests = {}
-            only_vlans = True
+            only_vlans_and_loopbacks = True
             for _request in request['params']['requests']:
-                if re.match('(start|stop)-router', _request['message']):
-                    reconnect_agent = True
-                elif re.match('(add|remove)-qos-policy', _request['message']):
+                if re.match('(add|remove)-qos-policy', _request['message']):
                     if (_should_restart_on_qos_policy(_request)):
                         restart_router  = True
-                        reconnect_agent = True
+                elif re.match('(add|remove)-dhcp-config', _request['message']):
+                    restart_dhcp_service  = True
                 elif re.match('(add|remove)-interface', _request['message']):
                     dev_id = _request['params']['dev_id']
                     # Track vlans. If only vlans in add/remove requests do not restart router
-                    if not fwutils.is_vlan_interface(dev_id=dev_id):
-                        only_vlans = False
+                    if not fwutils.is_vlan_interface(dev_id=dev_id) and \
+                       not fwutils.is_loopback_interface(dev_id=dev_id):
+                        only_vlans_and_loopbacks = False
                     # check if requests list contains remove-interface and add-interface for the same dev_id.
                     # If found, it means that these two requests were created for modify-interface
                     if not dev_id in add_remove_requests:
@@ -846,44 +1071,27 @@ class FWROUTER_API(FwCfgRequestHandler):
                         if gw:
                             gateways.append(gw)
 
-                        # If the interface to be modified is used by the WebSocket
-                        # connection, we have to reconnect the agent.
-                        # We use following heuristic to determine, if the interface
-                        # is used for the WebSocket connection: we assume that
-                        # there is no static route for the flexiManage address,
-                        # so the connection uses the default route.
-                        # Hence, if the default route with the lowest metric
-                        # uses the interface, we should reconnect.
-                        if not reconnect_agent:
-                            (_, _, default_route_dev_id, _, _) = fwutils.get_default_route()
-                            if dev_id == default_route_dev_id:
-                                reconnect_agent = True
-
-                        # If the interface to be modified might become the interface
-                        # for default route due to IP/metric/GW modification,
-                        # we have to reconnect agent too.
-                        #
-                        if not reconnect_agent:
-                            if (_request['message'] == 'add-interface'):
-                                new_params = _request['params']
-                                old_params = add_remove_requests[dev_id]['params']
-                            else:
-                                old_params = _request['params']
-                                new_params = add_remove_requests[dev_id]['params']
-                            if _should_reconnect_agent_on_modify_interface(old_params, new_params):
-                                reconnect_agent = True
-
                         # Move the request to the set of modify-interface-s
                         #
                         del add_remove_requests[dev_id]
                         modify_requests[dev_id] = _request
 
             if add_remove_requests and self.state_is_started():
-                if not only_vlans:
+                if not only_vlans_and_loopbacks:
                     restart_router = True
-                reconnect_agent = True
             if modify_requests and self.state_is_started():
                 restart_dhcp_service = True
+
+                # If 'modify-interface' for default route was received, the NAT session for the WebSocket connection
+                # might be removed from VPP during execution of the simulated 'remove-interface'.
+                # As a result, the connection packets will be dropped by VPP and connection will be stuck.
+                # To recover out of this situation, we just reconnect agent once the request was handled.
+                #
+                default_route = fwroutes.get_default_route()
+                for dev_id in modify_requests.keys():
+                    if dev_id == default_route.dev_id:
+                        reconnect_agent = True
+                        break
             return _return_val()
 
     def _preprocess_request(self, request):
@@ -921,7 +1129,12 @@ class FWROUTER_API(FwCfgRequestHandler):
         if req == 'aggregated':
             for _request in params['requests']:
                 if re.match('remove-', _request['message']):
-                    _request['params'] = self.cfg_db.get_request_params(_request)
+                    params = self.cfg_db.get_request_params(_request)
+                    if params == None:
+                        # If params were not found in main database, there is a chance
+                        # that request was moved into pending database. Try it.
+                        params = self.pending_cfg_db.get_request_params(_request)
+                    _request['params'] = params
 
         if self.state_is_stopped():
             if req == 'aggregated':  # take a care of order of parent & sub-interfaces
@@ -973,6 +1186,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         firewall_policy_params  = self.cfg_db.get_firewall_policy()
         qos_policy_params       = self.cfg_db.get_qos_policy()
         qos_traffic_map_params  = self.cfg_db.get_qos_traffic_map()
+        lan_nat_policy          = self.cfg_db.get_lan_nat_policy()
 
         # 'add-application'/'remove-application' preprocessing:
         # 1. The multilink/firewall/etc policy should be re-installed:
@@ -1013,6 +1227,8 @@ class FWROUTER_API(FwCfgRequestHandler):
             return _single_message_add_corresponding_remove(req, qos_policy_params, params)
         if qos_traffic_map_params and req == 'add-qos-traffic-map':
             return _single_message_add_corresponding_remove(req, qos_traffic_map_params, params)
+        if lan_nat_policy and req == 'add-lan-nat-policy':
+            return _single_message_add_corresponding_remove(req, lan_nat_policy, params)
 
         return request
 
@@ -1067,9 +1283,9 @@ class FWROUTER_API(FwCfgRequestHandler):
         :returns: 'True' if aggregation was modified by this function, 'False' o/w.
         '''
         add_order = [
-            'add-ospf', 'add-routing-filter', 'add-routing-bgp', 'add-switch',
-            'add-interface', 'add-vxlan-config', 'add-tunnel', 'add-route', 'add-dhcp-config',
-            'add-application', 'add-multilink-policy', 'add-firewall-policy',
+            'add-routing-general', 'add-ospf', 'add-routing-filter', 'add-routing-bgp', 'add-switch',
+            'add-interface', 'add-vrrp-group', 'add-vxlan-config', 'add-tunnel', 'add-route', 'add-dhcp-config',
+            'add-application', 'add-multilink-policy', 'add-firewall-policy', 'add-lan-nat-policy',
             'add-qos-traffic-map', 'add-qos-policy'
         ]
         remove_order = [ re.sub('add-','remove-', name) for name in add_order ]
@@ -1153,6 +1369,11 @@ class FWROUTER_API(FwCfgRequestHandler):
                 'remove_policy_found' : False,
                 'params': self.cfg_db.get_firewall_policy()
                 },
+            'lan-nat': {
+                'add_policy_found' :    False,
+                'remove_policy_found' : False,
+                'params': self.cfg_db.get_lan_nat_policy()
+                },
         }
 
         # Find out if policies should be reinstalled.
@@ -1160,7 +1381,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         reinstall = False
         for _request in requests:
             req_name = _request['message']
-            if re.match('(add|remove)-(interface|switch|application)', req_name):
+            if re.match('(add|remove)-(switch|application)', req_name):
                 reinstall = True
             elif req_name == 'add-multilink-policy':
                 policies['multilink']['add_policy_found'] = True
@@ -1170,6 +1391,10 @@ class FWROUTER_API(FwCfgRequestHandler):
                 policies['firewall']['add_policy_found'] = True
             elif req_name == 'remove-firewall-policy':
                 policies['firewall']['remove_policy_found'] = True
+            elif req_name == 'add-lan-nat-policy':
+                policies['lan-nat']['add_policy_found'] = True
+            elif req_name == 'remove-lan-nat-policy':
+                policies['lan-nat']['remove_policy_found'] = True
 
         if not reinstall:
             return False   # False -> request was not modified
@@ -1232,6 +1457,11 @@ class FWROUTER_API(FwCfgRequestHandler):
                 'found':                False,
                 'remove_request_found': False,
                 'params':               self.cfg_db.get_qos_policy()
+            },
+            'add-lan-nat-policy': {
+                'found':                False,
+                'remove_request_found': False,
+                'params':               self.cfg_db.get_lan_nat_policy()
             },
         }
         for _request in requests:
@@ -1309,6 +1539,8 @@ class FWROUTER_API(FwCfgRequestHandler):
 
         # Reset FlexiWAN QoS contexts on VPP start
         fwglobals.g.qos.reset()
+        # Reset Flexiwan Firewall contexts on VPP start
+        fwglobals.g.firewall.reset()
 
     def _sync_after_start(self):
         """Resets signature once interface got IP during router starting.
@@ -1394,14 +1626,17 @@ class FWROUTER_API(FwCfgRequestHandler):
         fwglobals.g.applications_api.call_hook('on_router_is_stopped')
         fwglobals.g.pppoe.start()
 
-    def _on_add_interface_after(self, type, sw_if_index, params):
+        fwglobals.g.fwagent.reconnect()
+
+    def _on_add_interface_after(self, type, sw_if_index, params, dev_id):
         """add-interface postprocessing
 
         :param type:        "wan"/"lan"
         :param sw_if_index: vpp sw_if_index of the interface
         """
         self._update_cache_sw_if_index(sw_if_index, type, add=True, params=params)
-        self.apply_features_on_interface(True, type, vpp_if_name=None, sw_if_index=sw_if_index)
+        self.apply_features_on_interface(True, type, vpp_if_name=None, sw_if_index=sw_if_index,
+                                         dev_id=dev_id)
 
     def apply_features_on_interface(self, add, if_type, vpp_if_name=None, sw_if_index=None, dev_id=None):
         if not vpp_if_name and not sw_if_index:
@@ -1411,57 +1646,46 @@ class FWROUTER_API(FwCfgRequestHandler):
 
         if not vpp_if_name:
             vpp_if_name = fwutils.vpp_sw_if_index_to_name(sw_if_index)
-        if not sw_if_index:
+        if sw_if_index is None:
             sw_if_index = fwutils.vpp_if_name_to_sw_if_index(vpp_if_name)
+            if sw_if_index is None:
+                err_msg = 'Failed to get sw_if_index from vpp_if_name'
+                self.log.error(f"apply_features_on_interface({add, if_type}): failed. {err_msg}")
+                raise Exception(err_msg)
 
-        if not dev_id:
-            dev_id = fwutils.vpp_if_name_to_dev_id(vpp_if_name)
-
+        self.log.debug(f"apply_features_on_interface({add, if_type, vpp_if_name, dev_id})")
         with FwCfgMultiOpsWithRevert() as handler:
             try:
-                # apply firewall
-                if if_type == 'lan':
-                    ingress_acls = fwglobals.g.firewall_acl_cache.get(dev_id, 'ingress')
-                    if not ingress_acls:
-                        ingress_acls = fwglobals.g.firewall_acl_cache.get('global_lan', 'ingress')
-
-                    egress_acls = fwglobals.g.firewall_acl_cache.get(dev_id, 'egress')
-                    if not egress_acls:
-                        egress_acls = fwglobals.g.firewall_acl_cache.get('global_lan', 'egress')
-
+                # Attach Firewall ACLs
+                if if_type == 'lan' or if_type == 'switch-lan' or if_type == 'wan':
                     handler.exec(
-                        func=fw_acl_command_helpers.vpp_add_acl_rules,
-                        params={ 'is_add': add, 'sw_if_index': sw_if_index, 'ingress_acl_ids': ingress_acls, 'egress_acl_ids': egress_acls },
-                        revert_func=fw_acl_command_helpers.vpp_add_acl_rules if add else None,
-                        revert_params={ 'is_add': (not add), 'sw_if_index': sw_if_index, 'ingress_acl_ids': ingress_acls, 'egress_acl_ids': egress_acls } if add else None,
+                        func=fwfirewall.setup_firewall_acls,
+                        params={ 'is_add': add, 'dev_id': dev_id,
+                                'if_type': if_type,  'sw_if_index': sw_if_index },
+                        revert_func=fwfirewall.setup_firewall_acls if add else None,
+                        revert_params={ 'is_add': add, 'dev_id': dev_id, 'if_type': if_type,
+                                    'sw_if_index': sw_if_index } if add else None
                     )
-
+                # Attach Firewall NAT
                 if if_type == 'wan':
-                    ingress_acls = fwglobals.g.firewall_acl_cache.get(dev_id, 'ingress')
-                    if not ingress_acls:
-                        ingress_acls = fwglobals.g.firewall_acl_cache.get('global_wan', 'ingress')
-
                     handler.exec(
-                        func=fw_acl_command_helpers.vpp_add_acl_rules,
-                        params={ 'is_add': add, 'sw_if_index': sw_if_index, 'ingress_acl_ids': ingress_acls, 'egress_acl_ids': [] },
-                        revert_func=fw_acl_command_helpers.vpp_add_acl_rules if add else None,
-                        revert_params={ 'is_add': (not add), 'sw_if_index': sw_if_index, 'ingress_acl_ids': ingress_acls, 'egress_acl_ids': [] } if add else None,
+                        func=fwglobals.g.firewall.process_wan_global_identity_nat,
+                        params={ 'is_add': add, 'dev_id': dev_id },
+                        revert_func=fwglobals.g.firewall.process_wan_global_identity_nat if add else None,
+                        revert_params={ 'is_add': add, 'dev_id': dev_id } if add else None
                     )
 
-                    handler.exec(
-                        func=fw_nat_command_helpers.add_nat_rules_interfaces,
-                        params={ 'is_add': add, 'sw_if_index': sw_if_index },
-                        revert_func=fw_nat_command_helpers.add_nat_rules_interfaces,
-                        revert_params={ 'is_add': (not add), 'sw_if_index': sw_if_index },
-                    )
-
-                # apply qos classification
-                handler.exec(
-                    func=fwqos.update_interface_qos_classification,
-                    params={ 'vpp_if_name': vpp_if_name, 'add': add },
-                    revert_func=fwqos.update_interface_qos_classification if add else None, # no need revert of revert
-                    revert_params={ 'vpp_if_name': vpp_if_name, 'add': (not add) } if add else None, # no need revert of revert
-                )
+                # apply qos classification on application interfaces
+                if dev_id and dev_id.startswith('app_'):
+                    # Needed only for application interfaces as it is Not added via add-interface message
+                    hqos_enabled, _ = fwglobals.g.qos.get_hqos_worker_state()
+                    if hqos_enabled:
+                        handler.exec(
+                            func=fwqos.update_interface_qos_classification,
+                            params={ 'vpp_if_name': vpp_if_name, 'add': add },
+                            revert_func=fwqos.update_interface_qos_classification if add else None, # no need revert of revert
+                            revert_params={ 'vpp_if_name': vpp_if_name, 'add': (not add) } if add else None, # no need revert of revert
+                        )
 
                 # apply multilink
                 handler.exec(
@@ -1489,7 +1713,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         :param sw_if_index: VPP sw_if_index of the tunnel interface
         :param params:      Parameters from Fleximanage.
         """
-        vpp_if_name = fwutils.tunnel_to_vpp_if_name(params)
+        vpp_if_name = fwutils.tunnel_to_vpp_if_name(params['tunnel-id'])
         fwutils.tunnel_change_postprocess(False, vpp_if_name)
 
     def _on_remove_tunnel_before(self, sw_if_index, params):
@@ -1498,7 +1722,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         :param sw_if_index: VPP sw_if_index of the tunnel interface
         :param params:      Parameters from Fleximanage.
         """
-        vpp_if_name = fwutils.tunnel_to_vpp_if_name(params)
+        vpp_if_name = fwutils.tunnel_to_vpp_if_name(params['tunnel-id'])
         fwutils.tunnel_change_postprocess(True, vpp_if_name)
 
         if 'peer' in params:
@@ -1533,9 +1757,9 @@ class FWROUTER_API(FwCfgRequestHandler):
 
         if add:
             if type == 'tunnel':  # For tunnels use shortcut  - exploit vpp internals ;)
-                vpp_if_name = fwutils.tunnel_to_vpp_if_name(params)
+                vpp_if_name = fwutils.tunnel_to_vpp_if_name(params['tunnel-id'])
             elif type == 'peer-tunnel':
-                vpp_if_name = fwutils.peer_tunnel_to_vpp_if_name(params)
+                vpp_if_name = fwutils.peer_tunnel_to_vpp_if_name(params['tunnel-id'])
             else:
                 vpp_if_name = fwutils.vpp_sw_if_index_to_name(sw_if_index)
             cache_by_name[vpp_if_name]  = sw_if_index
@@ -1571,6 +1795,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         # Now fetch configuration items from database and configure them one by one.
         #
         types = [
+            'add-routing-general',         # should be at the beginning
             'add-ospf',
             'add-routing-filter',
             'add-routing-bgp',             # BGP should come after routing filter, as it might use them!
@@ -1581,16 +1806,46 @@ class FWROUTER_API(FwCfgRequestHandler):
             'add-application',
             'add-multilink-policy',
             'add-firewall-policy',
+            'add-lan-nat-policy',
             'add-qos-traffic-map',
             'add-qos-policy',
             'add-route',            # Routes should come after tunnels and after BGP, as they might use them!
-            'add-dhcp-config'
+            'add-dhcp-config',
+            'add-vrrp-group',
         ]
+        last_msg = None
+        start_dhcp_server = False
         messages = self.cfg_db.dump(types=types)
-        for msg in messages:
+        for idx, msg in enumerate(messages):
+
+            # reconnect as soon as interfaces are initialized
+            #
+            if last_msg == 'add-interface' and msg['message'] != 'add-interface':
+                fwglobals.g.fwagent.reconnect()
+            last_msg = msg['message']
+
+            # We start DHCP Server here and not on 'add-dhcp-config' execution
+            # to ensure that it is started only once for all 'add-dhcp-config'-s.
+            # Otherwise, we might hit the 'too many restarts in second' systemd limit.
+            #
+            if msg['message'] == 'add-dhcp-config':
+                start_dhcp_server = True
+
             reply = fwglobals.g.router_api._call_simple(msg)
             if reply.get('ok', 1) == 0:  # Break and return error on failure of any request
                 return reply
+
+            # reconnect if we have no more requests after the last 'add-interface',
+            # as in this case the reconnect() above will be not called.
+            #
+            if msg['message'] == 'add-interface' and idx == len(messages)-1:
+                fwglobals.g.fwagent.reconnect()
+
+        if start_dhcp_server:
+            fwglobals.g.dhcp_server.start()
+
+    def store_assigned_dev_ids(self, dev_ids):
+        fwglobals.g.db.put('router_api/assigned_dev_ids', dev_ids)
 
     def sync(self, incoming_requests, full_sync=False):
         self.pending_cfg_db.clean()
@@ -1607,14 +1862,14 @@ class FWROUTER_API(FwCfgRequestHandler):
         if self.state_is_started():
             self.log.debug("sync_full: : restart_router=True")
             restart_router = True
-            fwglobals.g.handle_request({'message':'stop-router'})
+            fwglobals.g.inject_request({'message':'stop-router'}, "Device full sync")
 
         self.pending_cfg_db.clean()
         fwutils.reset_router_cfg()
         FwCfgRequestHandler.sync_full(self, incoming_requests)
 
         if restart_router:
-            fwglobals.g.handle_request({'message': 'start-router'})
+            fwglobals.g.inject_request({'message': 'start-router'}, "Device full sync")
 
         self.log.debug("sync_full: router full sync succeeded")
 
@@ -1685,4 +1940,3 @@ def preprocess_reorder_sub_interfaces(requests):
             requests[parent_index], requests[sub_index] = requests[sub_index], requests[parent_index]
 
     return requests
-

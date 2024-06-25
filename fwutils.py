@@ -18,54 +18,60 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 ################################################################################
 
+import base64
+import binascii
 import copy
 import ctypes
-import binascii
 import datetime
 import glob
 import hashlib
 import inspect
 import ipaddress
 import json
+import linecache
 import os
-import time
 import platform
-import subprocess
-import psutil
-import socket
 import re
+import shutil
+import socket
+import subprocess
+import sys
+import time
+import traceback
+import zlib
+
+import psutil
+import yaml
+
+from netaddr import IPAddress, IPNetwork
+
+import fw_os_utils
 import fwglobals
+import fwlte
 import fwnetplan
 import fwpppoe
-import shutil
-import sys
-import traceback
-import yaml
-import zlib
-import base64
-
-from netaddr import IPNetwork, IPAddress
-
-import fwlte
-import fwwifi
 import fwqos
 import fwtranslate_add_switch
 import fwutils
-import fw_os_utils
-
-from fwapplications_api import call_applications_hook, FWAPPLICATIONS_API
-from fwfrr          import FwFrr
-from fwikev2        import FwIKEv2
-from fwmultilink    import FwMultilink
-from fwpolicies     import FwPolicies
-from fwrouter_cfg   import FwRouterCfg
-from fwsystem_cfg   import FwSystemCfg
-from fwroutes       import FwLinuxRoutes
-from fwjobs         import FwJobs
-from fwapplications_cfg import FwApplicationsCfg
-from fwwan_monitor  import get_wan_failover_metric
+import fwwifi
 from fw_traffic_identification import FwTrafficIdentifications
+from fwapplications_api import FWAPPLICATIONS_API, call_applications_hook
+from fwapplications_cfg import FwApplicationsCfg
+from fwcfg_request_handler import FwCfgMultiOpsWithRevert
+from fwdhcp_server import FwDhcpServer, restore_config_safe as restore_dhcp_server_config_safe
+from fwfrr import FwFrr
+from fwikev2 import FwIKEv2
+from fwjobs import FwJobs
+from fwmultilink import FwMultilink
+from fwpolicies import FwPolicies
+from fwrouter_cfg import FwRouterCfg
+from fwroutes import FwLinuxRoutes
+from fwsystem_cfg import FwSystemCfg
+from fwwan_monitor import get_wan_failover_metric
 from tools.common.fw_vpp_startupconf import FwStartupConf
+
+
+fwutils_dir = os.path.dirname(os.path.realpath(__file__))
 
 libc = None
 
@@ -173,7 +179,8 @@ def get_linux_distro():
         cmd = 'lsb_release -rscs'
         distro = subprocess.check_output(cmd, shell=True).decode().strip().split('\n')
         return (str(distro[0]), str(distro[1]))
-    except:
+    except Exception as e:
+        fwglobals.log.excep(f'get_linux_distro: {e}')
         return ('','')
 
 def get_vpp_tap_interface_mac_addr(dev_id):
@@ -205,7 +212,7 @@ def af_to_name(af_type):
 	}
     return af_map.get(af_type, af_type)
 
-def get_default_route(if_name=None):
+def get_default_route(if_name=None, resolve_dev_id=True):
     """Get default route.
 
     :param if_name:  name of the interface to return info for.
@@ -236,7 +243,8 @@ def get_default_route(if_name=None):
             via    = _via
             metric = _metric
             proto  = _proto
-            return (via, dev, get_interface_dev_id(dev), proto, metric)
+            dev_id = get_interface_dev_id(dev) if resolve_dev_id else None
+            return (via, dev, dev_id, proto, metric)
 
         if not metric or _metric < metric:  # The default route among default routes is the one with the lowest metric :)
             dev    = _dev
@@ -251,7 +259,7 @@ def get_default_route(if_name=None):
     if if_name and if_name != dev:
         return ("", "", "", "", None)
 
-    dev_id = get_interface_dev_id(dev)
+    dev_id = get_interface_dev_id(dev) if resolve_dev_id else None
     return (via, dev, dev_id, proto, metric)
 
 def get_gateway_arp_entries(gw):
@@ -297,9 +305,10 @@ def get_tunnel_gateway(dst, dev_id):
         except Exception as e:
             fwglobals.log.error("get_tunnel_gateway: failed to check networks: dst=%s, dev_id=%s, network=%s, error=%s" % (dst, dev_id, network, str(e)))
 
-    # If src, dst are not on same subnet or any error, use the gateway defined on the device
-    gw_ip, _ = get_interface_gateway('', if_dev_id=dev_id)
-    return ipaddress.ip_address(gw_ip) if gw_ip else ipaddress.ip_address('0.0.0.0')
+        if interface['gateway']:
+            return ipaddress.ip_address(interface['gateway'])
+
+    return ipaddress.ip_address('0.0.0.0')
 
 def is_interface_assigned_to_vpp(dev_id):
     """ Check if dev_id is assigned to vpp.
@@ -309,13 +318,21 @@ def is_interface_assigned_to_vpp(dev_id):
 
     : return : Boolean
     """
+    is_assigned = False
     if getattr(fwglobals.g, 'router_cfg', False):
-        return len(fwglobals.g.router_cfg.get_interfaces(dev_id=dev_id)) > 0
+        is_assigned = len(fwglobals.g.router_cfg.get_interfaces(dev_id=dev_id)) > 0
 
     with FwRouterCfg(fwglobals.g.ROUTER_CFG_FILE) as router_cfg:
-        return len(router_cfg.get_interfaces(dev_id=dev_id)) > 0
+        is_assigned = len(router_cfg.get_interfaces(dev_id=dev_id)) > 0
 
-    return False
+    # Checking in "router_cfg" DB is not enough to deduce whether the interface is unassigned.
+    # in the modify-interface process, once the remove-interface part is done,
+    # the interface does not exist in the DB, but it is still assigned.
+    # To verify it, we check the another cached value to we save on start-router process.
+    if not is_assigned:
+        is_assigned = dev_id in fwglobals.g.db.fetch('router_api/assigned_dev_ids', [])
+
+    return is_assigned
 
 def get_all_interfaces():
     """ Get all interfaces from linux. For dev id with address family of AF_INET,
@@ -362,21 +379,25 @@ def get_all_interfaces():
 
     return dev_id_ip_gw, wan_ips
 
-def get_interface_address(if_name, if_dev_id=None, log=True, log_on_failure=None):
+def get_interface_address(if_name=None, dev_id=None, log=True, log_on_failure=None, support_unassigned_dev_id=False):
     """Gets IP address of interface by name found in OS.
 
-    :param if_name:     Interface name.
-    :param if_dev_id:   Bus address of the interface, address for which is returned.
-                        If provided, the 'if_name' is ignored. The name is fetched
-                        from system by a Bus address.
-    :param log:         If True the found/not found address will be logged.
-                        Errors or debug info is printed in any case.
-    :param log_on_failure: If provided, overrides the 'log' in case of not found address.
+    :param if_name:                   Interface name.
+    :param dev_id:                    Bus address of the interface, address for which is returned.
+                                        If provided, the 'if_name' is ignored. The name is fetched
+                                        from system by a Bus address.
+    :param log:                       If True the found/not found address will be logged.
+                                        Errors or debug info is printed in any case.
+    :param log_on_failure:            If provided, overrides the 'log' in case of not found address.
+    :param support_unassigned_dev_id: if True and interface is unassigned, skip the VPP query.
+                                        Use it only in case the function can be called for unassigned interfaces.
 
     :returns: IP address.
     """
-    if if_dev_id:
-        if_name = dev_id_to_tap(if_dev_id)
+    if not if_name and dev_id:
+        if_name = dev_id_to_linux_if_name(dev_id, support_unassigned_dev_id=support_unassigned_dev_id)
+    if not if_name:
+        raise Exception(f'if_name is not provided or resolved. dev_id={dev_id}')
 
     if log_on_failure == None:
         log_on_failure = log
@@ -443,7 +464,7 @@ def dev_id_to_full(dev_id):
     :returns: full device bus address.
     """
     (addr_type, addr) = dev_id_parse(dev_id)
-    if addr_type == 'usb':
+    if addr_type == 'usb' or is_loopback_interface(dev_id=dev_id):
         return dev_id
 
     pc = addr.split('.')
@@ -461,7 +482,7 @@ def dev_id_to_short(dev_id):
     :returns: Short PCI address.
     """
     addr_type, addr = dev_id_parse(dev_id)
-    if addr_type == 'usb':
+    if addr_type == 'usb' or is_loopback_interface(dev_id=dev_id):
         return dev_id
 
     l = addr.split('.')
@@ -539,8 +560,14 @@ def get_interface_is_dhcp(if_name):
     if is_dhcp_in_netplan == 'yes':
         return is_dhcp_in_netplan
 
-    dhclient_running_for_if_name = os.popen(f'ps -aux | grep "dhclient {if_name}" | grep -v grep').read()
-    if dhclient_running_for_if_name:
+    # FETCH 'dynamic' OUT OF 'ip address' output:
+    # 4: enp0s9: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500 qdisc fq_codel state UP group default qlen 1000
+    #     link/ether 08:00:27:14:c9:8d brd ff:ff:ff:ff:ff:ff
+    #     inet 192.168.1.41/24 brd 192.168.1.255 scope global dynamic enp0s9
+    #        valid_lft 2396sec preferred_lft 2396sec
+    #
+    ret = os.system(f'ip address | grep -iE "inet .* dynamic {if_name}" > /dev/null 2>&1')
+    if ret == 0:
         return 'yes'
 
     if fwglobals.g.is_gcp_vm:
@@ -566,7 +593,6 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
                 return copy.deepcopy(interfaces.get(if_dev_id))
             return copy.deepcopy(interfaces)
 
-        fwglobals.log.debug("get_linux_interfaces: Start to build Linux interfaces cache")
         interfaces.clear()
 
         linux_inf = psutil.net_if_addrs()
@@ -608,6 +634,7 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
             is_wifi = fwwifi.is_wifi_interface(if_name)
             is_lte = fwlte.is_lte_interface(if_name)
             is_vlan = is_vlan_interface(dev_id=dev_id)
+            is_loopback = is_loopback_interface(dev_id=dev_id)
 
             if is_lte:
                 interface['deviceType'] = 'lte'
@@ -618,6 +645,8 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
             elif is_vlan:
                 interface['deviceType'] = 'vlan'
                 interface['driver'] = 'vlan'
+            elif is_loopback:
+                interface['deviceType'] = 'loopback'
             else:
                 interface['deviceType'] = 'dpdk'
 
@@ -636,7 +665,7 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
                 # bridged interface is only when vpp is running
                 bridge_addr = is_bridged_interface(dev_id)
                 if bridge_addr:
-                    tap_name = bridge_addr_to_bvi_interface_tap(bridge_addr)
+                    tap_name = bridge_addr_to_bvi_tap(bridge_addr)
 
                 if tap_name:
                     if_name = tap_name
@@ -654,10 +683,11 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
                         interface[addr_af_name + 'Mask'] = (str(IPAddress(addr.netmask).netmask_bits()))
 
             if is_lte:
+                modem = fwglobals.g.modems.get(dev_id)
                 interface['dhcp'] = 'yes'
                 interface['deviceParams'] = {
-                    'initial_pin1_state': fwlte.get_pin_state(dev_id),
-                    'default_settings':   fwlte.get_default_settings(dev_id)
+                    'initial_pin1_state': modem.get_pin_state(),
+                    'default_settings':   modem.get_default_settings()
                 }
 
             elif is_wifi:
@@ -697,10 +727,23 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
 
             interfaces[dev_id] = interface
 
-        fwglobals.log.debug("get_linux_interfaces: Finished to build Linux interfaces cache")
         if if_dev_id:
             return copy.deepcopy(interfaces.get(if_dev_id))
         return copy.deepcopy(interfaces)
+
+def update_linux_interfaces(dev_id, gw):
+    """updates specific interface in cache of interfaces without full cache rebuild.
+
+    :param dev_id: ID of interface to be updated.
+    :param gw: the GW addresses to be set into cache
+
+    :return: None.
+    """
+    with fwglobals.g.cache.lock:
+        interface = fwglobals.g.cache.linux_interfaces.get(dev_id)
+        if interface:
+            interface.update({'gateway': gw})
+            fwglobals.log.debug(f"update_linux_interfaces({dev_id}): gw={gw}")
 
 def get_interface_dev_id(if_name):
     """Convert  interface name into bus address.
@@ -713,6 +756,9 @@ def get_interface_dev_id(if_name):
         return ''
 
     with fwglobals.g.cache.lock:
+        if if_name in fwglobals.g.cache.blacklist_interfaces:
+            return ''
+
         interface = fwglobals.g.cache.linux_interfaces_by_name.get(if_name)
         if not interface:
             fwglobals.g.cache.linux_interfaces_by_name[if_name] = {}
@@ -735,7 +781,14 @@ def get_interface_dev_id(if_name):
         # If not found and vpp is running, try to fetch dev id if interface was created by vppsb, e.g. vpp1
         vpp_if_name = tap_to_vpp_if_name(if_name)
         if not vpp_if_name:
-            # don't update cache
+            # If dev-id was not found, but interface exists in Linux and is not controlled by VPP,
+            # it is probably virtual device created by user. Blacklist it to avoid periodical resolutions
+            # of dev-id for this interface thus wasting CPU cycles and flooding log with errors.
+            try:
+                subprocess.check_call(f"sudo ls -l /sys/class/net/ | grep -E '{if_name} -> .*virtual' > /dev/null 2>&1", shell=True)
+                fwglobals.g.cache.blacklist_interfaces.update({if_name: None})
+            except:
+                pass
             return ''
 
         if re.match(r'^loop', vpp_if_name): # loopback interfaces have no dev id (bus id)
@@ -798,6 +851,7 @@ def build_interface_dev_id(linux_dev_name, sys_class_net=None):
                     dev_id = dev_id_to_full(dev_id)
 
                 return dev_id
+        break
 
     return ""
 
@@ -815,6 +869,12 @@ def dev_id_to_linux_if(dev_id):
     # lrwxrwxrwx 1 root root 0 Jul  4 16:21 enp0s9 -> ../../devices/pci0000:00/0000:00:09.0/net/enp0s9
     # lrwxrwxrwx 1 root root 0 Jul  4 16:21 lo -> ../../devices/virtual/net/lo
 
+    # Ignore virtual loopback interfaces - loopback interfaces that user can configure
+    # on flexiManage and that never appear in Linux when VPP does not run.
+    #
+    if is_loopback_interface(dev_id=dev_id):
+        return None
+
     # We get 0000:00:08.01 from management and not 0000:00:08.1, so convert a little bit
     dev_id = dev_id_to_short(dev_id)
     _, addr = dev_id_parse(dev_id)
@@ -827,14 +887,18 @@ def dev_id_to_linux_if(dev_id):
         return None
     return output.rstrip().split('/')[-1]
 
-def dev_id_to_linux_if_name(dev_id):
+def dev_id_to_linux_if_name(dev_id, support_unassigned_dev_id=False):
     """Convert device bus address into Linux interface name.
     If vpp runs, the name of tap interface if fetched, otherwise the device name is used.
 
-    :param dev_id: device bus address.
-
+    :param dev_id:                    device bus address.
+    :param support_unassigned_dev_id: if True and interface is unassigned, skip the VPP query.
+                                        Use it only in case the function can be called for unassigned interfaces.
     :returns: interface name in Linux.
     """
+    if support_unassigned_dev_id and not is_interface_assigned_to_vpp(dev_id):
+        return dev_id_to_linux_if(dev_id)
+
     if not fwglobals.g.router_api.state_is_stopped():
         tap_if_name = dev_id_to_tap(dev_id)
         if tap_if_name:
@@ -861,7 +925,7 @@ def dev_id_is_vmxnet3(dev_id):
     # We get pci:0000:00:08.01 from management and not 0000:00:08.1, so convert a little bit
     dev_id = dev_id_to_short(dev_id)
     addr_type, addr = dev_id_parse(dev_id)
-    if addr_type == 'usb':
+    if addr_type == 'usb' or is_loopback_interface(dev_id=dev_id):
         return False
 
     try:
@@ -982,12 +1046,12 @@ def _build_dev_id_to_vpp_if_name_maps(dev_id, vpp_if_name):
             lte_vpp_if_name = data.split(' ', 1)[0]
             if 'dpdk-tap' in lte_vpp_if_name: #VPP LTE tap name starts with dpdk-tap
                 if lte_dev_id_dict is None:
-                    lte_dev_id_dict = fwlte.get_lte_interfaces_dev_ids()
-                for _, linux_dev_name in lte_dev_id_dict.items():
+                    lte_dev_id_dict = fwlte.get_if_names_by_dev_ids()
+                for _, linux_if_name in lte_dev_id_dict.items():
                     # For LTE tap interfaces, data would have device args as 'iface=tap_wwan0'
-                    lte_dev_args = 'iface=' + generate_linux_interface_short_name("tap", linux_dev_name)
+                    lte_dev_args = 'iface=' + generate_linux_interface_short_name("tap", linux_if_name)
                     if lte_dev_args in data:
-                        lte_dev_bus = build_interface_dev_id(linux_dev_name)
+                        lte_dev_bus = build_interface_dev_id(linux_if_name)
                         fwglobals.g.cache.dev_id_to_vpp_if_name[lte_dev_bus] = lte_vpp_if_name
                         fwglobals.g.cache.vpp_if_name_to_dev_id[lte_vpp_if_name] = lte_dev_bus
 
@@ -1067,6 +1131,13 @@ def pci_bytes_to_str(pci_bytes):
     function = (bytes) & 0x7
     return "%04x:%02x:%02x.%02x" % (domain, bus, slot, function)
 
+def dev_id_to_bvi_sw_if_index(dev_id):
+    bridge_addr = fwutils.is_bridged_interface(dev_id)
+    if not bridge_addr:
+        return None
+
+    return bridge_addr_to_bvi_sw_if_index(bridge_addr)
+
 def dev_id_to_vpp_sw_if_index(dev_id, verbose=True):
     """Convert device bus address into VPP sw_if_index.
 
@@ -1127,24 +1198,30 @@ def vpp_if_name_to_sw_if_index(vpp_if_name):
 
     return None
 
-# 'bridge_addr_to_bvi_interface_tap' function get the addr of the interface in a bridge
-# and return the tap interface of the BVI interface
-def bridge_addr_to_bvi_interface_tap(bridge_addr):
+def bridge_addr_to_bvi_sw_if_index(bridge_addr):
     if not fw_os_utils.vpp_does_run():
         return None
 
     # check if interface indeed in a bridge
-    bd_id = fwtranslate_add_switch.get_bridge_id(bridge_addr)
+    bd_id = get_bridge_id(bridge_addr, 'switch_bridges')
     if not bd_id:
-        fwglobals.log.error('bridge_addr_to_bvi_interface_tap: failed to fetch bridge id for address: %s' % str(bridge_addr))
+        fwglobals.log.error('bridge_addr_to_bvi_tap: failed to fetch bridge id for address: %s' % str(bridge_addr))
         return None
 
     vpp_bridges_det = fwglobals.g.router_api.vpp_api.vpp.call('bridge_domain_dump', bd_id=bd_id)
     if not vpp_bridges_det:
-        fwglobals.log.error('bridge_addr_to_bvi_interface_tap: failed to fetch vpp bridges for bd_id %s' % str(bd_id))
+        fwglobals.log.error('bridge_addr_to_bvi_tap: failed to fetch vpp bridges for bd_id %s' % str(bd_id))
         return None
 
-    bvi_sw_if_index = vpp_bridges_det[0].bvi_sw_if_index
+    return vpp_bridges_det[0].bvi_sw_if_index
+
+def bridge_addr_to_bvi_tap(bridge_addr):
+    """Convert bridge address to the tap interface name.
+
+    :param bridge_addr:        Bridge IP Address
+    :returns: Linux TAP interface name.
+    """
+    bvi_sw_if_index = bridge_addr_to_bvi_sw_if_index(bridge_addr)
     return vpp_sw_if_index_to_tap(bvi_sw_if_index)
 
 # 'dev_id_to_tap' function maps interface referenced by dev_id, e.g '0000:00:08.00'
@@ -1211,23 +1288,30 @@ def unset_dev_id_to_tap(dev_id):
     cache = fwglobals.g.cache.dev_id_to_vpp_tap_name
     del cache[dev_id_full]
 
-def tunnel_to_vpp_if_name(params):
+def tunnel_to_vpp_if_name(tunnel_id):
     """Finds the name of the tunnel loopback interface in vpp.
     We exploit vpp internals to do it in simple way.
 
-    :param params: parameters of tunnel taken from the router configuration database.
-                   It is 'params' field of the 'add-tunnel' request.
+    :param tunnel_id: string with tunnel ID taken from the router configuration database.
+              It is contained in 'add-tunnel' request in {"params": {"tunnel-id": <val>}}.
     :returns: name of the tunnel loopback interface in vpp.
     """
-    vpp_if_name = 'loop%d' % (params['tunnel-id']*2)
-    return vpp_if_name
+    bridge_id = get_bridge_id(object_id=tunnel_id, type='tunnel_bridges')
 
-def peer_tunnel_to_vpp_if_name(params):
+    if bridge_id is not None:
+        vpp_if_name = f'loop{bridge_id}'
+        return vpp_if_name
+
+    # TODO This mean that we have tunnel_bridges DB out of sync. It is a critical issue and need to be fixed if happens.
+    fwglobals.log.error("Unable to determine the name of tunnel loopback interface.")
+    return None
+
+def peer_tunnel_to_vpp_if_name(tunnel_id):
     """Finds the name of the peer tunnel ipip interface in vpp.
     We exploit vpp internals to do it in simple way.
 
-    :param params: parameters of tunnel taken from the router configuration database.
-                   It is 'params' field of the 'add-tunnel' request.
+    :param tunnel_id: string with tunnel ID taken from the router configuration database.
+              It is contained in 'add-tunnel' request in {"params": {"tunnel-id": <val>}}.
     :returns: name of the tunnel loopback interface in vpp.
     """
     # The peer tunnel uses two vpp interfaces - the loopback interface to
@@ -1235,17 +1319,17 @@ def peer_tunnel_to_vpp_if_name(params):
     # The first one has 'loopX' name, the other one - 'ipipX' name, where
     # X is (tunnel-id * 2).
     #
-    vpp_if_name = 'ipip%d' % (params['tunnel-id']*2)
+    vpp_if_name = 'ipip%d' % (tunnel_id*2)
     return vpp_if_name
 
-def tunnel_to_tap(params):
+def tunnel_to_tap(tunnel_id):
     """Retrieves TAP name of the tunnel loopback interface that is exposed to Linux.
 
-    :param params: parameters of tunnel taken from the router configuration database.
-                   It is 'params' field of the 'add-tunnel' request.
+    :param tunnel_id: string with tunnel ID taken from the router configuration database.
+              It is contained in 'add-tunnel' request in {"params": {"tunnel-id": <val>}}.
     :returns: name of the tunnel loopback interface in Linux.
     """
-    vpp_if_name = tunnel_to_vpp_if_name(params)
+    vpp_if_name = tunnel_to_vpp_if_name(tunnel_id)
     return vpp_if_name_to_tap(vpp_if_name)
 
 def vpp_enable_tap_inject():
@@ -1348,7 +1432,7 @@ def vpp_get_tap_mapping():
     taps = taps.splitlines()
 
     for line in taps:
-        tap_info = re.search("([/\w-]+) -> ([\S]+)", line)
+        tap_info = re.search(r"([/\w-]+) -> ([\S]+)", line)
         if tap_info:
             vpp_if_name_dst = tap_info.group(1)
             vpp_if_name_src = tap_info.group(2)
@@ -1429,6 +1513,10 @@ def vpp_tap_connect(linux_tap_if_name):
     fwglobals.log.debug("vppctl " + vppctl_cmd)
     subprocess.check_call("sudo vppctl %s" % vppctl_cmd, shell=True)
 
+def vpp_sw_if_index_to_dev_id(sw_if_index):
+    vpp_if_name = vpp_sw_if_index_to_name(sw_if_index)
+    return vpp_if_name_to_dev_id(vpp_if_name)
+
 def vpp_sw_if_index_to_name(sw_if_index):
     """Convert VPP sw_if_index into VPP interface name.
 
@@ -1467,6 +1555,12 @@ def vpp_sw_if_index_to_tap(sw_if_index):
     #
     _, tap_if_name = vpp_get_tap_info(vpp_sw_if_index=sw_if_index)
     return tap_if_name
+
+def get_interface_linux_carrier_value(if_name):
+    (ok, status_linux) = fwutils.exec(f"cat /sys/class/net/{if_name}/carrier")
+    if not ok:
+        return None
+    return status_linux.strip()
 
 def vpp_get_interface_status(sw_if_index=None, dev_id=None):
     """Get VPP interface state.
@@ -1614,9 +1708,11 @@ def stop_vpp():
     # Restore original netplan files.
     # If no files were restored, run 'netplan apply' to be on safe side
     #
-    restored_files = fwnetplan.restore_linux_netplan_files()
+    restored_files = fwnetplan.restore_linux_netplan_files_created_by_vpp()
     if not restored_files:
         netplan_apply('stop_vpp')
+
+    restore_dhcp_server_config_safe()
 
     call_applications_hook('on_router_is_stopped')
 
@@ -1639,6 +1735,7 @@ def reset_device_config(pppoe=False):
 def reset_agent_cfg():
     if os.path.exists(fwglobals.g.CONN_FAILURE_FILE):
         os.remove(fwglobals.g.CONN_FAILURE_FILE)
+    fwglobals.g.db.delete('agent/pending_replies')
 
 def reset_router_cfg():
     with FwFrr(fwglobals.g.FRR_DB_FILE) as db_frr:
@@ -1653,7 +1750,9 @@ def reset_router_cfg():
         db_policies.clean()
     with FwTrafficIdentifications(fwglobals.g.TRAFFIC_ID_DB_FILE) as traffic_db:
         traffic_db.clean()
-    fwnetplan.restore_linux_netplan_files()
+    fwnetplan.restore_linux_netplan_files_created_by_vpp()
+    # restore also the interfaces modified by edgeUI
+    fwnetplan.restore_linux_netplan_files_created_by_flexiEdgeUI()
     with FwIKEv2() as ike:
         ike.clean()
     with FwApplicationsCfg() as applications_cfg:
@@ -1669,7 +1768,10 @@ def reset_router_cfg():
     frr_clean_files()
     reset_router_api_db_sa_id() # sa_id-s are used in translations of router configuration, so clean them too.
     reset_router_api_db(enforce=True)
-    restore_dhcpd_files()
+
+    with FwDhcpServer() as dhcp_server:
+        dhcp_server.restore_config()
+
     reset_device_config_signature("empty_router_cfg")
 
 def reset_system_cfg(reset_lte_db=True):
@@ -1692,7 +1794,7 @@ def reset_router_api_db(enforce=False):
 
     if not 'sa_id' in fwglobals.g.db['router_api'] or enforce:
         router_api_db['sa_id'] = 0
-    if not 'bridges' in fwglobals.g.db['router_api'] or enforce:
+    if not 'switch_bridges' in fwglobals.g.db['router_api'] or enforce:
         #
         # Bridge domain id in VPP is up to 24 bits (see #define L2_BD_ID_MAX ((1<<24)-1))
         # In addition, we use bridge domain id as id for loopback BVI interface set on this bridge.
@@ -1705,7 +1807,17 @@ def reset_router_api_db(enforce=False):
         # hence step of '2' in the range.
         #
         min_id, max_id = fwglobals.g.LOOPBACK_ID_SWITCHES
-        router_api_db['bridges'] = {
+        router_api_db['switch_bridges'] = {
+            'vacant_ids': list(range(min_id, max_id, 2))
+        }
+    if not 'loopback_interfaces' in fwglobals.g.db['router_api'] or enforce:
+        min_id, max_id = fwglobals.g.LOOPBACK_ID_LOGICAL_INTERFACE
+        router_api_db['loopback_interfaces'] = {
+            'vacant_ids': list(range(min_id, max_id, 1))
+        }
+    if not 'tunnel_bridges' in fwglobals.g.db['router_api'] or enforce:
+        min_id, max_id = fwglobals.g.LOOPBACK_ID_TUNNELS
+        router_api_db['tunnel_bridges'] = {
             'vacant_ids': list(range(min_id, max_id, 2))
         }
     if not 'sw_if_index_to_vpp_if_name' in router_api_db or enforce:
@@ -1726,6 +1838,8 @@ def reset_router_api_db(enforce=False):
         router_api_db['dhcpd'] = {}
     if not 'interfaces' in router_api_db['dhcpd'] or enforce:
         router_api_db['dhcpd']['interfaces'] = {}
+    if not 'assigned_dev_ids' in router_api_db or enforce:
+        router_api_db['assigned_dev_ids'] = []
     fwglobals.g.db['router_api'] = router_api_db
 
 def print_system_config(full=False):
@@ -1783,7 +1897,7 @@ def print_general_database():
             obj = {}
             obj[key] = fwglobals.g.db[key]
             out.append(obj)
-        cfg = json.dumps(out, indent=2, sort_keys=True)
+        cfg = json.dumps(out, indent=2)
         print(cfg)
     except Exception as e:
         fwglobals.log.error(str(e))
@@ -2030,21 +2144,16 @@ def yaml_dump(var):
 #
 def valid_message_string(str):
     """Ensure that string contains only allowed by management characters.
-    To mitigate security risks management limits text that might be received
-    within responses to the management-to-device requests.
-    This function ensure the compliance of string to the management requirements.
+    This function ensures the compliance of string to the management requirements.
 
     :param str:        String.
 
     :returns: 'True' if valid and 'False' otherwise.
     """
-    if len(str) > 200:
-        fwglobals.log.excep("valid_message_string: string is too long")
-        return False
-    # Enable following characters only: [0-9],[a-z],[A-Z],'-','_',' ','.',':',',', etc.
-    tmp_str = re.sub(r'[-_.,:0-9a-zA-Z_" \']', '', str)
+    # Enable the following characters only: [0-9],[a-z],[A-Z],'-','_',' ','.',':',',', etc.
+    tmp_str = re.sub(r'[-_.,:0-9a-zA-Z_=<>\"\{\}\/\'\[\]\(\)\#\*\\ ]', '', str)
     if len(tmp_str) > 0:
-        fwglobals.log.excep("valid_message_string: string has not allowed characters")
+        fwglobals.log.excep(f"valid_message_string: string {str} has not allowed characters {tmp_str}")
         return False
     return True
 
@@ -2238,12 +2347,20 @@ def is_interface_without_dev_id(if_name):
     if if_name == 'lo':
         return True
 
+    if 'Null' in if_name or 'null' in if_name:  # device for black hole route rule
+        return True
+
     # tap interface that created for LTE interface has no dev_id
     if if_name.startswith('tap_'):
         return True
 
     # bridge interface that created for WiFi has no dev_id
     if if_name.startswith('br_'):
+        return True
+
+    # currently we use the t_ prefix for the remote vpn only.
+    # this interface doesn't have dev_id
+    if if_name.startswith('t_'):
         return True
 
     return False
@@ -2281,10 +2398,10 @@ def traffic_control_add_del_mirror_policy(is_add, from_ifc, to_ifc, set_dst_mac=
         raise e
 
 def reset_traffic_control():
-    fwglobals.log.debug('clean Linux traffic control settings')
     lte_interface_names = get_lte_interfaces_names()
     for dev_name in lte_interface_names:
         try:
+            fwglobals.log.debug(f'clean Linux traffic control settings for {dev_name}')
             subprocess.check_call(f'sudo tc -force qdisc del dev {dev_name} ingress handle ffff: 2>/dev/null', shell=True)
         except:
             pass
@@ -2307,120 +2424,6 @@ def remove_linux_bridges():
         return True
     except:
         return True
-
-def backup_dhcpd_files():
-    try:
-        cmd = 'systemctl stop isc-dhcp-server'
-        fwglobals.log.debug(cmd)
-        subprocess.check_call(cmd, shell=True)
-
-        if not os.path.exists(fwglobals.g.DHCPD_CONFIG_FILE_BACKUP):
-            shutil.copyfile(fwglobals.g.DHCPD_CONFIG_FILE, fwglobals.g.DHCPD_CONFIG_FILE_BACKUP)
-            open(fwglobals.g.DHCPD_CONFIG_FILE, 'w').close()
-
-        if not os.path.exists(fwglobals.g.ISC_DHCP_CONFIG_FILE_BACKUP):
-            shutil.copyfile(fwglobals.g.ISC_DHCP_CONFIG_FILE, fwglobals.g.ISC_DHCP_CONFIG_FILE_BACKUP)
-            open(fwglobals.g.ISC_DHCP_CONFIG_FILE, 'w').close()
-
-    except Exception as e:
-        fwglobals.log.error("backup_dhcpd_files: %s" % str(e))
-
-def restore_dhcpd_files():
-    try:
-        if os.path.exists(fwglobals.g.DHCPD_CONFIG_FILE_BACKUP):
-            shutil.copyfile(fwglobals.g.DHCPD_CONFIG_FILE_BACKUP, fwglobals.g.DHCPD_CONFIG_FILE)
-            os.remove(fwglobals.g.DHCPD_CONFIG_FILE_BACKUP)
-
-        if os.path.exists(fwglobals.g.ISC_DHCP_CONFIG_FILE_BACKUP):
-            shutil.copyfile(fwglobals.g.ISC_DHCP_CONFIG_FILE_BACKUP, fwglobals.g.ISC_DHCP_CONFIG_FILE)
-            os.remove(fwglobals.g.ISC_DHCP_CONFIG_FILE_BACKUP)
-
-        cmd = 'systemctl restart isc-dhcp-server'
-        fwglobals.log.debug(cmd)
-        subprocess.check_call(cmd, shell=True)
-
-    except Exception as e:
-        fwglobals.log.error("restore_dhcpd_files: %s" % str(e))
-
-def modify_dhcpd(is_add, params):
-    """Modify /etc/dhcp/dhcpd configuration file.
-
-    :param params:   Parameters from flexiManage.
-
-    :returns: String with sed commands.
-    """
-    dev_id      = params['interface']
-    range_start = params.get('range_start', '')
-    range_end   = params.get('range_end', '')
-    dns         = params.get('dns', {})
-    mac_assign  = params.get('mac_assign', {})
-
-    interfaces = fwglobals.g.router_cfg.get_interfaces(dev_id=dev_id)
-    if not interfaces:
-        return (False, "modify_dhcpd: %s was not found" % (dev_id))
-
-    address = IPNetwork(interfaces[0]['addr'])
-    router = str(address.ip)
-    subnet = str(address.network)
-    netmask = str(address.netmask)
-
-    config_file = fwglobals.g.DHCPD_CONFIG_FILE
-
-    remove_string = 'sudo sed -e "/subnet %s netmask %s {/,/}/d" ' \
-                    '-i %s; ' % (subnet, netmask, config_file)
-
-    range_string = ''
-    if range_start:
-        range_string = 'range %s %s;\n' % (range_start, range_end)
-
-    if dns:
-        dns_string = 'option domain-name-servers'
-        for d in dns[:-1]:
-            dns_string += ' %s,' % d
-        dns_string += ' %s;\n' % dns[-1]
-    else:
-        dns_string = ''
-
-    subnet_string = 'subnet %s netmask %s' % (subnet, netmask)
-    routers_string = 'option routers %s;\n' % (router)
-    dhcp_string = 'echo "' + subnet_string + ' {\n' + range_string + \
-                 routers_string + dns_string + '}"' + ' | sudo tee -a %s;' % config_file
-
-    if is_add == 1:
-        exec_string = remove_string + dhcp_string
-    else:
-        exec_string = remove_string
-
-    for mac in mac_assign:
-        remove_string_2 = 'sudo sed -e "/host %s {/,/}/d" ' \
-                          '-i %s; ' % (mac['host'], config_file)
-
-        host_string = 'host %s {\n' % (mac['host'])
-        ethernet_string = 'hardware ethernet %s;\n' % (mac['mac'])
-        ip_address_string = 'fixed-address %s;\n' % (mac['ipv4'])
-        mac_assign_string = 'echo "' + host_string + ethernet_string + ip_address_string + \
-                            '}"' + ' | sudo tee -a %s;' % config_file
-
-        if is_add == 1:
-            exec_string += remove_string_2 + mac_assign_string
-        else:
-            exec_string += remove_string_2
-
-    try:
-        output = subprocess.check_output(exec_string, shell=True).decode()
-    except Exception as e:
-        return (False, str(e))
-
-    # Update persistent cache with DHCPD interface
-    #
-    router_api_db = fwglobals.g.db['router_api'] # SqlDict can't handle in-memory modifications, so we have to replace whole top level dict
-    if is_add:
-        router_api_db['dhcpd']['interfaces'].update({dev_id: None})
-    elif dev_id in router_api_db['dhcpd']['interfaces']:
-        del router_api_db['dhcpd']['interfaces'][dev_id]
-    fwglobals.g.db['router_api'] = router_api_db
-
-    return True
 
 def vpp_multilink_update_policy_rule(add, links, policy_id, fallback, order,
                                      acl_id=None, priority=None, override_default_route=False,
@@ -2628,6 +2631,17 @@ def tunnel_change_postprocess(remove, vpp_if_name):
 # 'gw' fields if 'dhcp' is 'yes'. Than if the fixed message includes no other
 # modified parameters, it will be ignored by the agent.
 #
+# 3. July-2023 - the 'modify-interface' might change type of interface from
+# WAN to LAN (or via versa). As there are many features that depend on type
+# of interface that should be reconfigured, e.g. multi-link policies, NAT, etc.,
+# it was decided to implement a replacement of 'modify-' request with pair
+# of 'remove-' & 'add-interface' requests to avoid complexity and potential bugs.
+# Note, the built-in replacement of 'modify-X' requests with 'remove-' & 'add-'
+# pair is not good enough, as it implements partial modification: it adds
+# parameters from the existing configuration database to the simulated 'add-'.
+# In future we may redesign the 'modify-X' requests to allow smarter operation,
+# so flexiManage could provide exact instructions how to handle them.
+#
 def fix_received_message(msg):
 
     def _fix_aggregation_format(msg):
@@ -2754,6 +2768,38 @@ def fix_received_message(msg):
 
         return msg
 
+    def _fix_interface_type(msg):
+
+        def _is_lan_wan_type_modified(_request):
+            if _request['message'] == 'modify-interface':
+                new_type = _request['params'].get('type',"").lower()
+                if not new_type:
+                    return False
+                interfaces = fwglobals.g.router_cfg.get_interfaces(dev_id=_request['params']['dev_id'])
+                if not interfaces:
+                    return False
+                old_type = interfaces[0].get('type',"").lower()
+                if (new_type != old_type):
+                    return True
+            return False
+
+        if msg['message'] == 'modify-interface':
+            if _is_lan_wan_type_modified(msg):
+                msg = {
+                        'message': 'aggregated',
+                        'params' : { 'requests': [ msg ] }
+                }
+                # fall through into the next 'if', it will replace the found 'modify-interface'
+        if msg['message'] == 'aggregated':
+            requests = msg['params']['requests']
+            for idx, request in reversed(list(enumerate(requests))):    # reversed() -> optimize a bit requests.insert() below
+                if _is_lan_wan_type_modified(request):
+                    requests[idx]['message'] = 'add-interface'          # 'modify-interface' -> 'add-interface'
+                    remove_interface = {'message': 'remove-interface', 'params': {'dev_id': request['params']['dev_id']}}
+                    requests.insert(idx, remove_interface)
+            return msg
+        return msg
+
     try:
         # !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
         # Order of functions is important, as the first one (_fix_aggregation_format())
@@ -2763,6 +2809,7 @@ def fix_received_message(msg):
         msg = _fix_aggregation_format(msg)
         msg = _fix_dhcp(msg)
         msg = _fix_application(msg)
+        msg = _fix_interface_type(msg)  # 3. July-2023
         return msg
     except Exception as e:
         fwglobals.log.error(f"fix_received_message failed: {str(e)} {traceback.format_exc()}")
@@ -2903,6 +2950,8 @@ def get_interface_link_state(if_name, dev_id, device_type=None):
     if not fwglobals.g.router_api.state_is_started():
         # no need to check for tap if router is not running
         return _return_ethtool_value(if_name)
+    elif device_type == 'loopback':
+        return 'up'
 
     if not is_interface_assigned_to_vpp(dev_id):
         # no need to check for tap if interface is not assigned to vpp
@@ -2911,7 +2960,7 @@ def get_interface_link_state(if_name, dev_id, device_type=None):
     # Check if interface is managed by vpp (vppctl).
     vpp_if_name = tap_to_vpp_if_name(if_name)
     if vpp_if_name:
-        return vpp_get_interface_status(dev_id=dev_id).get('link')
+        return vpp_get_interface_status(dev_id=dev_id).get('link') or ''
 
     return _return_ethtool_value(if_name)
 
@@ -2964,6 +3013,8 @@ def is_non_dpdk_interface(dev_id):
         return True
     if fwlte.is_lte_interface_by_dev_id(dev_id):
         return True
+    if fwpppoe.is_pppoe_interface(dev_id=dev_id):
+        return True
     if fwutils.is_vlan_interface(dev_id=dev_id):
         return True
 
@@ -3002,7 +3053,7 @@ def frr_add_remove_interface_routes_if_needed(is_add, routing, dev_id):
     :returns: (True, None) tuple on success, (False, <error string>) on failure.
     """
     try:
-        if_addr_str = get_interface_address(None, dev_id)
+        if_addr_str = get_interface_address(dev_id=dev_id)
         if not if_addr_str:
             fwglobals.log.warning(f"frr_add_remove_interface_routes_if_needed: no ip found for dev_id {dev_id}")
             return (True, None) # We do not fail add-interface if there is no IP
@@ -3063,9 +3114,10 @@ def frr_add_remove_interface_routes_if_needed(is_add, routing, dev_id):
 
 # A list of allowed outputs from vtysh that should not fail the job
 allowed_vtysh_outputs = [
-    'For this router-id change to take effect, save config and restart ospfd\n'
+    'For this router-id change to take effect, save config and restart ospfd\n',
+    'For this router-id change to take effect, use "clear ip ospf process" command\n'
 ]
-def frr_vtysh_run(commands, restart_frr=False, wait_after=None, on_error_commands=[]):
+def frr_vtysh_run(commands, restart_frr=False, wait_after=None, on_error_commands=[], forgive_errors=False):
     '''Run vtysh command to configure router
 
     :param commands:          array of frr commands
@@ -3101,7 +3153,10 @@ def frr_vtysh_run(commands, restart_frr=False, wait_after=None, on_error_command
             if out in allowed_vtysh_outputs:
                 fwglobals.log.warning(f"frr_vtysh_run: allowed warning received when executed FRR commands. vtysh_cmd={vtysh_cmd} out={out}.. ignore")
             else:
-                raise Exception(f"(vtysh_cmd failed: vtysh_cmd={vtysh_cmd}, out={out}, err={err})")
+                if forgive_errors:
+                    fwglobals.log.error(f"frr_vtysh_run: forgive output error. vtysh_cmd={vtysh_cmd} out={out}")
+                else:
+                    raise Exception(f"(vtysh_cmd failed: vtysh_cmd={vtysh_cmd}, out={out}, err={err})")
 
         if restart_frr:
             os.system('systemctl restart frr')
@@ -3146,6 +3201,14 @@ def frr_clean_files():
     if os.path.exists(fwglobals.g.FRR_ZEBRA_FILE + '.sav'): # frr cache file
         os.remove(fwglobals.g.FRR_ZEBRA_FILE + '.sav')
 
+    if os.path.exists(fwglobals.g.FRR_STATICD_FILE):
+        os.remove(fwglobals.g.FRR_STATICD_FILE)
+    if os.path.exists(fwglobals.g.FRR_STATICD_FILE + '.sav'): # frr cache file
+        os.remove(fwglobals.g.FRR_STATICD_FILE + '.sav')
+
+    with FwFrr(fwglobals.g.FRR_DB_FILE) as db_frr:
+        db_frr.clean()
+
 def frr_setup_config():
     '''Setup the /etc/frr/frr.conf file, initializes it and
     ensures that ospf is switched on in the frr configuration'''
@@ -3188,7 +3251,10 @@ def frr_setup_config():
     frr_commands.extend([
         f"route-map {fwglobals.g.FRR_OSPF_ROUTE_MAP} permit 1",
         f"match ip address {fwglobals.g.FRR_OSPF_ACL}",
-        "router ospf", f"redistribute kernel route-map {fwglobals.g.FRR_OSPF_ROUTE_MAP}"
+        f"route-map {fwglobals.g.FRR_LAN_NAT_ROUTE_MAP} permit 1",
+        f"match ip address {fwglobals.g.FRR_LAN_NAT_ROUTE_ACL}",
+        "router ospf", f"redistribute kernel route-map {fwglobals.g.FRR_OSPF_ROUTE_MAP}",
+        f"redistribute static route-map {fwglobals.g.FRR_LAN_NAT_ROUTE_MAP}"
     ])
     frr_vtysh_run(frr_commands)
 
@@ -3323,21 +3389,32 @@ def check_root_access():
     return False
 
 def disable_ipv6():
-    """ disable default and all ipv6
-    """
-    sys_cmd = 'sysctl -w net.ipv6.conf.all.disable_ipv6=1 > /dev/null'
-    rc = os.system(sys_cmd)
-    if rc:
-        fwglobals.log.error("Disable IPv6 all command failed : %s" % (sys_cmd))
-    else:
-        fwglobals.log.debug("Disable IPv6 all command successfully executed: %s" % (sys_cmd))
 
-    sys_cmd = 'sysctl -w net.ipv6.conf.default.disable_ipv6=1 > /dev/null'
-    rc = os.system(sys_cmd)
-    if rc:
-        fwglobals.log.error("Disable IPv6 default command failed : %s" % (sys_cmd))
+    # Firstly check if the setting is already set to avoid unneeded calls and log prints
+    # Ensure the "sysctl -a" command does not bring even single interface with disable_ipv6=0:
+    # The output can be:
+    #   net.ipv6.conf.all.disable_ipv6 = 1
+    #   net.ipv6.conf.default.disable_ipv6 = 1
+    #   net.ipv6.conf.enp0s10.disable_ipv6 = 0
+    #   net.ipv6.conf.enp0s3.disable_ipv6 = 0
+    #   net.ipv6.conf.enp0s8.disable_ipv6 = 0
+    #   net.ipv6.conf.enp0s9.disable_ipv6 = 1
+    #   net.ipv6.conf.lo.disable_ipv6 = 1
+    #
+    ret = os.system('sysctl -a | grep -E "net.ipv6.conf.*disable_ipv6.*=.*0" > /dev/null 2>&1')
+    if ret != 0:
+        return  # "disable_ipv6 = 0" not found - return
+
+    # Ensure that the 'all' and the 'default' are disabled, then load the changes.
+    #
+    ret_disable_all     = os.system('sysctl -wq net.ipv6.conf.all.disable_ipv6=1')
+    ret_disable_default = os.system('sysctl -wq net.ipv6.conf.default.disable_ipv6=1')
+
+    if ret_disable_all or ret_disable_default:
+        fwglobals.log.error(f"Failed to disable IPv6: all={ret_disable_all} default={ret_disable_default} apply={ret_apply}")
     else:
-        fwglobals.log.debug("Disable IPv6 default command successfully executed: %s" % (sys_cmd))
+        fwglobals.log.debug("IPv6 was disabled")
+
 
 def set_default_linux_reverse_path_filter(rpf_value):
 
@@ -3380,6 +3457,28 @@ def set_linux_socket_max_receive_buffer_size(value = 1024000):
     else:
         fwglobals.log.debug("Set maximum socket receive buffer size command successfully executed: %s" % (sys_cmd))
 
+def set_linux_arp_table_size(gc_thresh1=1024):
+    """Increase ARP table size from the default {128,512,1024} to solve the problem
+    of the failed DNS resolution in scale test with more than 2000 tunnels:
+        root@ubuntu-16gb-hel1-1:~# nslookup google.com
+        socket.c:1731: internal_send: 127.0.0.53#53: Invalid argument
+        socket.c:1731: internal_send: 127.0.0.53#53: Invalid argument
+        socket.c:1731: internal_send: 127.0.0.53#53: Invalid argument
+    At some point the systemd-resolved stub DNS server just stops to receive any DNS requests.
+    It was found that the problem is with exhauset ARP table.
+    """
+    sys_cmds = [
+        f"sysctl -wq net.ipv4.neigh.default.gc_thresh1={gc_thresh1}",
+        f"sysctl -wq net.ipv4.neigh.default.gc_thresh2={gc_thresh1*4}",
+        f"sysctl -wq net.ipv4.neigh.default.gc_thresh3={gc_thresh1*8}",
+    ]
+    for cmd in sys_cmds:
+        rc = os.system(cmd)
+        if rc:
+            fwglobals.log.error(f"{cmd}: failed: {rc}")
+        else:
+            fwglobals.log.debug(f"{cmd}: succeeded")
+
 def remove_linux_default_route(dev):
     """ Invokes 'ip route del' command to remove default route.
     """
@@ -3394,7 +3493,7 @@ def remove_linux_default_route(dev):
         fwglobals.log.error(str(e))
         return (False, str(e))
 
-def get_reconfig_hash():
+def get_reconfig_hash(prev_hash_val=None):
     """ This function creates a string that holds all the information added to the reconfig
     data, and then create a hash string from it.
 
@@ -3437,7 +3536,8 @@ def get_reconfig_hash():
         res += 'link:'  + link + ','
 
     hash = hashlib.md5(res.encode()).hexdigest()
-    fwglobals.log.debug("get_reconfig_hash: %s: %s" % (hash, res))
+    if hash != prev_hash_val:  # log only if changed or if prev_hash_val was not provided
+        fwglobals.log.debug("get_reconfig_hash: %s: %s" % (hash, res))
     return hash
 
 def vpp_wan_tap_inject_configure(dev_id, remove):
@@ -3479,34 +3579,69 @@ def get_min_metric_device(skip_dev_id):
 
     return (metric_min_dev_id, metric_min)
 
-def fwdump(filename=None, path=None, clean_log=False):
+def fwdump(filename=None, path=None, clean_log=False, normal_dump=True, full_dump=False):
     '''This function invokes 'fwdump' utility while ensuring no DoS on disk space.
 
     :param filename:  the name of the final file where to dump will be tar.gz-ed
+    :param path     : the folder where to put the resulting 'filename'.
     :param clean_log: if True, agent log files will be cleaned
+    :param normal_dump: if True, the commonly used info only will be dumped
+    :param full_dump:   if True, all available info will be dumpled,
+                        including coredump-s and all available logs.
+
+    :returns: generated dump file name
     '''
-    try:
-        cmd = 'fwdump'
-        if filename:
-            cmd += ' --zip_file ' + filename
-        if not path:
-            path = fwglobals.g.DUMP_FOLDER
-        cmd += ' --dest_folder ' + path
+    def _fwdump(filename=None, path=None, full_dump=False):
+        try:
+            cmd = 'fwdump --full' if full_dump else 'fwdump'
+            if filename:
+                cmd += ' --name ' + filename
+            if not path:
+                path = fwglobals.g.DUMP_FOLDER
+            cmd += ' --dest_folder ' + path
 
-        # Ensure no more than last 5 dumps are saved to avoid disk out of space
-        #
-        files = glob.glob("%s/*.tar.gz" % path)
-        if len(files) > 5:
-            files.sort()
-            os.remove(files[0])
+            # Ensure no more than last 3 regular dumps or 3 last full dumps in order not to shock the disk
+            #
+            dump_files, full_dump_files = [], []
+            for f in glob.glob(f"{path}/*.tar.gz"):
+                if "_full_" in os.path.basename(f):
+                    full_dump_files.append(f)
+                else:
+                    dump_files.append(f)
+            files = full_dump_files if full_dump else dump_files
+            files.sort()                # Timestamp incorporated into fwdump filename should grow alphabetically
+            while len(files) > 4:       # 'while' is needed to clean dumps created by earlier versions that used larger limit
+                os.remove(files.pop(0))
 
-        subprocess.check_call(cmd + ' > /dev/null 2>&1', shell=True)
+            result = subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            result.check_returncode()
+            if result.returncode != 0:
+                raise subprocess.CalledProcessError(result.returncode, result.args, result.stdout, result.stderr)
 
-        if clean_log:
-            os.system("echo '' > %s" % fwglobals.g.ROUTER_LOG_FILE)
-            os.system("echo '' > %s" % fwglobals.g.APPLICATION_IDS_LOG_FILE)
-    except Exception as e:
-        fwglobals.log.error("failed to dump: %s" % (str(e)))
+            # Isolate name of the created dump file out of the 'fwdump' print onto screen.
+            # To ensure no change in format of the "fwdump" print we validate it by checking
+            # If the file with retrieved filename exists.
+            # The expected format of 'fwdump' STDOUT is:
+            #     root@ubuntu2004 ~# fwdump --full --name mycooldump --dest_folder /var/log/flexiwan/fwdump
+            #     fwdump>> done: /var/log/flexiwan/fwdump/mycooldump_ubuntu2004.localdomain_full_20231007_172145.tar.gz
+            filename = result.stdout.decode().strip().split(" ")[2]
+            if not os.path.exists(filename):
+                raise Exception(f"{filename} not found on disk (STDOUT of 'fwdump': {result.stdout.decode().strip()}")
+            return filename
+
+        except Exception as e:
+            fwglobals.log.error("failed to dump: %s" % (str(e)))
+
+    dump_filename = None
+    if (normal_dump):
+        dump_filename = _fwdump(filename=filename, path=path, full_dump=False)
+    if (full_dump):
+        dump_filename = _fwdump(filename=filename, path=path, full_dump=True)
+    if clean_log:
+        os.system("echo '' > %s" % fwglobals.g.ROUTER_LOG_FILE)
+        os.system("echo '' > %s" % fwglobals.g.APPLICATION_IDS_LOG_FILE)
+    return dump_filename
+
 
 def linux_check_gateway_exist(gw):
     interfaces = psutil.net_if_addrs()
@@ -3523,7 +3658,7 @@ def linux_check_gateway_exist(gw):
                     return True
     return False
 
-def exec(cmd, timeout=60):
+def exec(cmd, timeout=60, logger=None):
     """Runs bash command and return result in format suitable for
     fwcfg_request_handler (see _parse_result() function for details).
 
@@ -3531,18 +3666,20 @@ def exec(cmd, timeout=60):
 
     :returns: tuple of (<boolean success>, <output/error string>)
     """
-    success = False
     try:
         p = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
         (out, err) = p.communicate(timeout=timeout)
-        if p.returncode != 0:
-            return (False, err)
-        return (True, out)
+        ok = bool(p.returncode == 0)
+        if ok:
+            err = out
     except subprocess.TimeoutExpired:
         p.kill()
-        return (False, f"timeout ({timeout} seconds) on waiting for command to return")
+        ok, err = False, f"timeout ({timeout} seconds) on waiting for command to return"
     except Exception as err:
-        return (False, str(err))
+        ok, err = False, str(err)
+    if logger:
+        logger.debug(f"{cmd}: {ok}: {err}")
+    return (ok, err)
 
 def exec_with_timeout(cmd, timeout=60):
     """Run bash command with timeout option
@@ -3565,6 +3702,29 @@ def exec_with_timeout(cmd, timeout=60):
     state['returncode'] = state['proc'].returncode
 
     return {'output':state['output'], 'error':state['error'], 'returncode':state['returncode']}
+
+def get_file(file_path, offset=0, size=1024*1024):
+    """Get and return file part from disk
+
+    :param file_path:   Full file path to receive
+    :param offset:      Offset of the file
+    :param size:        Size of part to get
+
+    :returns: File part encoded in base64, number of bytes read full file size
+    """
+    result = {'data':'', 'file_size':0, 'error':''}
+    try:
+        result['file_size'] = os.path.getsize(file_path)
+        with open(file_path, 'rb') as fd:
+            fd.seek(offset)
+            chunk = fd.read(size)
+        result['data'] = base64.b64encode(chunk).decode("utf-8")
+    except Exception as err:
+        result['error'] = f'Error getting file {file_path}, error: {err}'
+        fwglobals.log.error(result['error'])
+
+    return result
+
 
 def get_template_data_by_hw(template_fname):
     system_info = subprocess.check_output('lshw -c system', shell=True).decode().strip()
@@ -3631,7 +3791,7 @@ def replace_file_variables(template_fname, replace_fname):
                 }
             }
         ]
-    
+
     The function loops on the requests and replaces the variables.
     There are two types of variables. template and specific field.
     If we want to use all the data for a given interface (addr, gateway, dev_id etc.), we can use __INTERFACE_1__ only.
@@ -3688,28 +3848,6 @@ def replace_file_variables(template_fname, replace_fname):
 
     return requests
 
-def is_need_to_reload_lte_drivers():
-    # 2c7c:0125 is the vendor Id and product Id of quectel EC25 card.
-    ec25_card_exists = os.popen('lsusb | grep 2c7c:0125').read()
-    if not ec25_card_exists:
-        return False
-
-    # check if driver is associated with the modem. (see the problematic output "Driver=").
-    # venko@PCENGINE2:~$ lsusb -t
-    # /:  Bus 02.Port 1: Dev 1, Class=root_hub, Driver=ehci-pci/2p, 480M
-    #     |__ Port 1: Dev 2, If 0, Class=Hub, Driver=hub/4p, 480M
-    #         |__ Port 3: Dev 3, If 0, Class=Vendor Specific Class, Driver=option, 480M
-    #         |__ Port 3: Dev 3, If 1, Class=Vendor Specific Class, Driver=option, 480M
-    #         |__ Port 3: Dev 3, If 2, Class=Vendor Specific Class, Driver=option, 480M
-    #         |__ Port 3: Dev 3, If 3, Class=Vendor Specific Class, Driver=option, 480M
-    #         |__ Port 3: Dev 3, If 4, Class=Communications, Driver=, 480M
-    #         |__ Port 3: Dev 3, If 5, Class=CDC Data, Driver=option, 480M
-    cmd = 'lsusb -t | grep "Class=Communications" | awk -F "Driver=" {\'print $2\'} | awk -F "," {\'print $1\'}'
-    driver = os.popen(cmd).read().strip()
-    if not driver:
-        return True
-    return False
-
 def send_udp_packet(src_ip, src_port, dst_ip, dst_port, dev_name, msg):
     """
     This function sends a UDP packet with provided source/destination parameters and payload.
@@ -3745,12 +3883,11 @@ def send_udp_packet(src_ip, src_port, dst_ip, dst_port, dev_name, msg):
 
     s.close()
 
-def map_keys_to_acl_ids(acl_ids, arg):
+def map_keys_to_acl_ids(keys, cmd_cache):
     # arg carries command cache
-    keys = acl_ids['keys']
     out_keys = []
     for key in keys:
-        out_keys.append(arg[key])
+        out_keys.append(cmd_cache[key])
     return out_keys
 
 
@@ -3789,7 +3926,7 @@ def set_ip_on_bridge_bvi_interface(bridge_addr, dev_id, is_add):
     :returns: (True, None) tuple on success, (False, <error string>) on failure.
     """
     try:
-        tap = bridge_addr_to_bvi_interface_tap(bridge_addr)
+        tap = bridge_addr_to_bvi_tap(bridge_addr)
         if not tap:
             return (False, 'tap is not found for bvi interface')
 
@@ -3890,7 +4027,8 @@ def dict_deep_update(dst, src):
     for key, value in src.items():
         if isinstance(value, dict):
             if not key in dst:
-                dst[key] = {}
+                dst[key] = copy.deepcopy(value)
+                return
             dict_deep_update(dst[key], value)
         else:
             dst[key] = value
@@ -3919,6 +4057,16 @@ def os_system(cmd, log_prefix="", log=True, print_error=True, raise_exception_on
             raise Exception(error)
 
     return (not bool(rc), error)
+
+def os_remove_files(glob_pattern, raise_exception_on_error=False):
+    failed = {}
+    for filepath in glob.glob(glob_pattern):
+        try:
+            os.remove(filepath)
+        except Exception as e:
+            failed.update({filepath: str(e)})
+    if failed and raise_exception_on_error:
+        raise Exception(str(failed))
 
 def detect_gcp_vm():
     '''Detect if the machine is a VM of Google Cloud Platform.
@@ -3974,7 +4122,8 @@ def shutdown_activate_bgp_peer_if_exists(neighbor_ip, shutdown):
         if not exists:
             return (True, None)
 
-        vtysh_cmd = ['router bgp']
+        local_asn = bgp_config.get('localAsn')
+        vtysh_cmd = [f'router bgp {local_asn}']
         if shutdown:
             vtysh_cmd.append(f'neighbor {neighbor_ip} shutdown')
         else:
@@ -3995,6 +4144,29 @@ def exec_with_retrials(cmd, retrials = 30, expected_to_fail=False):
                 return True
         time.sleep(1)
     return False
+
+def call_func_with_retrials(func, kargs=[], kwargs={}, check_func=None, check_kargs=[], check_kwargs={}, retrials=30):
+    '''Calls the python function, and if the function fails, retries the call.
+    The retrials are repeated every 1 second until either function succeeds or
+    'retrials' limit is reached.
+        Function is considered to be failed if:
+    1. The 'check_func' was provided and it returned value that was evaluated to False
+    2. The 'check_func' was not provided and 'func' returned value evaluated to False
+    '''
+    ret = None
+    for _ in range(retrials):
+        try:
+            ret = func(*kargs, **kwargs)
+            if check_func:
+                ret_check = check_func(*check_kargs, **check_kwargs)
+                if ret_check:
+                    break
+            elif ret:
+                break
+        except Exception as e:
+            raise e
+        time.sleep(1)
+    return ret
 
 def exec_to_file(cmd, file_name):
     with open(file_name, 'w') as f:
@@ -4080,13 +4252,39 @@ def get_vxlan_port():
         return fwglobals.g.default_vxlan_port
     return int(vxlan_config.get('port', fwglobals.g.default_vxlan_port))
 
+def get_remote_vpn_port():
+    """Utility function to return the currently configured port for remote vpn application
+
+    :return: Listening port used by remote vpn application
+    :rtype: Integer
+    """
+    remote_vpn_port = None
+    with FwApplicationsCfg() as app_cfg:
+        remote_vpn_port = app_cfg.get_application_config_param('com.flexiwan.remotevpn', 'port')
+        if remote_vpn_port:
+            remote_vpn_port = int(remote_vpn_port)
+    return remote_vpn_port
+
+def get_wan_tunnel_ports():
+    """Utility function to return all the wan ports used by tunneling features like
+    VxLAN and remote VPN
+
+    :return: Tunneling ports in use
+    :rtype: Array of integers
+    """
+    ports = [get_vxlan_port()]
+    remote_vpn_port = get_remote_vpn_port()
+    if remote_vpn_port:
+        ports.append(remote_vpn_port)
+    return ports
+
 def get_version(version_str):
     source_version = version_str.split('-')[0].split('.')
     return (int(source_version[0]), int(source_version[1]))
 
 def version_less_than(source_version_str, target_version_str):
     source_major_version, source_minor_version = get_version(source_version_str)
-    target_major_version, target_minor_version = get_version(target_version_str) 
+    target_major_version, target_minor_version = get_version(target_version_str)
     return source_major_version < target_major_version or \
         (source_major_version == target_major_version and source_minor_version < target_minor_version)
 
@@ -4101,6 +4299,71 @@ class FwJsonEncoder(json.JSONEncoder):
         except:
             serialized = o.__dict__  # As a last resort, assume complex object
         return serialized
+
+class FwJsonEncoderFwObject(json.JSONEncoder):
+    '''Customization of the JSON encoder that is able to serialize objects that
+    are inherited from the FwObject and/or include enum-s, e.g. _RecoverNetplan.
+    It strips out real values of some heavy to serialize objects, which are not
+    needed for our logic, replacing them with "null". Than, the FwJsonDecoderFwObject
+    that should be used to decode output of FwJsonEncoderFwObject, will ignore
+    these fields.
+    This encoder should be used within json.dump/json.dumps calls.
+    '''
+    def default(self, o):
+        if o.__class__.__module__ == 'fwlog':  # Filter out too common FwObject attributes
+            return None
+        elif str(o.__class__).startswith('<enum '):
+            return f"enum.{str(o)}"
+        serialized = o.__dict__
+        return serialized
+
+class FwJsonDecoderFwObject(json.JSONDecoder):
+    '''Customization of the JSON decoder that works in conjunction with
+    FwJsonEncoderFwObject encoder - it strips out values, marked by the latest
+    as out of our interest. The mark is done by assigning "null" value.
+    This deecoder should be used within json.load/json.loads calls.
+    '''
+    def decode(self, s):
+        _dict = super().decode(s)
+
+        from fwrecover_connection import FwRecoveryState
+        keys_to_strip = []
+        for key, val in _dict.items():
+            if val is None:                 # remove element stripped out by FwJsonEncoderFwObject
+                keys_to_strip.append(key)
+            elif type(val) == list and None in val:
+                keys_to_strip.append(key)   # remove list if it has element stripped out by FwJsonEncoderFwObject
+            elif type(val) == str and val.startswith('enum.'):
+                parsed = val.split('.')     # 'enum.FwRecoveryState.IDLE' -> ['enum','FwRecoveryState','IDLE']
+                if parsed[1] == 'FwRecoveryState':
+                    val = FwRecoveryState[parsed[2]]
+                _dict[key] = val
+        for key in keys_to_strip:
+            del _dict[key]
+        return _dict
+
+def deserialize(obj, obj_str):
+    '''Deserializes object from string. String should be formatted by json.dumps().
+    The attributes that present in string and that exist in the object, are overrode.
+    The attributes that do not present in string and that exist in the object, are not removed from the object.
+    The attributes that present in string and do not exist in the object causes exception.
+    '''
+    loaded = json.loads(obj_str, cls=FwJsonDecoderFwObject)
+    for key, val in loaded.items():
+        if not hasattr(obj, key):
+            raise KeyError(f'_restore: illegal attribute "{key}: {val}"')
+        setattr(obj, key, val)
+
+def is_loopback_interface(dev_id=None, if_name=None):
+    '''Check if dev_id/if_name stands for Edge Loopback interface.
+    '''
+    if dev_id:
+        return dev_id.startswith('loopback:')
+    elif if_name:
+        if_id = if_name.replace('loop', '')
+        if if_id.isdigit():
+            return int(if_id) in fwglobals.g.LOOPBACK_ID_LOGICAL_INTERFACE
+    return False
 
 def is_vlan_interface(dev_id=None, if_name=None):
     '''Check if dev_id/if_name stands for VLAN interface.
@@ -4143,6 +4406,50 @@ def dev_id_get_parent (dev_id):
         parent_dev_id = dev_id
     return parent_dev_id
 
+def build_loopback_mac_address(sw_if_index):
+    mac = "de:ad:00:00:%0.4x" % sw_if_index
+    mac = mac[:-2] + ':' + mac[-2:]
+    return mac_str_to_bytes(mac)
+
+def vpp_vrrp_restart(vr_id, dev_id):
+    sw_if_index = dev_id_to_vpp_sw_if_index(dev_id)
+    fwglobals.g.router_api.vpp_api.vpp.call(
+        'vrrp_vr_start_stop',
+        is_start=0,
+        vr_id=vr_id,
+        sw_if_index=sw_if_index
+    )
+    fwglobals.g.router_api.vpp_api.vpp.call(
+        'vrrp_vr_start_stop',
+        is_start=1,
+        vr_id=vr_id,
+        sw_if_index=sw_if_index
+    )
+
+def vpp_vrrp_add_del_track_interfaces(track_interfaces, is_add, vr_id, sw_if_index, track_ifc_priority, mandatory_only):
+    interfaces = []
+    for track_interface in track_interfaces:
+        is_mandatory = track_interface.get('isMandatory', True)
+        if mandatory_only and not is_mandatory:
+            continue
+
+        track_ifc_dev_id = track_interface.get('devId')
+        track_sw_if_index = dev_id_to_vpp_sw_if_index(track_ifc_dev_id)
+        interfaces.append({ 'sw_if_index': track_sw_if_index, 'priority': track_ifc_priority })
+
+    if not interfaces:
+        return (True, None)
+
+    fwglobals.log.debug(f"{'Adding' if is_add else 'Removing'} VRRP tracked interfaces from VPP. interfaces={str(interfaces)}")
+    fwglobals.g.router_api.vpp_api.vpp.call(
+        'vrrp_vr_track_if_add_del',
+        is_add=is_add,
+        vr_id=vr_id,
+        n_ifs=len(interfaces),
+        ifs=interfaces,
+        sw_if_index=sw_if_index
+    )
+
 class DYNAMIC_INTERVAL():
     def __init__(self, value, max_value_on_failure):
         self.default  = value
@@ -4159,35 +4466,165 @@ class DYNAMIC_INTERVAL():
             self.current  = self.default
             self.failures = 0
 
-def normalize_for_json_dumps(input_value):
-    """Modifies the input dictionary, list or other basic python type to have
-    only these values that are eatable by the json.dumps:
-        - replaces bytearrays with strings
+def release_bridge_id(object_id, type):
+    router_api_db = fwglobals.g.db['router_api']
+    bridges_db = router_api_db[type]
+
+    bridge_id = get_bridge_id(object_id, type)
+    if not bridge_id:
+        return (True, None)
+    del bridges_db[object_id]
+    bridges_db['vacant_ids'].append(bridge_id)
+    bridges_db['vacant_ids'].sort()
+
+    # SqlDict can't handle in-memory modifications, so we have to replace whole top level dict
+    fwglobals.g.db['router_api'] = router_api_db
+
+def get_bridge_id(object_id, type):
+    router_api_db = fwglobals.g.db['router_api']
+    bridges_db = router_api_db[type]
+    return bridges_db.get(object_id)
+
+def allocate_bridge_id(object_id, type, result_cache=None):
+    """Get bridge identifier.
+
+    :returns: A bridge identifier.
     """
-    normilized = False
+    router_api_db = fwglobals.g.db['router_api']
+    bridges_db = router_api_db[type]
 
-    def _normalize_for_json_dumps(input):
-        """Recursive function for dict deep search and replace bytearray.
-        """
-        nonlocal normilized
-        if type(input) == dict:
-            for key, val in input.items():
-                input[key] = _normalize_for_json_dumps(val)
-            return input
-        elif type(input) == list:
-            return [_normalize_for_json_dumps(value) for value in input]
-        elif isinstance(input, (bytes, bytearray)):
-            normilized = True
-            return str(input)
+    # Check if bridge id already created for this address
+    bridge_id = get_bridge_id(object_id, type)
+
+    # Allocate new id
+    if not bridge_id:
+        if bridges_db['vacant_ids']:
+            bridge_id = bridges_db['vacant_ids'].pop(0)
         else:
-            return input
+            raise Exception(f'Failed to allocate bridge id. vacant_ids is empty')
 
-    try:
-        new = copy.deepcopy(input_value) # avoid in-place modification of original
-        new = _normalize_for_json_dumps(new)
-    except Exception as e:
-        input_value_str = json.dumps(input_value, indent=2, sort_keys=True, cls=fwutils.FwJsonEncoder)
-        fwglobals.log.excep(f'normalize_for_json_dumps: {str(e)}: {input_value_str}')
-        return input_value
+    # SqlDict can't handle in-memory modifications, so we have to replace whole top level dict
+    router_api_db[type][object_id] = bridge_id
+    fwglobals.g.db['router_api'] = router_api_db
 
-    return new if normilized else input_value
+    # Store 'bridge_id' in cache if provided by caller.
+    #
+    if result_cache and result_cache['result_attr'] == 'bridge_id':
+        result_cache['cache']['bridge_id_0'] = bridge_id
+        result_cache['cache']['bridge_id_1'] = bridge_id+1
+
+    return bridge_id
+
+def release_loopback_id(object_id):
+    router_api_db = fwglobals.g.db['router_api']
+    loopbacks_db = router_api_db['loopback_interfaces']
+
+    loopback_id = get_loopback_id(object_id)
+    if not loopback_id:
+        return (True, None)
+    del loopbacks_db[object_id]
+    loopbacks_db['vacant_ids'].append(loopback_id)
+    loopbacks_db['vacant_ids'].sort()
+
+    # SqlDict can't handle in-memory modifications, so we have to replace whole top level dict
+    fwglobals.g.db['router_api'] = router_api_db
+
+def get_loopback_id(object_id):
+    router_api_db = fwglobals.g.db['router_api']
+    loopbacks_db = router_api_db['loopback_interfaces']
+    return loopbacks_db.get(object_id)
+
+def allocate_loopback_id(object_id, result_cache):
+    """Get a loopback identifier.
+
+    :returns: A loopback identifier.
+    """
+    router_api_db = fwglobals.g.db['router_api']
+    loopbacks_db = router_api_db['loopback_interfaces']
+
+    # Check if loopback id already created for this address
+    loopback_id = get_loopback_id(object_id)
+
+    # Allocate a new id
+    if not loopback_id:
+        if loopbacks_db['vacant_ids']:
+            loopback_id = loopbacks_db['vacant_ids'].pop(0)
+        else:
+            raise Exception(f'Failed to allocate loopback_id, vacant_ids is empty')
+
+    # SqlDict can't handle in-memory modifications, so we have to replace whole top level dict
+    router_api_db['loopback_interfaces'][object_id] = loopback_id
+    fwglobals.g.db['router_api'] = router_api_db
+
+    vpp_if_name = f'loop{loopback_id}'
+    fwglobals.g.cache.dev_id_to_vpp_if_name[object_id] = vpp_if_name
+    fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_if_name] = object_id
+
+    # Store 'loopback_id' in cache if provided by caller
+    #
+    if result_cache and result_cache['result_attr'] == 'loopback_id':
+        result_cache['cache']['loopback_id'] = loopback_id
+
+    return loopback_id
+
+def get_kernel_interfaces():
+    '''Retrieves device names and PCI-s from kernel.
+    Returns dictionary that maps PCI addresses into device names.
+    '''
+    devices = {}
+    out = subprocess.check_output("ls -l /sys/class/net/*/device", shell=True).decode().strip()
+    # lrwxrwxrwx 1 root root 0 Feb 24 19:21 /sys/class/net/enp0s10/device -> ../../../0000:00:0a.0
+    for dev_line in out.split('\n'):
+        m = re.match(r'.*/sys/class/net/(.*).device -> .*/([.:0-9a-f]+)$', dev_line)
+        if m:
+            devices.update(
+                {f"pci:{fwutils.dev_id_to_full(m.group(2))}": m.group(1)})
+    return devices
+
+def get_backtrace(thread_id, substr=""):
+    '''Dumps current backtrace of the thread with 'thread_id' value of 'thread.ident' property,
+    while adding name and value of all arguments of dumped functions.
+    The output format is pretty similar to the format of output of traceback.format_stack().
+    The only difference is in stack function arguments - the latest does not print them.
+
+    :param thread_id: thread.ident property of the thread, backtrace for which should be taken
+    :param substr:    substring to be find in backtrace frames. This function serializes dumped
+                      frames into strings. These strings are searched for the 'substr'.
+
+    :returns: tuple of 1. Thread backtrace in form of list of strings,
+                       2. True if 'substr' was provided and was found in one of these strings.
+    '''
+    bt, pattern_found = [], False
+    thread_frame = sys._current_frames().get(thread_id)
+    while thread_frame:
+
+        code, lineno        = thread_frame.f_code, thread_frame.f_lineno
+        filename, function  = code.co_filename, code.co_name
+        line_at_lineno      = linecache.getline(filename, lineno).strip()
+
+        # Skip not interesting lines:
+        #   "/usr/lib/python3.8/threading.py:932, in _bootstrap_inner(self=<FwThread(FwThread PPPOE Client, started 140263406159616)>): self.run()",
+        #   "/usr/lib/python3.8/threading.py:890, in _bootstrap(self=<FwThread(FwThread PPPOE Client, started 140263406159616)>): self._bootstrap_inner()",
+        #   "/root/.vscode-server/extensions/ms-python.debugpy-2024.6.0-linux-x64/bundled/libs/debugpy/_vendored/pydevd/_pydev_bundle/pydev_monkey.py:1118, in __call__(self=<_pydev_bundle.pydev_monkey._New..."
+        #
+        if "_bootstrap" in function or "__call__" in function:
+            thread_frame = thread_frame.f_back
+            continue
+
+        # Skip argument retrival for not flexiwan files, they can be huge:
+        #   "/usr/lib/python3/dist-packages/yaml/__init__.py:290, in dump(data={'api': 'acl_add_replace', 'args': {'acl_index': 4294967295, 'count': 229, 'r': [{'is_permit': 1, 'is_ipv6': ..."
+        arg_hash = ""
+        if os.path.dirname(filename).startswith(fwutils_dir):
+            args, _, _, values  = inspect.getargvalues(thread_frame)
+            if args:
+                arg_hash = sum([hash(repr(values[arg])) for arg in args])
+
+        thread_frame_str = rf"{filename}:{lineno}, in {function}(arg_hash={arg_hash}): {line_at_lineno}"
+        bt.append(thread_frame_str)
+
+        if substr and not pattern_found:
+            pattern_found = substr in thread_frame_str
+
+        thread_frame = thread_frame.f_back
+
+    return bt, pattern_found

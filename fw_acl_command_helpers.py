@@ -29,15 +29,17 @@ import fwglobals
 import fwutils
 
 
-def add_acl_rule(acl_id, source, destination, permit, service_class, importance,
-                 is_ingress, add_last_deny_ace):
+def add_acl_rule(acl_id, source, destination, permit, is_ingress,
+                 add_last_deny_ace, acl_user_attr=None):
     """ Function that encapsulates call to generation of ACL command and its params
 
     :param id: String identifier representing the ACL
-    :param source: json/dict message repersenting the source
-    :param destination: json/dict message repersenting the destination
-    :param action: json/dict message repersenting the action
+    :param source: json/dict message representing the source
+    :param destination: json/dict message representing the destination
+    :param action: json/dict message representing the action
     :param is_ingress: Boolean representing is ingress or not
+    :param add_last_deny_ace: Flag to indicate if a last deny rule to be auto added
+    :param acl_user_attr: User attributes to be attached to this rule
     :return: Dict representing the command. None can be returned if the given
              traffic tags based match does not have a valid match in the app/traffic ID DB
     """
@@ -70,7 +72,7 @@ def add_acl_rule(acl_id, source, destination, permit, service_class, importance,
         return ip_with_prefix, port_from, port_to, protocols_map if protocols_map else None
 
 
-    def build_vpp_acl_params(source_match, dest_match, permit, service_class, importance, is_ingress):
+    def build_vpp_acl_params(source_match, dest_match, permit,  is_ingress, acl_user_attr):
 
         rules = []
         src_ip_with_prefix, src_port_from, src_port_to, src_proto =\
@@ -109,8 +111,7 @@ def add_acl_rule(acl_id, source, destination, permit, service_class, importance,
                               'srcport_or_icmptype_last': sport_to,
                               'dstport_or_icmpcode_first': dport_from,
                               'dstport_or_icmpcode_last': dport_to,
-                              'service_class': service_class,
-                              'importance': importance})
+                              'acl_user_attr': acl_user_attr})
             else:
                 rules.append({'is_permit': int(permit is True),
                               'is_ipv6': 0,
@@ -121,8 +122,7 @@ def add_acl_rule(acl_id, source, destination, permit, service_class, importance,
                               'srcport_or_icmptype_last': dport_to,
                               'dstport_or_icmpcode_first': sport_from,
                               'dstport_or_icmpcode_last': sport_to,
-                              'service_class': service_class,
-                              'importance': importance})
+                              'acl_user_attr': acl_user_attr})
         return rules
 
 
@@ -139,8 +139,7 @@ def add_acl_rule(acl_id, source, destination, permit, service_class, importance,
         return 1
 
 
-    def generate_acl_params(source, destination, permit,
-                            rule_service_class, rule_importance, is_ingress):
+    def generate_acl_params(source, destination, permit, is_ingress, acl_user_attr):
 
         acl_rules = []
         dest_matches = []
@@ -187,8 +186,7 @@ def add_acl_rule(acl_id, source, destination, permit, service_class, importance,
             for source_match in source_matches:
                 if is_match_unique(source_match, source_match_prev):
                     rules = build_vpp_acl_params(
-                        source_match, dest_match, permit,
-                        rule_service_class, rule_importance, is_ingress)
+                        source_match, dest_match, permit, is_ingress, acl_user_attr)
                     acl_rules.extend(rules)
                     source_match_prev = source_match
 
@@ -230,7 +228,8 @@ def add_acl_rule(acl_id, source, destination, permit, service_class, importance,
     cmd = {}
 
     acl_rules, tags_based = generate_acl_params\
-                            (source, destination, permit, service_class, importance, is_ingress)
+                            (source, destination, permit, is_ingress, acl_user_attr)
+
     if not acl_rules:
         fwglobals.log.warning('Generated ACL rule is empty. ' +
             'Check if traffic tags has a valid match.' +
@@ -246,7 +245,7 @@ def add_acl_rule(acl_id, source, destination, permit, service_class, importance,
         # Append acl definition with a deny entry - Block all other sources
         if add_last_deny_ace:
             last_acl, __  = generate_acl_params\
-                            (None, destination, False, service_class, importance, is_ingress)
+                            (None, destination, False, is_ingress, acl_user_attr)
             if last_acl:
                 acl_rules.extend(last_acl)
             else:
@@ -255,128 +254,29 @@ def add_acl_rule(acl_id, source, destination, permit, service_class, importance,
     return cmd
 
 
-def add_interface_attachment(ingress_ids=[], egress_ids=[], dev_ids=[]):
-    """ Prepares command dict required to attach array of ingress and egress
-    ACL identifiers to an interface
-
-    :param ingress_ids: Ingress ACL identifiers
-    :param egress_ids: Egress ACL identifiers
-    :param dev_ids: List of interfaces
-    :return: Dict representing the command
+def build_acl_user_attributes (user_value, service_class=0, importance=0):
     """
-    cmd = {}
+    Build user attributes structure that can be attached to ACL rule.
+    The attributes can be used to encode additional user values to be associated with this rule.
 
-    add_params = {
-        'is_add': True,
-        'dev_ids': dev_ids,
-        'substs': [{ 'add_param': 'ingress_acl_ids', 'val_by_func': 'map_keys_to_acl_ids', 'arg': {'keys': ingress_ids}, 'func_uses_cmd_cache':  True },
-                   { 'add_param': 'egress_acl_ids', 'val_by_func': 'map_keys_to_acl_ids', 'arg': {'keys': egress_ids}, 'func_uses_cmd_cache':  True }]
-    }
-    revert_params = copy.deepcopy(add_params)
-    revert_params['is_add'] = False
-
-    cmd['cmd'] = {}
-    cmd['cmd']['func']   = "add_acl_rules_interfaces"
-    cmd['cmd']['module'] = "fw_acl_command_helpers"
-    cmd['cmd']['descr'] = "Attach ACLs to interface"
-    cmd['cmd']['params'] = add_params
-    cmd['revert'] = {}
-    cmd['revert']['func']   = "add_acl_rules_interfaces"
-    cmd['revert']['module'] = "fw_acl_command_helpers"
-    cmd['revert']['descr'] = "Detach ACLs from interface"
-    cmd['revert']['params'] = revert_params
-
-    return cmd
-
-def translate_cache_acl_rule(dev_id, direction, acl_ids, type = "outbound"):
-    """ Translate cache ACL rule
-
-    :param dev_id: Device id
-    :param type: Inbound/outbound
-    :param direction: Ingress/egress
-    :param acl_id: ACL identifier
+    :param user_value: User value to be attached to the rule
+    :type user_value: Integer
+    :param service_class: Service class attribute to be attached to the rule, defaults to 0
+    :type service_class: int, optional
+    :param importance: Importance attribute to be attached to the rule, defaults to 0
+    :type importance: int, optional
+    :return: user attribute structure that can be passed to the VPP add acl API
+    :rtype: dict
     """
-    cmd = {}
-
-    params = {
-        'dev_id': dev_id,
-        'direction': direction,
-        'substs': [{ 'add_param': 'acl_ids', 'val_by_func': 'map_keys_to_acl_ids', 'arg': {'keys': acl_ids}, 'func_uses_cmd_cache':  True }]
-    }
-
-    cmd['cmd'] = {}
-    cmd['cmd']['func']   = "add"
-    cmd['cmd']['object'] = "fwglobals.g.firewall_acl_cache"
-    cmd['cmd']['descr']  = "Add Firewall ACL into cache"
-    cmd['cmd']['params'] = params
-
-    cmd['revert'] = {}
-    cmd['revert']['func']   = "remove"
-    cmd['revert']['object'] = "fwglobals.g.firewall_acl_cache"
-    cmd['revert']['descr']  = "Remove Firewall ACL from cache"
-    cmd['revert']['params'] = params
-
-    return cmd
-
-def vpp_add_acl_rules(is_add, sw_if_index, ingress_acl_ids, egress_acl_ids):
-    """
-    Add/remove ACL rules on the interface
-
-    :param is_add: add or remove
-    :param sw_if_index: device identifier of the interface
-    :param ingress_acl_ids: ingress acl ids
-    :param egress_acl_ids: egress acl ids
-    """
-    acls = []
-    ingress_count = 0
-    count = 0
-
-    if is_add:
-        if ingress_acl_ids:
-            acls.extend(ingress_acl_ids)
-            ingress_count = len(ingress_acl_ids)
-        if egress_acl_ids:
-            acls.extend(egress_acl_ids)
-        count = len(acls)
-
-    fwglobals.g.router_api.vpp_api.vpp.call('acl_interface_set_acl_list',
-        count=count, sw_if_index=sw_if_index, n_input=ingress_count, acls=acls)
-
-def add_acl_rules_interfaces(is_add, dev_ids, ingress_acl_ids=[], egress_acl_ids=[]):
-    """
-    Add/remove ACL rules on the list of interfaces
-
-    :param is_add: add or remove
-    :param dev_ids: list of interfaces
-    :param ingress_acl_ids: ingress acl ids
-    :param egress_acl_ids: egress acl ids
-    """
-    sw_if_indexes = []
-
-    # Get LAN interfaces managed by installed applications.
-    # The function below returns dictionary, where keys are application identifiers,
-    # and values are lists of vpp interface names, e.g.
-    #      { 'com.flexiwan.vpn': ['tun0'] }
-    app_lans = fwglobals.g.applications_api.get_interfaces(type="lan", vpp_interfaces=True, linux_interfaces=False)
-
-    # flexiManage doesn't know about application interfaces,
-    # So it sends only 'app_{identifier}' as the dev_id.
-    # Hence, we need to manipulate  the dev_id to be app_{identifier}_{vpp_if_name},
-    # as it expected by the following code.
-    for dev_id in dev_ids:
-        # if dev id is a dpdk interface - keep it as is.
-        if not dev_id.startswith('app_'):
-            sw_if_indexes.append(fwutils.dev_id_to_vpp_sw_if_index(dev_id))
-            continue
-
-        # if we don't have vpp interfaces for this app - continue.
-        app_identifier = dev_id.split('_')[-1]
-        if not app_identifier in app_lans:
-            continue
-
-        # add the application vpp interface names to the list
-        for vpp_if_name in app_lans[app_identifier]:
-            sw_if_indexes.append(fwutils.vpp_if_name_to_sw_if_index(vpp_if_name))
-
-    for sw_if_index in sw_if_indexes:
-        vpp_add_acl_rules(is_add, sw_if_index, ingress_acl_ids, egress_acl_ids)
+    if user_value:
+        acl_user_attr = {
+            'user_value': user_value
+        }
+    else:
+        acl_user_attr = {
+            'attributes': {
+                'service_class': service_class,
+                'importance': importance
+            }
+        }
+    return acl_user_attr

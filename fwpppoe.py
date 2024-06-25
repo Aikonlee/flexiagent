@@ -20,6 +20,7 @@
 
 import os
 import psutil
+import subprocess
 import time
 import threading
 
@@ -31,16 +32,16 @@ import fwnetplan
 import fwutils
 import fwroutes
 import fwthread
+import fw_os_utils
 
 from fwobject import FwObject
 
-class FwPppoeConnection(FwObject):
+class FwPppoeConnection():
     """The object that represents PPPoE connection.
     It manages connection config files inside /etc/ppp/peers/ folder.
     Also it initiates PPPoE connections using pon/poff scripts.
     """
     def __init__(self, id, dev_id, path, filename):
-        FwObject.__init__(self)
         self.id = id
         self.path = path
         self.filename = filename + '-' + str(id)
@@ -55,9 +56,36 @@ class FwPppoeConnection(FwObject):
         self.tun_if_name = ''
         self.tun_vpp_if_name = ''
         self.tun_vppsb_if_name = ''
-        self.linux_if_name = fwutils.dev_id_to_linux_if(self.dev_id)
+        self.linux_if_name = ''
+        self.ppp_if_name = ''
+        self.if_name = ''
+
+        self._initialize_interface_names()
+
+    def _get_linux_if_name_from_conf(self):
+        try:
+            ifname_output = subprocess.check_output(f'cat {self.path + self.filename} | grep ifname', shell=True).decode().strip() # -> ifname ppp-enp0s10
+            return ifname_output.split(' ')[-1].split('-')[-1]
+        except Exception as e:
+            fwglobals.log.error(f"FwPppoeConnection(): _get_linux_if_name_from_conf() failed to extract ifname: {str(e)}")
+
+    def _initialize_interface_names(self):
+        linux_if_name = fwutils.dev_id_to_linux_if_name(self.dev_id)
+        if not linux_if_name: # linux_if_name is None if VPP is running and interface is assigned as it is under DPDK
+            linux_if_name = self._get_linux_if_name_from_conf()
+        if not linux_if_name:
+            fwglobals.log.error(f"FwPppoeConnection(): _initialize_interface_names(): cannot find linux_if_name for {self.dev_id}")
+            return
+        
+        self.linux_if_name = linux_if_name
         self.ppp_if_name = f'ppp-{self.linux_if_name}'
         self.if_name = self.linux_if_name
+
+        vpp_does_run = fw_os_utils.vpp_does_run()
+        is_assigned = fwglobals.g.router_cfg.get_interfaces(dev_id=self.dev_id)
+
+        if vpp_does_run and is_assigned:
+            self.setup_tun_if_params()
 
     def __str__(self):
         usepeerdns = 'usepeerdns' if self.usepeerdns else ''
@@ -88,7 +116,7 @@ class FwPppoeConnection(FwObject):
                     file.write('usepeerdns' + os.linesep)
 
         except Exception as e:
-            self.log.error("save: %s" % str(e))
+            fwglobals.log.error("FwPppoeConnection: save: %s" % str(e))
 
     def scan_and_connect_if_needed(self, connect_if_needed):
         """Check Linux interfaces if PPPoE tunnel (pppX) is created.
@@ -167,7 +195,7 @@ class FwPppoeConnection(FwObject):
             time.sleep(1)
 
         if timeout == 0:
-            self.log.error(f'pppoe close: timeout on waiting pppd to stop')
+            fwglobals.log.error(f'FwPppoeConnection: pppoe close: timeout on waiting pppd to stop')
             return
 
         self.addr = ''
@@ -181,7 +209,7 @@ class FwPppoeConnection(FwObject):
                 os.remove(self.path + self.filename)
 
         except Exception as e:
-            self.log.error("remove: %s" % str(e))
+            fwglobals.log.error("FwPppoeConnection: remove: %s" % str(e))
 
     def setup_tun_if_params(self):
         """Setup TUN interface params
@@ -191,7 +219,7 @@ class FwPppoeConnection(FwObject):
 
         self.tun_vppsb_if_name = fwutils.vpp_if_name_to_tap(self.tun_vpp_if_name)
         if not self.tun_vppsb_if_name:
-            self.log.error("setup_tun_if_params: tun_vppsb_if_name is empty")
+            fwglobals.log.error("FwPppoeConnection: setup_tun_if_params: tun_vppsb_if_name is empty")
             return False
 
         fwglobals.g.cache.dev_id_to_vpp_if_name[self.dev_id] = self.tun_vpp_if_name
@@ -236,11 +264,11 @@ class FwPppoeConnection(FwObject):
             fwutils.os_system(sys_cmd, 'PPPoE add_linux_ip_route')
 
             address = IPNetwork(self.addr)
-            success, err_str = fwroutes.add_remove_route('0.0.0.0/0', str(address.ip), self.metric, False, self.dev_id, 'static', self.tun_vppsb_if_name, False)
+            success, err_str = fwroutes.add_remove_route('0.0.0.0/0', str(address.ip), self.metric, False, self.dev_id, 'static', self.tun_vppsb_if_name)
         else:
-            success, err_str = fwroutes.add_remove_route('0.0.0.0/0', self.gw, self.metric, False, self.dev_id, 'static', self.ppp_if_name, False)
+            success, err_str = fwroutes.add_remove_route('0.0.0.0/0', self.gw, self.metric, False, self.dev_id, 'static', self.ppp_if_name)
             if not success:
-                self.log.error(f"add_linux_ip_route: failed to add route: {err_str}")
+                fwglobals.log.error(f"FwPppoeConnection: add_linux_ip_route: failed to add route: {err_str}")
 
     def remove_linux_ip_route(self, addr):
         """Remove ip address from TUN interface.
@@ -253,9 +281,9 @@ class FwPppoeConnection(FwObject):
         if not self.tun_vppsb_if_name:
             return
 
-        success, err_str = fwroutes.add_remove_route('0.0.0.0/0', None, None, True, self.dev_id, 'static', self.tun_vppsb_if_name, False)
+        success, err_str = fwroutes.add_remove_route('0.0.0.0/0', None, None, True, self.dev_id, 'static', self.tun_vppsb_if_name)
         if not success:
-            self.log.error(f"remove_linux_ip_route: failed to remove route: {err_str}")
+            fwglobals.log.error(f"FwPppoeConnection: remove_linux_ip_route: failed to remove route: {err_str}")
 
         sys_cmd = f'ip addr del {addr} dev {self.tun_vppsb_if_name}'
         fwutils.os_system(sys_cmd, 'PPPoE remove_linux_ip_route')
@@ -403,18 +431,21 @@ class FwPppoeClient(FwObject):
         self.pap_config = FwPppoeSecretsConfig(path, 'pap-secrets')
         self._populate_users()
         self.lock = threading.RLock()
-        self.initialized = False
 
     def initialize(self):
         """Start all PPPoE connections and PPPoE thread.
         """
+        self.connections.clear()
+        for dev_id, pppoe_iface in self.interfaces.items():
+            self._add_connection(dev_id, pppoe_iface)
+
         self.scan()
         self.start()
 
         self.thread_pppoec = fwthread.FwThread(target=self.pppoec_thread_func, name='PPPOE Client', log=self.log)
         self.thread_pppoec.start()
 
-        self.initialized = True
+        super().initialize()
 
     def __enter__(self):
         return self
@@ -435,7 +466,7 @@ class FwPppoeClient(FwObject):
                 self.thread_pppoec.stop()
                 self.thread_pppoec = None
             self.stop()
-            self.initialized = False
+            super().finalize()
 
         self.interfaces.close()
         self.interfaces = None

@@ -74,7 +74,7 @@ def api_interface_create(type, addr, host_if_name, dev_id, no_vppsb, ospf=True, 
         return
 
     ret = {}
-    with FwCfgMultiOpsWithRevert() as handler:
+    with FwCfgMultiOpsWithRevert(lock=fwglobals.g.handle_request_lock) as handler:
         try:
             # create tun
             tun_vpp_if_name = handler.exec(
@@ -105,12 +105,13 @@ def api_interface_create(type, addr, host_if_name, dev_id, no_vppsb, ospf=True, 
                 if not _ret:
                     raise Exception(f'api_interface_create(): Failed to add {addr} network to ospf. err_str={str(err_str)}')
 
-            if bgp and fwglobals.g.router_cfg.get_bgp(): # check if BGP exists
+            bgp_config = fwglobals.g.router_cfg.get_bgp() # check if BGP enabled
+            if bgp and bgp_config:
                 _ret, err_str = handler.exec(
                     func=fwglobals.g.router_api.frr.run_bgp_add_network,
-                    params={ 'address': addr },
+                    params={ 'address': addr, 'local_asn': bgp_config.get('localAsn') },
                     revert_func=fwglobals.g.router_api.frr.run_bgp_remove_network,
-                    revert_params={ 'address': addr },
+                    revert_params={ 'address': addr, 'local_asn': bgp_config.get('localAsn') },
                 )
                 if not _ret:
                     raise Exception(f'api_interface_create(): Failed to add {addr} network to bgp. err_str={str(err_str)}')
@@ -124,28 +125,42 @@ def api_interface_delete(vpp_if_name, type, addr, ospf=True, bgp=True, ignore_er
     if not fw_os_utils.vpp_does_run():
         return
 
-    try:
-        if ospf:
-            ret, err_str = fwglobals.g.router_api.frr.run_ospf_remove(addr, '0.0.0.0')
-            if not ret:
-                err_msg = f'api_interface_delete(): Failed to remove {addr} network from ospf. err_str={str(err_str)}'
-                if ignore_errors:
-                    fwglobals.log.error(err_msg)
-                else:
-                    raise Exception(err_msg)
+    with FwCfgMultiOpsWithRevert(lock=fwglobals.g.handle_request_lock) as handler:
+        try:
+            if ospf:
+                ret, err_str = handler.exec(
+                    func=fwglobals.g.router_api.frr.run_ospf_remove,
+                    params={ 'address': addr, 'area': '0.0.0.0' },
+                )
+                if not ret:
+                    err_msg = f'api_interface_delete(): Failed to remove {addr} network from ospf. err_str={str(err_str)}'
+                    if ignore_errors:
+                        fwglobals.log.error(err_msg)
+                    else:
+                        raise Exception(err_msg)
 
-        if bgp and fwglobals.g.router_cfg.get_bgp():
-            ret, err_str = fwglobals.g.router_api.frr.run_bgp_remove_network(addr)
-            if not ret:
-                err_msg = f'api_interface_delete(): Failed to remove {addr} network from bgp. err_str={str(err_str)}'
-                if ignore_errors:
-                    fwglobals.log.error(err_msg)
-                else:
-                    raise Exception(err_msg)
+            bgp_config = fwglobals.g.router_cfg.get_bgp()
+            if bgp and bgp_config:
+                ret, err_str = handler.exec(
+                    func=fwglobals.g.router_api.frr.run_bgp_remove_network,
+                    params={ 'address': addr, 'local_asn': bgp_config.get('localAsn') },
+                )
+                if not ret:
+                    err_msg = f'api_interface_delete(): Failed to remove {addr} network from bgp. err_str={str(err_str)}'
+                    if ignore_errors:
+                        fwglobals.log.error(err_msg)
+                    else:
+                        raise Exception(err_msg)
 
-        fwglobals.g.router_api.apply_features_on_interface(False, type, vpp_if_name=vpp_if_name)
+            handler.exec(
+                func=fwglobals.g.router_api.apply_features_on_interface,
+                params={ 'add': False, 'vpp_if_name': vpp_if_name, 'if_type': type },
+            )
+            handler.exec(
+                func=fwutils.delete_tun_tap_from_vpp,
+                params={ 'vpp_if_name': vpp_if_name, 'ignore_errors': ignore_errors},
+            )
 
-        fwutils.delete_tun_tap_from_vpp(vpp_if_name, ignore_errors)
-    except Exception as e:
-        fwglobals.log.error(f'api_interface_delete({vpp_if_name}, {type}, {addr}) failed. {str(e)}')
-        raise e
+        except Exception as e:
+            fwglobals.log.error(f'api_interface_delete({vpp_if_name}, {type}, {addr}) failed. {str(e)}')
+            handler.revert(e)

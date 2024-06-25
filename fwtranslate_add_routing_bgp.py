@@ -158,6 +158,7 @@ def add_routing_bgp(params):
     vtysh_commands += [
         'address-family ipv4 unicast',
         f"redistribute kernel route-map {fwglobals.g.FRR_BGP_ROUTE_MAP}",
+        f"redistribute static route-map {fwglobals.g.FRR_LAN_NAT_ROUTE_MAP}",
         'redistribute ospf' if redistribute_ospf else None,
     ]
 
@@ -178,7 +179,16 @@ def add_routing_bgp(params):
         ip = network.get('ipv4')
         vtysh_commands += [f'network {ip}']
 
+    # Add logical interface IP to the network
+    if fwglobals.g.cfg.DEVICE_LOGICAL_INTERFACE_IP:
+        vtysh_commands += [f'network {fwglobals.g.cfg.DEVICE_LOGICAL_INTERFACE_IP}']
+
     vtysh_commands += ['exit-address-family']
+
+    # "custom" includes a list of commands for FRR CLI (vtysh) under "router bgp"
+    custom_commands = params.get('custom', [])
+    for custom_command in custom_commands:
+        vtysh_commands.append(custom_command)
 
     # During above code lines we put None sometimes. Here we are filtering all None out.
     vtysh_commands = list(filter(None, vtysh_commands))

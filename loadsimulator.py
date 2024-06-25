@@ -29,6 +29,7 @@ import signal
 
 import fwagent
 
+from fwstats import UPDATE_LIST_MAX_SIZE
 from fwobject import FwObject
 
 class LoadSimulator(FwObject):
@@ -63,7 +64,7 @@ class LoadSimulator(FwObject):
         self.started = False
 
         for agent in self.simulate_agents:
-            agent.disconnect()
+            agent.ws.disconnect()
         self.simulate_agents = []
 
         for t in self.simulate_threads:
@@ -107,21 +108,24 @@ class LoadSimulator(FwObject):
 
         self.simulate_agents.append(agent)
 
-        device_token = agent.register(machine_id)
-        while not device_token:
+        registered, _, device_token = agent.register(machine_id)
+        while not registered:
             retry_sec = random.randint(fwglobals.g.RETRY_INTERVAL_MIN, fwglobals.g.RETRY_INTERVAL_MAX)
             self.log.info(f"agent {id}: retry registration in {retry_sec} seconds")
             time.sleep(retry_sec)
             if not self.started:
                 return
-            device_token = agent.register(machine_id)
+            registered, _, device_token = agent.register(machine_id)
 
         self.log.info(f"agent {id}: registered")
 
-        while not agent.connect(machine_id=machine_id, device_token=device_token) and self.started:
+        while not agent.connect(machine_id, device_token)[0] and self.started:
             retry_sec = random.randint(fwglobals.g.RETRY_INTERVAL_MIN, fwglobals.g.RETRY_INTERVAL_MAX)
             self.log.info(f"agent {id}: retry connection in {retry_sec} seconds")
             time.sleep(retry_sec)
+
+        while agent.ws.is_connected():
+            agent.receive(timeout=1)
 
 
     def update_stats(self):
@@ -173,7 +177,7 @@ class LoadSimulator(FwObject):
 
         # Add the update to the list of updates. If the list is full,
         # remove the oldest update before pushing the new one
-        if len(fwstats.updates_list) is fwstats.UPDATE_LIST_MAX_SIZE:
+        if len(fwstats.updates_list) is UPDATE_LIST_MAX_SIZE:
             fwstats.updates_list.pop(0)
 
         fwstats.updates_list.append({
@@ -187,6 +191,7 @@ class LoadSimulator(FwObject):
 
 def simulate(count=1):
     fwglobals.g.loadsimulator = LoadSimulator()
+    fwglobals.g.cfg.debug['agent']['requests']['ignored'].append("sync-device")
     fwglobals.g.loadsimulator.start(count)
     # Press CTRL-C to stop the simulation
 

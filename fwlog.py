@@ -35,7 +35,7 @@ class Fwlog:
 
     :param level: Start logging from this severity level.
     """
-    def __init__(self, level, name):
+    def __init__(self, name, level=0x00):
         """Constructor method
         """
         self.level = level
@@ -145,15 +145,24 @@ class Fwlog:
         self.to_terminal_enabled = to_terminal
 
 
-class FwSyslog(Fwlog):
-    def __init__(self, level=FWLOG_LEVEL_INFO, identification="fwagent"):
+class FwLogSyslog(Fwlog):
+    def __init__(self, level=FWLOG_LEVEL_INFO, identification="fwagent", huge_line_file=None):
         """Constructor method
         """
         Fwlog.__init__(self, level=level, name="syslog(ident=fwagent)")
         syslog.openlog(ident=identification)
 
+        self.huge_line_log = None
+        if huge_line_file:
+            self.set_huge_line_file(huge_line_file)
+
     def __str__(self):
-        return "syslog"
+        return "syslog" if not self.huge_line_log else f"syslog & {str(self.huge_line_log)}"
+
+    def set_huge_line_file(self, huge_line_log_filename):
+        # Prevent "Permission denied" when is invoked by non-root (e.g. 'fwagent show', 'fwdump', etc)
+        if not os.path.exists(huge_line_log_filename) or os.access(huge_line_log_filename, os.W_OK):
+            self.huge_line_log = FwLogFile(huge_line_log_filename)
 
     def _log(self, log_message, to_terminal=True, to_syslog=True, truncate_long_line=True):
         """Print log message.
@@ -170,7 +179,7 @@ class FwSyslog(Fwlog):
 
         if to_syslog and self.to_syslog_enabled:
 
-            chunk_len = 4096
+            chunk_len = 4096  # Should be big enough to include `add-tunnel` with certificate for IKEv2 tunnels
 
             # Prepend prefix (name of class that produced log line) and truncate the log line to 4K.
             # Note syslog discards lines beyond 8K by default, so take a caution if you modify this code!
@@ -181,8 +190,10 @@ class FwSyslog(Fwlog):
                 return
 
             if truncate_long_line:
-                log_message = log_message[0:chunk_len] + ' <truncated>'
-                syslog.syslog(log_message)
+                truncated_message = log_message[0:chunk_len] + ' <truncated>'
+                syslog.syslog(truncated_message)
+                if self.huge_line_log:
+                    self.huge_line_log._log(log_message)
                 return
 
             msgs = [log_message[i:i+chunk_len] for i in range(0, len(log_message), chunk_len)]
@@ -192,9 +203,29 @@ class FwSyslog(Fwlog):
                 else:
                     syslog.syslog(">> " + msg)
 
+class FwLogDevNull(Fwlog):
+    def __init__(self, identification="fwagent"):
+        """Constructor method
+        """
+        Fwlog.__init__(self, name=f"dev_null(ident={identification})")
+
+    def __str__(self):
+        return "dev_null"
+
+    def _log(self, log_message, to_terminal=True, to_syslog=True, truncate_long_line=True):
+        """Print log message.
+
+        :param log_message:       Message contents.
+        :param to_terminal:       Print to terminal.
+        :param to_syslog:         Print to syslog.
+
+        :returns: None.
+        """
+        return
+
 
 class FwLogFile(Fwlog):
-    def __init__(self, filename, max_size=10000000, level=FWLOG_LEVEL_INFO):
+    def __init__(self, filename, max_size=100000000, level=FWLOG_LEVEL_INFO):
         """Constructor method
         """
         Fwlog.__init__(self, level=level, name=filename)
@@ -269,7 +300,7 @@ class FwObjectLogger:
     """
     def __init__(self, object_name, log=None):
         import fwglobals
-        self.log = log if log else fwglobals.log if fwglobals.g_initialized else FwSyslog()
+        self.log = log if log else fwglobals.log if fwglobals.g_initialized else FwLogSyslog()
         self.prefix = f"{object_name}: "
 
     def __str__(self):

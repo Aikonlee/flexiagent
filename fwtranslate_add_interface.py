@@ -29,6 +29,7 @@ import fwutils
 import fwwifi
 import fw_nat_command_helpers
 import fwqos
+import fwtranslate_add_tunnel
 
 # add_interface
 # --------------------------------------
@@ -117,6 +118,7 @@ def add_interface(params):
     is_lte = fwlte.is_lte_interface_by_dev_id(dev_id) if not is_wifi else False
     is_pppoe = fwpppoe.is_pppoe_interface(dev_id=dev_id)
     is_vlan = fwutils.is_vlan_interface(dev_id=dev_id)
+    is_loopback = fwutils.is_loopback_interface(dev_id=dev_id)
     add_to_netplan = True
     if is_pppoe:
         # PPPoE interface is not added into netplan config.
@@ -332,6 +334,66 @@ def add_interface(params):
         cmd['revert']['params'] = { 'cmd': f"sudo ip link set dev {iface_name} down && sudo ip addr flush dev {iface_name}" }
         cmd_list.append(cmd)
 
+    elif is_loopback:
+        # add a virtual/logical loopback interface
+        add_to_netplan = False
+        dhcp = 'no'
+        addr = params['addr']
+        loopback_id_ret_attr = 'loopback_id'
+        loopback_id_cache_key = 'loopback_id'
+        loopback_ret_attr = 'sw_if_index'
+        loopback_cache_key = 'loop_edge_%s' % dev_id
+
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['descr']     = "Get loopback interface id for address %s" % dev_id
+        cmd['cmd']['func']      = "allocate_loopback_id"
+        cmd['cmd']['module']    = "fwutils"
+        cmd['cmd']['cache_ret_val'] = (loopback_id_ret_attr, loopback_id_cache_key)
+        cmd['cmd']['params']    = { 'object_id': dev_id }
+
+        cmd['revert'] = {}
+        cmd['revert']['func']   = "release_loopback_id"
+        cmd['revert']['module'] = "fwutils"
+        cmd['revert']['descr']  = "remove loopback interface id for address %s" % dev_id
+        cmd['revert']['params'] = { 'object_id': dev_id }
+        cmd_list.append(cmd)
+
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['descr']  = "Create logical device interface"
+        cmd['cmd']['func']   = "call_vpp_api"
+        cmd['cmd']['object'] = "fwglobals.g.router_api.vpp_api"
+        cmd['cmd']['params'] = {
+            'api':  "create_loopback_instance",
+            'args': {
+                'is_specified'  : 1,
+                'substs': [ { 'add_param':'user_instance', 'val_by_key':loopback_id_cache_key} ]
+            }
+        }
+        cmd['cmd']['cache_ret_val'] = (loopback_ret_attr, loopback_cache_key)
+
+        cmd['revert'] = {}
+        cmd['revert']['descr']  = "Delete logical device interface"
+        cmd['revert']['func']   = 'call_vpp_api'
+        cmd['revert']['object'] = "fwglobals.g.router_api.vpp_api"
+        cmd['revert']['params'] = {
+            'api':  "delete_loopback",
+            'args': {
+                'substs': [
+                    {
+                        'add_param': loopback_ret_attr,
+                        'val_by_key': loopback_cache_key
+                    }
+                ]
+            },
+        }
+        cmd_list.append(cmd)
+
+        fwtranslate_add_tunnel.set_loopback_ip_and_bring_up \
+            (cmd_list, addr, loopback_cache_key)
+
+
     # enable DHCP packets detection in VPP
     if dhcp == 'yes':
         cmd = {}
@@ -363,13 +425,13 @@ def add_interface(params):
 
     if is_lte:
         netplan_params['substs'] = [
-            { 'add_param':'ip', 'val_by_func':'fwlte.get_ip_configuration', 'arg': [dev_id, 'ip'] },
-            { 'add_param':'gw', 'val_by_func':'fwlte.get_ip_configuration', 'arg': [dev_id, 'gateway'] },
+            { 'add_param':'ip', 'val_by_func':'fwlte.get_one_ip_configuration', 'arg': [dev_id, 'ip'] },
+            { 'add_param':'gw', 'val_by_func':'fwlte.get_one_ip_configuration', 'arg': [dev_id, 'gateway'] },
         ]
 
         # If a user doesn't configure static dns servers, we use the servers received from ISP
         if len(dnsServers) == 0:
-            netplan_params['substs'].append({ 'add_param':'dnsServers', 'val_by_func':'fwlte.get_ip_configuration', 'arg': [dev_id, 'dns_servers'] })
+            netplan_params['substs'].append({ 'add_param':'dnsServers', 'val_by_func':'fwlte.get_one_ip_configuration', 'arg': [dev_id, 'dns_servers'] })
 
     if bridge_addr:
         netplan_params['ip'] = ''
@@ -443,7 +505,7 @@ def add_interface(params):
                 'port_type':0,
                 'substs':   [
                     { 'add_param':'rx_sw_if_index', 'val_by_func':'dev_id_to_vpp_sw_if_index', 'arg':dev_id },
-                    { 'add_param':'bd_id', 'val_by_func': 'fwtranslate_add_switch.get_bridge_id', 'arg': bridge_addr }
+                    { 'add_param':'bd_id', 'val_by_func': 'fwutils.get_bridge_id', 'arg':[bridge_addr, 'switch_bridges'] }
                 ]
             },
         }
@@ -457,7 +519,7 @@ def add_interface(params):
                 'enable': 0,
                 'substs': [
                     { 'add_param':'rx_sw_if_index', 'val_by_func': 'dev_id_to_vpp_sw_if_index', 'arg':dev_id },
-                    { 'add_param':'bd_id', 'val_by_func': 'fwtranslate_add_switch.get_bridge_id', 'arg': bridge_addr }
+                    { 'add_param':'bd_id', 'val_by_func': 'fwutils.get_bridge_id', 'arg':[bridge_addr, 'switch_bridges'] }
                 ]
             },
         }
@@ -589,7 +651,7 @@ def add_interface(params):
             func = 'dev_id_to_tap'
             arg = dev_id
             if bridge_addr:
-                func = 'bridge_addr_to_bvi_interface_tap'
+                func = 'bridge_addr_to_bvi_tap'
                 arg = bridge_addr
 
             cmd = {}
@@ -645,44 +707,49 @@ def add_interface(params):
     if is_lte:
         cmd = {}
         cmd['cmd'] = {}
-        cmd['cmd']['func']   = "set_arp_entry"
-        cmd['cmd']['module'] = "fwlte"
+        cmd['cmd']['func']    = "call"
+        cmd['cmd']['object']  = "fwglobals.g.modems"
         cmd['cmd']['params'] = {
-                                'is_add': True,
-                                'dev_id': dev_id,
-                                'substs': [ {'add_param': 'gw', 'val_by_func': 'fwlte.get_ip_configuration', 'arg':[dev_id, 'gateway']} ]
+                                    'dev_id': dev_id,
+                                    'func': 'set_arp_entry',
+                                    'args': {
+                                        'is_add': True,
+                                        'substs': [ {'add_param': 'gw', 'val_by_func': 'fwlte.get_one_ip_configuration', 'arg':[dev_id, 'gateway']} ]
+                                    }
         }
         cmd['cmd']['descr'] = f"set arp entry for lte interface {dev_id}"
         cmd['revert'] = {}
-        cmd['revert']['func']   = "set_arp_entry"
-        cmd['revert']['module'] = "fwlte"
+        cmd['revert']['func']   = "call"
+        cmd['revert']['object'] = "fwglobals.g.modems"
         cmd['revert']['params'] = {
-                                'is_add': False,
-                                'dev_id': dev_id,
+                                    'dev_id': dev_id,
+                                    'func': 'set_arp_entry',
+                                    'args': { 'is_add': False }
         }
         cmd['revert']['descr']  = f"remove arp entry for lte interface {dev_id}"
         cmd_list.append(cmd)
 
         cmd = {}
         cmd['cmd'] = {}
-        cmd['cmd']['func']   = "add_del_traffic_control"
-        cmd['cmd']['module'] = "fwlte"
-        cmd['cmd']['params'] = {
-                    'is_add': 1,
-                    'dev_id': dev_id,
-                    'lte_if_name': iface_name,
+        cmd['cmd']['func']    = "call"
+        cmd['cmd']['object']  = "fwglobals.g.modems"
+        cmd['cmd']['descr']   = "add traffic control configuration to LTE interface"
+        cmd['cmd']['params']  = {
+                                    'dev_id': dev_id,
+                                    'func': 'add_del_traffic_control',
+                                    'args': { 'is_add': True }
         }
-        cmd['cmd']['descr'] = "add traffic control configuration to LTE interface"
         cmd['revert'] = {}
-        cmd['revert']['func']   = "add_del_traffic_control"
-        cmd['revert']['module'] = "fwlte"
-        cmd['revert']['params'] = {
-                    'is_add': 0,
-                    'dev_id': dev_id,
-                    'lte_if_name': iface_name,
-        }
+        cmd['revert']['func']   = "call"
+        cmd['revert']['object'] = "fwglobals.g.modems"
         cmd['revert']['descr']  = "remove traffic control configuration from LTE interface"
+        cmd['revert']['params'] = {
+                                    'dev_id': dev_id,
+                                    'func': 'add_del_traffic_control',
+                                    'args': { 'is_add': False }
+        }
         cmd_list.append(cmd)
+
 
     # Get QoS commands
     fwglobals.g.qos.get_add_interface_qos_commands(params, cmd_list)
@@ -695,6 +762,7 @@ def add_interface(params):
     cmd['cmd']['params']  = {
                     'type': 'switch-lan' if bridge_addr else int_type,
                     'params': params,
+                    'dev_id': dev_id,
                     'substs': [ { 'add_param':'sw_if_index', 'val_by_func':'dev_id_to_vpp_sw_if_index', 'arg':dev_id } ]
     }
     cmd['revert'] = {}

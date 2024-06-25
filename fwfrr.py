@@ -20,10 +20,13 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 ################################################################################
 
+import ast
 import json
+import subprocess
 
 from sqlitedict import SqliteDict
 
+import fwglobals
 import fwutils
 from fwobject import FwObject
 
@@ -88,7 +91,7 @@ class FwFrr(FwObject):
             return (False, f"failed to add OSPF network for {dev_id}")
 
         if not address:
-             address = fwutils.get_interface_address(None, dev_id)
+            address = fwutils.get_interface_address(dev_id=dev_id)
 
         if address:     # update FRR only if interface has IP (DHCP/cable is plugged/etc)
             ret, err_str =  self.run_ospf_add(address, area)
@@ -118,7 +121,16 @@ class FwFrr(FwObject):
             return
 
         if ospf_network['address']:  # update FRR only if interface has IP
-            ret, err_str = self.run_ospf_remove(ospf_network['address'], ospf_network['area'])
+            # For bridges, each interface has a record in the OSPF database, containing the bridge's address.
+            # However, in FRR configuration, the network appears only once.
+            # If two modify-interfaces are on the same bridge,
+            # and we execute two remove-interfaces (due to "aggregated" request with two "modify-interface"),
+            # the second remove throws an error because the network is already deleted from OSPF but it will have a record in our DB.
+            # To resolve this, we check if the bridged network exists in FRR before removing it.
+            #
+            bridged_addr = fwutils.is_bridged_interface(dev_id)
+
+            ret, err_str = self.run_ospf_remove(ospf_network['address'], ospf_network['area'], skip_if_not_exists=(bridged_addr is not None))
             if not ret:
                 self.log.excep(f"ospf_network_remove({dev_id}): failed to update frr: {err_str}")
 
@@ -174,13 +186,21 @@ class FwFrr(FwObject):
         password = neighbor.get('password')
         keepalive_interval = neighbor.get('keepaliveInterval')
         hold_interval = neighbor.get('holdInterval')
+        ebgp_multihop = neighbor.get('multiHop', 1) # 1 is the BGP default
 
         commands = [
             f'neighbor {ip} remote-as {remote_asn}',
 
             # Allow peering between directly connected eBGP peers using loopback addresses.
             f'neighbor {ip} disable-connected-check',
+            f'neighbor {ip} ebgp-multihop {ebgp_multihop}',
         ]
+
+        # If VRRP is in a backup state, BGP configuration should be adjusted to reflect that. 
+        # To do this we just reset the VRPP state, thus enforcing VRRP thread ("_sync_vrrp_state") to do the job.
+        #
+        if fwglobals.g.router_api.vrrp_state == 'BACKUP':
+            fwglobals.g.router_api.vrrp_state = None
 
         if password:
             commands.append(f'neighbor {ip} password {password}')
@@ -188,25 +208,51 @@ class FwFrr(FwObject):
         if keepalive_interval and hold_interval:
             commands.append(f'neighbor {ip} timers {keepalive_interval} {hold_interval}')
 
+        # "custom" includes a list of commands for FRR CLI (vtysh) after each neighbor
+        custom_commands = neighbor.get('custom', [])
+        for custom_command in custom_commands:
+            commands.append(custom_command)
+
         return commands
 
-    def run_ospf_remove(self, address, area):
-        ret, err_str = fwutils.frr_vtysh_run(["router ospf", f"no network {address} area {area}"])
+    def run_ospf_remove(self, address, area, skip_if_not_exists=False, wait_after=None):
+        if skip_if_not_exists:
+            frr_json_output = subprocess.check_output('vtysh -c "show ip ospf interface json"', shell=True).decode().strip()
+            #{
+            #   "interfaces":{
+            #       "vpp4":{
+            #           ...
+            #           "ipAddress":"112.1.1.1",
+            #           "ipAddressPrefixlen":24,
+            #           ...
+            output_json = json.loads(frr_json_output).get('interfaces', {})
+            network_exists = [ifc for ifc, details in output_json.items() if f'{details.get("ipAddress")}/{details.get("ipAddressPrefixlen")}' == address]
+            if not network_exists:
+                self.log.debug(f"run_ospf_remove({address}, {area}): removal command is unnecessary. Network non-existent")
+                return (True, None)
+
+        ret, err_str = fwutils.frr_vtysh_run(["router ospf", f"no network {address} area {area}"], wait_after=wait_after)
         return ret, err_str
 
     def run_ospf_add(self, address, area):
+        # If VRRP is in a backup state, OSPF configuration should be adjusted to reflect that. 
+        # To do this we just reset the VRPP state, thus enforcing VRRP thread ("_sync_vrrp_state") to do the job.
+        #
+        if fwglobals.g.router_api.vrrp_state == 'BACKUP':
+            fwglobals.g.router_api.vrrp_state = None
+
         ret, err_str = fwutils.frr_vtysh_run(["router ospf", f"network {address} area {area}"])
         return ret, err_str
 
-    def run_bgp_remove_network(self, address):
-        ret, err_str = fwutils.frr_vtysh_run(["router bgp", 'address-family ipv4 unicast', f"no network {address}"])
+    def run_bgp_remove_network(self, local_asn, address):
+        ret, err_str = fwutils.frr_vtysh_run([f"router bgp {local_asn}", 'address-family ipv4 unicast', f"no network {address}"])
         return ret, err_str
 
-    def run_bgp_add_network(self, address):
-        ret, err_str = fwutils.frr_vtysh_run(["router bgp", 'address-family ipv4 unicast', f"network {address}"])
+    def run_bgp_add_network(self, local_asn, address):
+        ret, err_str = fwutils.frr_vtysh_run([f"router bgp {local_asn}", 'address-family ipv4 unicast', f"network {address}"])
         return ret, err_str
 
-    def translate_route_map_to_frr_commands(self, name, description, action, seq, match_acl_name=None, next_hop=None):
+    def translate_route_map_to_frr_commands(self, name, description, action, seq, match_acl_name=None, next_hop=None, custom_commands=[]):
         frr_action = 'permit' if action == 'allow' else 'deny'
         commands = [
             f'route-map {name} {frr_action} {seq}',
@@ -214,10 +260,14 @@ class FwFrr(FwObject):
         ]
 
         if match_acl_name:
-            commands.append(f'  match ip address {match_acl_name}')
+            commands.append(f'  match ip address prefix-list {match_acl_name}')
 
         if next_hop:
             commands.append(f'  set ip next-hop {next_hop}')
+        
+        # "custom" includes a list of commands for FRR CLI (vtysh) under the "route-map"
+        for custom_command in custom_commands:
+            commands.append(f'  {custom_command}')
 
         return commands
 
@@ -287,13 +337,13 @@ class FwFrr(FwObject):
         tmp_group_key = None
         tmp_group_routes = []
         for rule in rules:
-            route, action, next_hop = rule.get('route'), rule.get('action'), rule.get('nextHop')
+            route, action, next_hop, custom_list = rule.get('route'), rule.get('action'), rule.get('nextHop'), rule.get('custom', [])
 
             if route == '0.0.0.0/0': # don't create group for default route, we always add it at the end.
-                default_rule = (route, action, next_hop)
+                default_rule = (route, action, next_hop, custom_list)
                 continue
 
-            route_group_key = f'{action}_{next_hop}' # "action" and "next_hop" are the key to check if routes should be groups.
+            route_group_key = f'{action}_{next_hop}_{str(custom_list)}' # "action" and "next_hop" are the key to check if routes should be groups.
 
             # first time, create a candidate group with no check
             if not tmp_group_key:
@@ -321,23 +371,216 @@ class FwFrr(FwObject):
         if not default_rule:
             raise Exception(f'default action for routing filter {name} is missing')
 
-        _, default_rule_action, default_rule_next_hop = default_rule
+        _, default_rule_action, default_rule_next_hop, default_rule_custom = default_rule
 
         route_map_seq = 5  # each route-map should have different order number.
         for idx, group_key in enumerate(groups):
             routes = groups[group_key]
-            _, action, next_hop = group_key.split('_')
+            _, action, next_hop, custom = group_key.split('_')
 
             access_list_name = f'rm_{name}_group_{idx}'
             for route in routes:
-                add_commands.append(f'access-list {access_list_name} permit {route}')
-            remove_commands.append(f'no access-list {access_list_name}')
+                add_commands.append(f'ip prefix-list {access_list_name} permit {route}')
+            remove_commands.append(f'no ip prefix-list {access_list_name}')
 
-            add_commands += self.translate_route_map_to_frr_commands(name, description, action, route_map_seq, access_list_name, next_hop)
+            if custom:
+                custom = ast.literal_eval(custom) # convert string to list
+            add_commands += self.translate_route_map_to_frr_commands(name, description, action, route_map_seq, access_list_name, next_hop, custom)
             route_map_seq += 5
 
         # add default rule route map at the end
-        add_commands += self.translate_route_map_to_frr_commands(name, description, default_rule_action, route_map_seq, None, default_rule_next_hop)
+        add_commands += self.translate_route_map_to_frr_commands(name, description, default_rule_action, route_map_seq, None, default_rule_next_hop, default_rule_custom)
         remove_commands.append(f'no route-map {name}')
 
         return add_commands, remove_commands
+
+    def get_bgp_summary_json(self):
+        try:
+            if not fwglobals.g.router_api.state_is_started():
+                return {}
+
+            if not fwglobals.g.router_cfg.get_bgp():
+                return {}
+
+            cmd = 'vtysh -c "show bgp summary json"'
+            frr_json_output = subprocess.check_output(cmd, shell=True).decode().strip()
+            # {
+            #   "ipv4Unicast":{
+            #     "routerId":"192.168.1.108",
+            #     "as":1234,
+            #     "vrfId":0,
+            #     "vrfName":"default",
+            #     "tableVersion":1,
+            #     "ribCount":1,
+            #     "ribMemory":192,
+            #     "peerCount":1,
+            #     "peerMemory":741464,
+            #     "peers":{
+            #       "7.7.7.7":{
+            #         "remoteAs":77,
+            #         "localAs":1234,
+            #         "version":4,
+            #         "msgRcvd":0,
+            #         "msgSent":0,
+            #         "tableVersion":0,
+            #         "outq":0,
+            #         "inq":0,
+            #         "peerUptime":"never",
+            #         "peerUptimeMsec":0,
+            #         "pfxRcd":0,
+            #         "pfxSnt":0,
+            #         "state":"Idle",
+            #         "peerState":"OK",
+            #         "connectionsEstablished":0,
+            #         "connectionsDropped":0,
+            #         "idType":"ipv4"
+            #       }
+            #     },
+            #     "failedPeers":1,
+            #     "displayedPeers":1,
+            #     "totalPeers":1,
+            #     "dynamicPeers":0,
+            #     "bestPath":{
+            #       "multiPathRelax":"true"
+            #     }
+            #   }
+            # }
+            output_json = json.loads(frr_json_output).get('ipv4Unicast', {})
+            if not output_json:
+                return {}
+
+            res = {
+                'routerId': output_json.get('routerId'),
+                'as': output_json.get('as'),
+                'failedPeers': output_json.get('failedPeers'),
+                'displayedPeers': output_json.get('displayedPeers'),
+                'totalPeers': output_json.get('totalPeers'),
+                'peers': {}
+            }
+
+            peers = output_json.get('peers', [])
+            for peer_ip in peers:
+                res['peers'][peer_ip] = {
+                    'remoteAs': peers[peer_ip]['remoteAs'],
+                    'msgRcvd': peers[peer_ip]['msgRcvd'],
+                    'msgSent': peers[peer_ip]['msgSent'],
+                    'peerUptime': peers[peer_ip]['peerUptime'],
+                    'peerUptimeMsec': peers[peer_ip]['peerUptimeMsec'],
+                    'pfxRcd': peers[peer_ip]['pfxRcd'],
+                    'pfxSnt': peers[peer_ip]['pfxSnt'],
+                    'state': peers[peer_ip]['state'],
+                    'peerState': peers[peer_ip]['peerState']
+                }
+
+            return res
+        except Exception as e:
+            self.log.error(f"get_bgp_summary_json(): {str(e)}")
+            raise e
+
+    def get_routes_json(self, address, dev=None, ignore_default_routes=True):
+        '''Fetches routes to provided destination address from FRR.
+        FRR keeps all available routes, including not optimal ones.
+
+        :param address: either prefix or destination IP for which routes should be retrieved
+        :param dev:     name of device, route through should be retrieved
+        :param ignore_default_routes: if True, default routes will be not fetched
+
+        :return: dictionary where key is destination address, and value is a list of available routes
+        '''
+        try:
+            cmd = f'vtysh -c "show ip route {address} json"'
+            frr_json_output = subprocess.check_output(cmd, shell=True).decode().strip()
+            output_json     = json.loads(frr_json_output)
+            if not dev:
+                return output_json
+
+            # vtysh -c "show ip route 10.77.77.10 json"
+            # {
+            #   "10.77.77.0/24":[
+            #     {
+            #       "prefix":"10.77.77.0/24",
+            #       "prefixLen":24,
+            #       "protocol":"ospf",
+            #       "vrfId":0,
+            #       "vrfName":"default",
+            #       "distance":110,
+            #       "metric":10000,
+            #       "table":254,
+            #       "internalStatus":0,
+            #       "internalFlags":0,
+            #       "internalNextHopNum":1,
+            #       "internalNextHopActiveNum":1,
+            #       "nexthopGroupId":98,
+            #       "uptime":"00:54:18",
+            #       "nexthops":[
+            #         {
+            #           "flags":1,
+            #           "directlyConnected":true,
+            #           "interfaceIndex":11,
+            #           "interfaceName":"vpp2.1",
+            #           "active":true,
+            #           "weight":1
+            #         }
+            #       ]
+            #     },
+            #     {
+            #       "prefix":"10.77.77.0/24",
+            #       "prefixLen":24,
+            #       "protocol":"connected",
+            #       "vrfId":0,
+            #       "vrfName":"default",
+            #       "selected":true,
+            #       "destSelected":true,
+            #       "distance":0,
+            #       "metric":0,
+            #       "installed":true,
+            #       "table":254,
+            #       "internalStatus":16,
+            #       "internalFlags":8,
+            #       "internalNextHopNum":1,
+            #       "internalNextHopActiveNum":1,
+            #       "nexthopGroupId":84,
+            #       "installedNexthopGroupId":84,
+            #       "uptime":"00:54:19",
+            #       "nexthops":[
+            #         {
+            #           "flags":3,
+            #           "fib":true,
+            #           "directlyConnected":true,
+            #           "interfaceIndex":11,
+            #           "interfaceName":"vpp2.1",
+            #           "active":true
+            #         }
+            #       ]
+            #     }
+            #   ]
+            # }
+            output = {}
+            for addr, routes in output_json.items():
+                found_routes = []
+                for route in routes:
+                    if ignore_default_routes and route['prefix'] == "0.0.0.0/0":
+                        continue
+                    found_nexthops = []
+                    for nexthop in route.get('nexthops',[]):
+                        if nexthop['active'] and nexthop.get('interfaceName') == dev:
+                            found_nexthops.append(nexthop)
+                    if found_nexthops:
+                        route.update({'nexthops': found_nexthops})
+                        found_routes.append(route)
+                if found_routes:
+                    output.update({addr: found_routes})
+            return output
+        except Exception as e:
+            self.log.error(f"get_routes_json(): {str(e)}")
+            raise e
+
+    def get_bgp_neighbors_json(self):
+        cmd = 'vtysh -c "show bgp neighbors json"'
+        frr_json_output = subprocess.check_output(cmd, shell=True).decode().strip()
+        return json.loads(frr_json_output)
+    
+    def get_ospf_interfaces_json(self):
+        cmd = 'vtysh -c "show ip ospf interface json"'
+        frr_json_output = subprocess.check_output(cmd, shell=True).decode().strip()
+        return json.loads(frr_json_output)

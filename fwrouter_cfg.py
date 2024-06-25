@@ -26,6 +26,7 @@ import traceback
 import copy
 
 from fwcfg_database import FwCfgDatabase
+from fwroutes       import FwRoute, FwConditionalRoute
 
 import fwglobals
 import fwrouter_api
@@ -77,9 +78,12 @@ class FwRouterCfg(FwCfgDatabase):
                 'add-application',
                 'add-multilink-policy',
                 'add-firewall-policy',
+                'add-lan-nat-policy',
                 'add-ospf',
                 'add-qos-traffic-map',
                 'add-qos-policy',
+                'add-vrrp-group',
+                'add-routing-general',
             ]
 
         return FwCfgDatabase.dump(self, types, escape, full, keys)
@@ -103,12 +107,15 @@ class FwRouterCfg(FwCfgDatabase):
             'add-application':      "============ APPLICATIONS ============",
             'add-multilink-policy': "============= POLICIES =============",
             'add-firewall-policy':  "============= FIREWALL POLICY =============",
+            'add-lan-nat-policy':   "============= LAN NAT POLICY =============",
             'add-ospf':             "============= OSPF =============",
             'add-vxlan-config':     "============= VXLAN CONFIG =============",
             'add-routing-bgp':      "============= ROUTING BGP =============",
             'add-routing-filter':   "============= ROUTING FILTERS =============",
             'add-qos-traffic-map':  "============= QOS TRAFFIC MAP =============",
             'add-qos-policy':       "============= QOS POLICY =============",
+            'add-vrrp-group':       "============= VRRP =============",
+            'add-routing-general':  "============= ROUTING CONFIG =============",
         }
 
         cfg = self.dump(types=types, escape=escape, full=full, keys=True)
@@ -131,8 +138,53 @@ class FwRouterCfg(FwCfgDatabase):
             result.append(params)
         return result
 
-    def get_routes(self):
-        return self.get_requests('add-route')
+    def get_routes(self, addr=None, via=None, dev_id=None):
+        routes = self.get_requests('add-route')
+        if not addr and not via and not dev_id:
+            return routes
+        result = []
+        for params in routes:
+            if addr and params['addr'] != addr:
+                continue
+            elif via and params['via'] != via:
+                continue
+            elif dev_id and 'dev_id' in params and params['dev_id'] != dev_id:
+                continue
+            result.append(params)
+        return result
+
+    def get_unconditional_routes(self):
+        result = []
+        routes = self.get_requests('add-route')
+        for r in routes:
+            if not r.get('condition'):
+                result.append(FwRoute(
+                                r['addr'],
+                                r['via'],
+                                r.get('dev'),
+                                proto   = 'static',
+                                metric  = int(r.get('metric', '0')),
+                                on_link = r.get('onLink', False),
+                                dev_id  = r.get('dev_id')
+                                ))
+        return result
+
+    def get_conditional_routes(self):
+        result = []
+        routes = self.get_requests('add-route')
+        for r in routes:
+            if r.get('condition'):
+                result.append(FwConditionalRoute(
+                                r['condition'],
+                                r['addr'],
+                                r['via'],
+                                r.get('dev'),
+                                proto   = 'static',
+                                metric  = int(r.get('metric', '0')),
+                                on_link = r.get('onLink', False),
+                                dev_id  = r.get('dev_id')
+                                ))
+        return result
 
     def get_routing_filters(self):
         return self.get_requests('add-routing-filter')
@@ -154,6 +206,16 @@ class FwRouterCfg(FwCfgDatabase):
         if not bgp_req:
             return None
         return bgp_req[0]
+
+    def get_vrrp_groups(self, dev_id=None):
+        vrrp_groups = self.get_requests('add-vrrp-group')
+        if not dev_id:
+            return vrrp_groups
+        result = []
+        for params in vrrp_groups:
+            if params['devId'] == dev_id:
+                result.append(params)
+        return result
 
     def get_vxlan_config(self):
         vxlan_config = self.get_requests('add-vxlan-config')
@@ -186,6 +248,11 @@ class FwRouterCfg(FwCfgDatabase):
     def get_qos_policy(self):
         if 'add-qos-policy' in self:
             return self['add-qos-policy']['params']
+        return None
+
+    def get_lan_nat_policy(self):
+        if 'add-lan-nat-policy' in self:
+            return self['add-lan-nat-policy']['params']
         return None
 
     def get_sync_list(self, requests):

@@ -152,7 +152,7 @@
         ],
         "interface": "__INTERFACE_2__dev_id",
         "range_end": "40.40.40.40",
-        "range_start": "40.40.40.04"
+        "range_start": "40.40.40.4"
       }
     }
   ],

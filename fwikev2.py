@@ -45,12 +45,6 @@ class FwIKEv2(FwObject):
         # caused the `with` statement execution to fail. If the `with`
         # statement finishes without an exception being raised, these
         # arguments will be `None`.
-        self.finalize()
-
-    def initialize(self):
-        return
-
-    def finalize(self):
         return
 
     def is_private_key_created(self):
@@ -75,6 +69,9 @@ class FwIKEv2(FwObject):
     def get_certificate_expiration(self):
         '''This function retrieves local certificates expiration time.
         '''
+        if not self.is_private_key_created():
+            return {}
+
         public_pem = self.IKEV2_PUBLIC_CERTIFICATE_FILE
         private_pem = self.IKEV2_PRIVATE_KEY_FILE
 
@@ -149,6 +146,7 @@ class FwIKEv2(FwObject):
         if 'error' in expiration and expiration['error'] != '':
             return {'ok': 0, 'message': 'Cannot get certificate expiration date'}
 
+        fwglobals.g.statistics.update_ikev2_certificate_expiration(expiration)
         return {'message': {'certificate': certificate, 'expiration': expiration['certificateExpiration']}, 'ok': 1}
 
     def profile_name_get(self, tunnel_id):

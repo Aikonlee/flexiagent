@@ -36,6 +36,7 @@ def fwdump_signal_handler(signum, frame):
     exit(1)
 signal.signal(signal.SIGINT, fwdump_signal_handler)
 
+import json
 import os
 import re
 import subprocess
@@ -68,10 +69,20 @@ g_dumpers = {
                                                    'cp /var/log/apt/*.log <temp_folder>/linux_apt 2>/dev/null ; ' +
                                                    'cp /var/log/apt/*.log.1.gz <temp_folder>/linux_apt 2>/dev/null ; ' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+    'linux_autosense':              { 'shell_cmd': 'mkdir -p <temp_folder>/linux_autosense/etc/default && ' +
+                                                   'cp -rf /etc/networkd-dispatcher <temp_folder>/linux_autosense/etc/ 2>/dev/null ; ' +
+                                                   'cp /etc/default/networkd-dispatcher <temp_folder>/linux_autosense/etc/default/ 2>/dev/null ; ' +
+                                                   'systemctl cat networkd-dispatcher.service > <temp_folder>/linux_autosense/networkd-dispatcher.service.cat.txt 2>/dev/null ; ' +
+                                                   'systemctl show networkd-dispatcher.service > <temp_folder>/linux_autosense/networkd-dispatcher.service.show.txt 2>/dev/null ; ' +
+                                                   'systemctl status networkd-dispatcher.service > <temp_folder>/linux_autosense/networkd-dispatcher.service.status.txt 2>/dev/null ; ' +
+                                                   'cp /var/log/flexiwan/autosense.log <temp_folder>/linux_autosense 2>/dev/null ; ' +
+                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+    'linux_brctl':                  { 'shell_cmd': 'brctl show > <dumper_out_file>' },
     'linux_cpu':                    { 'shell_cmd': 'cat /proc/cpuinfo > <dumper_out_file>' },
     'linux_dhcpd':                  { 'shell_cmd': 'mkdir -p <temp_folder>/linux_dhcpd/ && ' +
-                                                   'cp /etc/dhcp/dhcpd.conf* <temp_folder>/linux_dhcpd 2>/dev/null ; ' +
-                                                   'cp /var/log/dhcpd.log    <temp_folder>/linux_dhcpd 2>/dev/null ; ' +
+                                                   'cp /etc/kea/*.conf* <temp_folder>/linux_dhcpd 2>/dev/null ; ' +
+                                                   f'cp {g.DHCP_LOG_FILE} <temp_folder>/linux_dhcpd 2>/dev/null ; ' +
+                                                   f'cp {g.KEA_DHCP_LEASE_DB_FILE} <temp_folder>/linux_dhcpd 2>/dev/null ; ' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
     'linux_disk':                   { 'shell_cmd': 'df -h > <dumper_out_file>' },
 
@@ -112,9 +123,9 @@ g_dumpers = {
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
     'linux_routes':                 { 'shell_cmd': 'ip route > <dumper_out_file>' },
     'linux_sys_class_net':          { 'shell_cmd': 'ls -l /sys/class/net/ > <dumper_out_file>' },
-    'linux_syslog':                 { 'shell_cmd': 'cp /var/log/syslog <temp_folder>/linux_syslog.log 2>/dev/null ;' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'linux_syslog.1':               { 'shell_cmd': 'cp /var/log/syslog.1 <temp_folder>/linux_syslog_1.log 2>/dev/null ;' +
+    'linux_syslog':                 { 'shell_cmd': 'mkdir -p <temp_folder>/logs && ' +
+                                                   'cp /var/log/syslog <temp_folder>/logs/syslog.log 2>/dev/null ;' + # add "*.log" to have "open with" association on Windows
+                                                   'cp /var/log/syslog.1 <temp_folder>/logs/ 2>/dev/null ;' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
     'linux_uuid':                   { 'shell_cmd': 'cp /sys/class/dmi/id/product_uuid <temp_folder>/linux_uuid.log 2>/dev/null ;' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
@@ -131,18 +142,18 @@ g_dumpers = {
     # FRR stuff - !!! PLEASE KEEP ALPHABET ORDER !!!
     #
     'frr_conf':                     { 'shell_cmd': 'mkdir -p <temp_folder>/frr && cp /etc/frr/* <temp_folder>/frr/ 2>/dev/null' },
-    'frr_bgp_summary':              { 'shell_cmd': f'vtysh -c "show bgp summary" > <temp_folder>/frr_bgp_summary.json 2>/dev/null ;' +
+    'frr_bgp_summary':              { 'shell_cmd': f'vtysh -c "show bgp summary" > <temp_folder>/frr/frr_bgp_summary.json 2>/dev/null ;' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'frr_ip_bgp':                   { 'shell_cmd': f'vtysh -c "show ip bgp" > <temp_folder>/frr_ip_bgp.log 2>/dev/null ;' +
+    'frr_ip_bgp':                   { 'shell_cmd': f'vtysh -c "show ip bgp" > <temp_folder>/frr/frr_ip_bgp.log 2>/dev/null ;' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
 
-    'frr_ip_route':                 { 'shell_cmd': f'vtysh -c "show ip route json" > <temp_folder>/frr_ip_route.json 2>/dev/null ;' +
+    'frr_ip_route':                 { 'shell_cmd': f'vtysh -c "show ip route json" > <temp_folder>/frr/frr_ip_route.json 2>/dev/null ;' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'frr_log':                      { 'shell_cmd': f'cp {g.FRR_LOG_FILE} <temp_folder>/frr.log 2>/dev/null ;' +
+    'frr_log':                      { 'shell_cmd': f'cp {g.FRR_LOG_FILE} <temp_folder>/frr/frr.log 2>/dev/null ;' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'frr_ospf_neighbors':           { 'shell_cmd': f'vtysh -c "show ip ospf neighbor all json" > <temp_folder>/frr_ip_ospf_neighbors.json 2>/dev/null ;' +
+    'frr_ospf_neighbors':           { 'shell_cmd': f'vtysh -c "show ip ospf neighbor all json" > <temp_folder>/frr/frr_ip_ospf_neighbors.json 2>/dev/null ;' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'frr_ospf_database':            { 'shell_cmd': f'vtysh -c "show ip ospf database" > <temp_folder>/frr_ip_ospf_database.log 2>/dev/null ;' +
+    'frr_ospf_database':            { 'shell_cmd': f'vtysh -c "show ip ospf database" > <temp_folder>/frr/frr_ip_ospf_database.log 2>/dev/null ;' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
 
     ############################################################################
@@ -152,18 +163,19 @@ g_dumpers = {
     'fwagent_conf':                 { 'shell_cmd': 'mkdir -p <temp_folder>/fwagent && ' +
                                                    'cp -r /etc/flexiwan/agent/* <temp_folder>/fwagent/ 2>/dev/null' },
     'fwagent_device_signature':     { 'shell_cmd': 'fwagent show --configuration signature > <dumper_out_file>' },
-    'fwagent_logs': 				{ 'shell_cmd': 'mkdir -p <temp_folder>/flexiwan_logs && ' +
-                                                   'cp /var/log/flexiwan/*.log /var/log/flexiwan/*.log.1 <temp_folder>/flexiwan_logs/ 2>/dev/null ;' +
-                                                   'mv <temp_folder>/flexiwan_logs/agent.log <temp_folder>/fwagent.log 2>/dev/null ;' +  # Move main log into root folder for convenience
+    'fwagent_logs': 				{ 'shell_cmd': 'mkdir -p <temp_folder>/logs && ' +
+                                                   'cp /var/log/flexiwan/agent.log  <temp_folder>/fwagent.log 2>/dev/null ;' + # save latest log into root folder for convenience
+                                                   'cp /var/log/flexiwan/*.log      <temp_folder>/logs/ 2>/dev/null ;' +
+                                                   'cp /var/log/flexiwan/*.log.1    <temp_folder>/logs/ 2>/dev/null ;' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'dpkg_log':                     { 'shell_cmd': 'cp /var/log/dpkg.log <temp_folder>/dpkg.log 2>/dev/null ;' +
+    'dpkg_log':                     { 'shell_cmd': 'mkdir -p <temp_folder>/logs && ' +
+                                                   'cp /var/log/dpkg.log* <temp_folder>/logs/ 2>/dev/null ;' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'dpkg_log.1':                   { 'shell_cmd': 'cp /var/log/dpkg.log.1 <temp_folder>/dpkg_1.log 2>/dev/null ;' +
+    'hostapd.log':                  { 'shell_cmd': 'mkdir -p <temp_folder>/logs && ' +
+                                                   f'cp {g.HOSTAPD_LOG_FILE} <temp_folder>/logs/hostapd.log 2>/dev/null ;' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-
-    'hostapd.log':                  { 'shell_cmd': 'cp %s <temp_folder>/hostapd.log 2>/dev/null ;' % (g.HOSTAPD_LOG_FILE) +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'hostapd.log.backup':           { 'shell_cmd': 'cp %s <temp_folder>/hostapd.log.backup 2>/dev/null ;' % (g.HOSTAPD_LOG_FILE_BACKUP) +
+    'hostapd.log.backup':           { 'shell_cmd': 'mkdir -p <temp_folder>/logs && ' +
+                                                   f'cp {g.HOSTAPD_LOG_FILE_BACKUP} <temp_folder>/logs/hostapd.log.backup 2>/dev/null ;' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
 
     'fwagent_db_applications':      { 'shell_cmd': 'fwagent show --database applications > <dumper_out_file>' },
@@ -202,6 +214,7 @@ g_dumpers = {
     'vpp_ipip_tunnel':              { 'shell_cmd': 'vppctl sh ipip tunnel > <dumper_out_file>' },
     'vpp_ipsec_sa':                 { 'shell_cmd': 'vppctl sh ipsec sa > <dumper_out_file>' },
     'vpp_ipsec_tunnel':             { 'shell_cmd': 'vppctl sh ipsec tunnel > <dumper_out_file>' },
+    'vpp_fib':                      { 'shell_cmd': 'vppctl sh ip fib > <dumper_out_file>' },
     'vpp_fib_entries':              { 'shell_cmd': 'vppctl sh fib entry > <dumper_out_file>' },
     'vpp_fib_paths':                { 'shell_cmd': 'vppctl sh fib paths > <dumper_out_file>' },
     'vpp_fib_pathlists':            { 'shell_cmd': 'vppctl sh fib path-lists > <dumper_out_file>' },
@@ -209,6 +222,7 @@ g_dumpers = {
     'vpp_fwabf_links':              { 'shell_cmd': 'vppctl sh fwabf link > <dumper_out_file>' },
     'vpp_fwabf_policies':           { 'shell_cmd': 'vppctl sh fwabf policy > <dumper_out_file>' },
     'vpp_fwabf_attachments':        { 'shell_cmd': 'vppctl sh fwabf attach > <dumper_out_file>' },
+    'vpp_l3xc':                     { 'shell_cmd': 'vppctl sh l3xc > <dumper_out_file>' },
     'vpp_neighbors':                { 'shell_cmd': 'vppctl sh ip neighbors > <dumper_out_file>' },
     'vpp_nat44_addresses':          { 'shell_cmd': 'vppctl show nat44 addresses verbose > <dumper_out_file>' },
     'vpp_nat44_hash_tables':        { 'shell_cmd': 'vppctl show nat44 hash tables > <dumper_out_file>' },
@@ -216,8 +230,11 @@ g_dumpers = {
     'vpp_nat44_interface_address':  { 'shell_cmd': 'vppctl show nat44 interface address > <dumper_out_file>' },
     'vpp_nat44_static_mappings':    { 'shell_cmd': 'vppctl show nat44 static mappings > <dumper_out_file>' },
     'vpp_nat44_sessions':           { 'shell_cmd': 'vppctl show nat44 sessions > <dumper_out_file>' },
+    'vpp_nat44_1to1_actions':       { 'shell_cmd': 'vppctl show nat44 1to1 acl-actions > <dumper_out_file>' },
     'vpp_nat44_summary':            { 'shell_cmd': 'vppctl show nat44 summary > <dumper_out_file>' },
     'vpp_tap_inject':               { 'shell_cmd': 'vppctl show tap-inject > <dumper_out_file>' },
+    'vpp_tap_inject_routes':        { 'shell_cmd': 'vppctl show tap-inject routes > <dumper_out_file>' },
+    'vpp_vrrp_vr':                  { 'shell_cmd': 'vppctl sh vrrp vr > <dumper_out_file>' },
     'vpp_vxlan_tunnel':             { 'shell_cmd': 'vppctl sh vxlan tunnel > <dumper_out_file>' },
     'vpp_qos_interface_config':     { 'shell_cmd': 'vppctl show dpdk interface hqos > <dumper_out_file>' },
     'vpp_qos_interface_stats':      { 'shell_cmd': 'vppctl show dpdk hqos queue > <dumper_out_file>' },
@@ -226,7 +243,8 @@ g_dumpers = {
 }
 
 class FwDump(FwObject):
-    def __init__(self, temp_folder=None, quiet=False, include_vpp_core=None):
+    def __init__(self, temp_folder=None, quiet=False, full_dump=False,
+                 include_all_logs=False, vpp_core_num=None):
 
         FwObject.__init__(self)
 
@@ -235,7 +253,15 @@ class FwDump(FwObject):
         self.prompt         = 'fwdump>> '
         self.zip_file       = None
         self.hostname       = os.uname()[1]
-        self.include_vpp_core = include_vpp_core
+        self.full_dump        = full_dump
+        self.include_all_logs = include_all_logs
+        self.vpp_core_num     = vpp_core_num
+        self.include_agent_etc = False  # include content of /etc/flexiwan/agent/ folder - *.sqlite files, configuration, etc.
+
+        if full_dump:
+            self.include_all_logs = True
+            self.include_agent_etc = True
+            self.vpp_core_num = 3 if self.vpp_core_num is None else self.vpp_core_num
 
         if not temp_folder:
             timestamp = fwutils.build_timestamped_filename('')
@@ -303,12 +329,16 @@ class FwDump(FwObject):
                     continue
 
 
-    def zip(self, filename=None, path=None, delete_temp_folder=True):
-        if not filename:
-            filename = fwutils.build_timestamped_filename('fwdump_%s' % self.hostname, '.tar.gz')
+    def zip(self, name, path, add_hostname, add_timestamp):
+        self.zip_file = name
+        if add_hostname:
+            self.zip_file += f'_{self.hostname}'
+        if self.full_dump:
+            self.zip_file += '_full'
+        if add_timestamp:
+            self.zip_file = fwutils.build_timestamped_filename(self.zip_file, '.tar.gz')
         if path:
-            filename = os.path.join(path, filename)
-        self.zip_file = filename
+            self.zip_file = os.path.join(path, self.zip_file)
 
         cmd = 'tar -zcf %s -C %s .' % (self.zip_file, self.temp_folder)
         try:
@@ -335,15 +365,29 @@ class FwDump(FwObject):
 
     def add_lte_files(self):
         try:
-            lte_interfaces = fwlte.get_lte_interfaces_dev_ids()
-            for dev_id in lte_interfaces:
-                lte_if_name = lte_interfaces[dev_id]
-                file_name = f'lte_{lte_if_name}'
+            dump_output_folder = f'{self.temp_folder}/lte'
+            os.system(f'mkdir -p {dump_output_folder}')
+
+            if_names_by_dev_ids = fwlte.get_if_names_by_dev_ids()
+            for dev_id in if_names_by_dev_ids:
+                if_name = if_names_by_dev_ids[dev_id]
+                file_name = f'lte_{if_name}'
                 g_dumpers[file_name] = {
                     'python': {
                         'func': 'fwlte.dump',
-                        'args': { 'dev_id': dev_id, 'lte_if_name': lte_if_name, 'prefix_path': f'{self.temp_folder}/{file_name}' } }
+                        'args': { 'lte_if_name': if_name, 'prefix_path': f'{dump_output_folder}/{file_name}' } }
                 }
+
+            # collect modem manager info
+            fwutils.exec_to_file(f'mmcli --list-modems -J 2>/dev/null', f'{dump_output_folder}/mmcli_list_modems.json')
+            with open(f'{dump_output_folder}/mmcli_list_modems.json', 'r') as f:
+                content = f.read()
+                if not content: # file can be empty if no modems exist in the machine
+                    return
+                output = json.loads(content)
+                for modem_path in output.get('modem-list', []):
+                    mm_modem_num = modem_path.split('/')[-1]
+                    fwutils.exec_to_file(f'mmcli -m {mm_modem_num} -J', f'{dump_output_folder}/mmcli_{mm_modem_num}.json')
         except:
             pass # Do not crash in case of LTE code error
 
@@ -353,10 +397,19 @@ class FwDump(FwObject):
 
         dumpers = list(g_dumpers.keys())
         self._dump(dumpers)
-        if self.include_vpp_core:
+        if self.include_all_logs:
+            os.system(f'mkdir -p {self.temp_folder}/logs')
+            os.system(f'cp /var/log/syslog*.gz {self.temp_folder}/logs/ 2>/dev/null')
+            os.system(f'cp /var/log/flexiwan/*.gz {self.temp_folder}/logs/ 2>/dev/null')
+
+        if self.vpp_core_num:
             corefile_dir = self.temp_folder + "/corefiles/"
             os.makedirs(corefile_dir)
-            vpp_coredump_copy_cores(corefile_dir, self.include_vpp_core)
+            vpp_coredump_copy_cores(corefile_dir, self.vpp_core_num)
+
+        if self.include_agent_etc:
+            os.system(f'mkdir -p {self.temp_folder}/fwagent')
+            os.system(f'cp -r /etc/flexiwan/agent/. {self.temp_folder}/fwagent/ 2>/dev/null')
 
     def dump_multilink(self):
         dumpers = [
@@ -383,8 +436,9 @@ class FwDump(FwObject):
         self._dump(dumpers)
 
 def main(args):
-    with FwDump(temp_folder=args.temp_folder, quiet=args.quiet,
-                include_vpp_core=args.include_vpp_core) as dump:
+    with FwDump(temp_folder=args.temp_folder, quiet=args.quiet, full_dump=args.full_dump,
+                include_all_logs=args.include_all_logs,
+                vpp_core_num=args.include_vpp_core) as dump:
 
         if args.feature:
             method_name = 'dump_'+ args.feature
@@ -397,7 +451,9 @@ def main(args):
             dump.dump_all()
 
         if args.dont_zip == False:
-            dump.zip(filename=args.zip_file, path=args.dest_folder)
+            dump.zip(args.name, args.dest_folder, (not args.no_hostname), (not args.no_timestamp))
+            # 'fwutils.fwdump(...)' exploits format of this print to get full name of the archive file.
+            # Take caution while changing it!
             print(dump.prompt + 'done: %s' % dump.zip_file)
         else:
             print(dump.prompt + 'done: %s' % dump.temp_folder)
@@ -414,13 +470,21 @@ if __name__ == '__main__':
                         help="don't archive dumped data into single file. Path to folder with dumps will be printed on exit.")
     parser.add_argument('--feature', choices=['multilink'], default=None,
                         help="dump info related to this feature only")
+    parser.add_argument('-f', '--full', action='store_true', dest='full_dump',
+                        help="Include all possible data, overwhelming user by size of final archive. Switches ON all -iX flags.")
+    parser.add_argument('-if', '--include_all_logs', action='store_true',
+                        help="Include all available logs, like archived syslog-s")
+    parser.add_argument('-ic', '--include_vpp_core', nargs='?', const=3, type=int, choices=range(0, 4),
+                        help="Include latest VPP coredump if available. Use --include_vpp_core=X to take last X coredumps")
+    parser.add_argument('-n', '--name', default='fwdump',
+                        help="the name to be used for the final archive file. If not provided, 'fwdump' will be used.")
+    parser.add_argument('-nh', '--no_hostname', default=False,
+                        help="Don't append hostname to the filename of the final archive")
+    parser.add_argument('-nt', '--no_timestamp', default=False,
+                        help="Don't append timestamp to the filename of the final archive")
     parser.add_argument('-q', '--quiet', action='store_true',
                         help="silent mode, overrides existing temporary folder if was provided with --temp_folder")
     parser.add_argument('--temp_folder', default=None,
                         help="folder where to keep not zipped dumped info")
-    parser.add_argument('--zip_file', default=None,
-                        help="filename to be used for the final archive, can be full/relative. If not specified, default name will be used and printed on exit.")
-    parser.add_argument('-c', '--include_vpp_core', nargs='?', const=3, type=int, choices=range(1, 4),
-                        help="Include VPP coredumps to be part of fwdump")
     args = parser.parse_args()
     main(args)

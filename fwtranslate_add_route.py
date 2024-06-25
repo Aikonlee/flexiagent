@@ -69,7 +69,8 @@ def add_route(params):
                                     'remove': False,
                                     'dev_id': params.get('dev_id'),
                                     'on_link': params.get('onLink'),
-                              }
+                                    'condition': params.get('condition'),
+                            }
     cmd['revert'] = {}
     cmd['revert']['func']   = "add_remove_route"
     cmd['revert']['module'] = "fwroutes"
@@ -81,7 +82,8 @@ def add_route(params):
                                     'remove': True,
                                     'dev_id': params.get('dev_id'),
                                     'on_link': params.get('onLink'),
-                              }
+                                    'condition': params.get('condition'),
+                            }
     cmd_list.append(cmd)
 
     # Add this static route to the ACL permit filter

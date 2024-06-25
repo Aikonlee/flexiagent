@@ -24,7 +24,7 @@ import copy
 import glob
 import os
 import re
-import subprocess
+import shutil
 import time
 import yaml
 
@@ -58,7 +58,13 @@ def backup_linux_netplan_files():
         if os.path.exists(fname):
             os.remove(fname)
 
-def restore_linux_netplan_files():
+def restore_linux_netplan_files_created_by_vpp():
+    '''
+    Restores netplan files modified by vpp.
+    Whenever vpp starts, the modified netplan files will receive fwrun prefix
+    (01-netcfg.fwrun.yaml) while the original netplan files have the backup
+    extension of fw_run_orig (01-netcfg.yaml.fworig)
+    '''
     files = glob.glob("/etc/netplan/*.fwrun.yaml") + \
             glob.glob("/lib/netplan/*.fwrun.yaml") + \
             glob.glob("/run/netplan/*.fwrun.yaml")
@@ -76,7 +82,34 @@ def restore_linux_netplan_files():
             os.remove(fname_backup)
 
     if files:
-        fwutils.netplan_apply('restore_linux_netplan_files')
+        fwutils.netplan_apply('restore_linux_netplan_files_created_by_vpp')
+    return files
+
+def restore_linux_netplan_files_created_by_flexiEdgeUI():
+    '''
+    Restores netplan files modified by edgeUI.
+    Whenever users modify Linux interfaces using edgeUI, the prefix is
+    baseline (01-netcfg.baseline.yaml) while the backup extension becomes fworig
+    (01-netcfg.yaml.fworig)
+    '''
+    files = glob.glob("/etc/netplan/*.baseline.yaml") + \
+            glob.glob("/lib/netplan/*.baseline.yaml") + \
+            glob.glob("/run/netplan/*.baseline.yaml")
+
+    for fname in files:
+        fname_run = fname
+        fname = fname_run.replace('baseline.yaml', 'yaml')
+        fname_backup = fname + '.fworig'
+
+        if os.path.exists(fname_run):
+            os.remove(fname_run)
+
+        if os.path.exists(fname_backup):
+            _copyfile(fname_backup, fname)
+            os.remove(fname_backup)
+
+    if files:
+        fwutils.netplan_apply('restore_linux_netplan_files_created_by_flexiEdgeUI')
     return files
 
 
@@ -87,14 +120,27 @@ def netplan_get_filepaths():
            glob.glob("/run/netplan/*.yaml")
 
 
-def netplan_unload_vpp_assigned_ports(assigned_linux_interfaces):
+def netplan_unload_assigned_ports(assigned_linux_interfaces):
     '''
-    The function is called after taking backup of original netplan file and
-    before adding VPP tap interfaces to netplan. The function modifies the system
-    netplan files (Common example: Modifies 50-cloud-init.yaml) i.e removes the
-    ports assigned to VPP from it and applies the updated config. Doing this is
-    needed to prevent, VPP tap-inject interfaces from getting renamed immediately
-    after create (due to set-name) by linux system network service.
+    This function is called after the agent has backed up the netplan files and
+    created fwrun.yaml files that we will modify and work with during the router startup.
+
+    In the fwrun files, we keep the configurations of unassigned interfaces as they are.
+    These files also include assigned interfaces with their Linux names, such as "eth0".
+
+    In most cases, it's alright to have unconfigured assigned interfaces in netplan before the add-interface processes.
+    This is because when the VPP service starts,
+    the assigned interfaces (eth0) will no longer exist in Linux as they'll move to DPDK control.
+    Therefore, "netplan apply" calls won't find those interfaces and won't make any changes.
+
+    However, having some interfaces in the fwrun files before the add-interface processing is problematic:
+    - For "set-name", we must prevent interfaces from being renamed immediately after the creation of the Tap-inject module.
+    - Non-DPDK interfaces (like WiFi) shouldn't have the old configuration now.
+    In both cases, they'll be configured on the corresponding add-interface.
+
+    Since we already have the old information in the backup files,
+    there is no need for it to be in the fwrun files.
+    Hence, this function removes the assigned interfaces.
 
     params assigned_linux_interfaces: List of Linux interface names assigned to VPP
     '''
@@ -114,12 +160,11 @@ def netplan_unload_vpp_assigned_ports(assigned_linux_interfaces):
                     ethernets = network['ethernets']
                     ethernets_updates = copy.deepcopy(ethernets)
                     for dev in ethernets:
-                        set_name = ethernets[dev].get('set-name', dev)
-                        if set_name in assigned_linux_interfaces:
+                        if_name = ethernets[dev].get('set-name', dev)
+                        if if_name in assigned_linux_interfaces:
                             del ethernets_updates[dev]
                             changed_ethernets = True
-                            fwglobals.log.debug("netplan_unload_vpp_assigned_ports: Device: %s \
-                                File: %s" % (set_name, fname))
+                            fwglobals.log.debug(f"netplan_unload_assigned_ports: Device: {if_name} File: {fname}")
                 if 'vlans' in network:
                     vlans = network['vlans']
                     vlans_updates = copy.deepcopy(vlans)
@@ -128,8 +173,7 @@ def netplan_unload_vpp_assigned_ports(assigned_linux_interfaces):
                         if link and link in assigned_linux_interfaces:
                             del vlans_updates[dev]
                             changed_vlans = True
-                            fwglobals.log.debug("netplan_unload_vpp_assigned_ports: Vlan: %s \
-                                File: %s" % (dev, fname))
+                            fwglobals.log.debug(f"netplan_unload_assigned_ports: Vlan: {dev} File: {fname}")
         if changed_ethernets:
             config['network']['ethernets'] = ethernets_updates
         if changed_vlans:
@@ -140,7 +184,7 @@ def netplan_unload_vpp_assigned_ports(assigned_linux_interfaces):
             netplan_apply = True
 
     if netplan_apply:
-        fwutils.netplan_apply('netplan_unload_vpp_assigned_ports')
+        fwutils.netplan_apply('netplan_unload_assigned_ports')
 
 
 def load_netplan_filenames(read_from_disk=False, get_only=False):
@@ -233,7 +277,7 @@ def _write_to_netplan_file(fname, config, **args):
 def _revert_netplan_file(fname, config, reason):
     fwglobals.log.error(reason)
     _write_to_netplan_file(fname, config)
-    fwutils.netplan_apply(f"add_remove_netplan_interface: {reason}")
+    fwutils.netplan_apply(f"_revert_netplan_file: {reason}")
 
 def _add_netplan_file(fname):
     if os.path.exists(fname):
@@ -337,6 +381,10 @@ def add_remove_netplan_interface(is_add, dev_id, ip, gw, metric, dhcp, type, dns
 
     old_ethernets = {}
     type = type.upper()
+
+    # no need to add the virtual loopback interface to netplan
+    if fwutils.is_loopback_interface(dev_id=dev_id):
+        return (True, None)
 
     if fwutils.is_vlan_interface(dev_id=dev_id):
         return add_remove_netplan_vlan(is_add, dev_id, ip, gw, metric, dhcp, type)
@@ -574,7 +622,7 @@ def add_remove_netplan_interface(is_add, dev_id, ip, gw, metric, dhcp, type, dns
         #
         if is_add and (ip or dhcp == "yes"):
             if_addr = fwutils.get_interface_address(ifname, log=False)
-            if not if_addr and fwutils.vpp_get_interface_status(dev_id=dev_id).get('link') == "up":
+            if not if_addr and fwutils.get_interface_linux_carrier_value(ifname) == '1':
                 for _ in range(10):
                     time.sleep(1)
                     if_addr = fwutils.get_interface_address(ifname, log=False)
@@ -802,3 +850,59 @@ def add_remove_netplan_vlan(is_add, dev_id, ip, gw, metric, dhcp, type):
         return (False, err_str)
 
     return (True, None)
+
+def generate_recovery_netplan():
+    '''Generates flexiwan.recovery.yaml file - the minimal possible network
+    configuration that should ensure internet connectivity.
+    This file takes the current address of the WAN interface and address
+    of the correspondent GW and put them into file as a static address.
+    Obviously, to generate the proper file, this function should be called,
+    when the networking works and internet is reachable. Therefore we call
+    this function on successful connection to flexiManage.
+    The WAN interface is figured out of the default routing rule.
+    More sophisticated logic will be implemented on demand :)
+    '''
+    # ensure no stale file in system if this function fails for any reason
+    os.system(f'rm -f {fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY}')
+
+    via, dev, dev_id, _, _ = fwutils.get_default_route()
+    if fwutils.is_non_dpdk_interface(dev_id):
+        fwglobals.log.error(f"generate_recovery_netplan: {dev_id} is not dpdk, not supported yet")
+        return
+    linux_dev = fwglobals.g.cache.dev_id_to_linux_name.get(dev_id)
+    if not linux_dev:
+        fwglobals.log.error(f"generate_recovery_netplan: no linux name for {dev_id}")
+        return
+
+    address = fwutils.get_interface_address(dev, log_on_failure=True)
+    recover_yaml = {
+        'network': {
+            'renderer': 'networkd',
+            'ethernets': {
+                linux_dev: {
+                    'dhcp4': False,
+                    'addresses': [ address ],
+                    'nameservers': {
+                        'addresses': fwglobals.g.DEFAULT_DNS_SERVERS
+                    },
+                    'routes': [
+                        { 'to': 'default', 'via': via, 'metric': 0 }
+                    ]
+                }
+            }
+        }
+    }
+
+    # Add network interface that might be used for debugging (or management)
+    debug_devices = fwglobals.g.cfg.debug['interfaces']['debugger_interface']['ethernets']
+    recover_yaml['network']['ethernets'].update(debug_devices)
+    with open(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY, 'w', encoding="utf-8") as fd:
+        yaml.dump(recover_yaml, fd)
+
+
+def activate_recovery_netplan():
+    fwglobals.log.debug("activate_recovery_netplan: replace all yaml-s with recovery one")
+    for filepath in glob.glob("/etc/netplan/*.yaml"):
+        shutil.move(filepath, f"{filepath}{fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT}")
+    shutil.copy(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY, fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE)
+    fwutils.netplan_apply('activate_recovery_netplan')
