@@ -158,7 +158,7 @@ class _RecoverNetplan(_RecoverAbstract):
     '''
     def start(self):
         if not os.path.exists(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY):
-            self.log.debug(f"recovery yaml was found: {fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY}")
+            self.log.debug(f"recovery yaml was not found: {fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY}")
             return
         if fwglobals.g.router_api.state_is_started():
             self.log.debug("VPP runs, can't recover")
@@ -229,8 +229,10 @@ class FwRecoverConnection(FwObject):
         self.active_recovery    = self._restore_active_recovery()
         self.router_cfg_changed = None
 
-    def _change_state(self, state):
-        self.log.debug(f'{self.state} -> {state}')
+    def _change_state(self, state, reason=""):
+        log_line = f'{self.state} -> {state} ({reason})' if reason else \
+                   f'{self.state} -> {state}'
+        self.log.debug(log_line)
         self.state = state
         self._store_active_recovery()
 
@@ -298,6 +300,10 @@ class FwRecoverConnection(FwObject):
             self._change_state(FwRecoveryState.IDLE)
             return
 
+        if self.state == FwRecoveryState.FAILED:
+            # If recovery failed and connection was not connected after that, we can't help
+            return
+
         # Feed the current recovery case with the 'reconnection failed' status,
         # check its state and if it finished (not IN_PROGRESS), move to the next recovery case.
         # The loop below skips recovery cases that are not able even to start recovery
@@ -312,5 +318,5 @@ class FwRecoverConnection(FwObject):
                 return
             next_idx = self.recoveries.index(self.active_recovery) + 1
             self.active_recovery = self.recoveries[next_idx]
-            self._change_state(FwRecoveryState.IN_PROGRESS)  # Call this before start()! It dumps data onto disk
+            self._change_state(FwRecoveryState.IN_PROGRESS, f'trying {self.active_recovery}')  # Call this before start()! It dumps data onto disk
             self.active_recovery.start()
