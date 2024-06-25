@@ -25,6 +25,7 @@ Translates LAN NAT policy request to a set of commands
 import copy
 import fwutils
 import fwglobals
+import ipaddress
 import fw_acl_command_helpers
 import fwroutes
 import fwtranslate_add_tunnel
@@ -111,14 +112,14 @@ def add_lan_nat_policy(params):
                                                             LAN_NAT_LOOPBACK_CACHE_KEY)
 
 
-    def get_lan_nat_match_acl_setup_commands (rules, cmd_list):
+    def get_lan_nat_match_acl_setup_commands (nat44_1to1_rules, cmd_list):
         """
         1. Generate commands to setup Match ACLs
         2. As part of the iteration, Build context of all NAT actions, SNAT prefixes and
         interface attachments. This shall later be used in subsequent command generation calls
 
-        :param rules: LAN NAT rules to be applied
-        :type rules: Array
+        :param nat44_1to1_rules: LAN NAT rules to be applied
+        :type nat44_1to1_rules: Array
         :param cmd_list: Array of generated configuration commands
         :type cmd_list: Array
         :return: NAT actions (Array), Source NAT prefixes (set) and NAT interfaces (Dict)
@@ -128,7 +129,7 @@ def add_lan_nat_policy(params):
         src_nat_prefixes = set()
         nat_interfaces = {'dev_ids': {}, 'bvi': {} }
 
-        for rule in rules:
+        for rule in nat44_1to1_rules:
             src_match_prefix = rule['source']['match']
             dst_match_prefix = None
             src_nat_prefix = rule['source']['action']
@@ -569,31 +570,209 @@ def add_lan_nat_policy(params):
         cmd_list.append(cmd)
 
 
-    ##############################
-    # Main of add-lan-nat-policy
-    ##############################
+    def process_lan_napt_rules (nat44_napt_rules):
+        """
+        Process LAN NAPT rules and extract the information on the interfaces
+        and addresses configured in it
 
-    if not params['nat44-1to1']:
+        :param nat44_napt_rules: NAPT configuration rules
+        :type nat44_napt_rules: Dict
+        :return: Set of NAPT interfaces and array of NAPT addresses
+        :rtype: Set, Array
+        """
+        interfaces = set()
+        nat_addresses = []
+
+        for rule in nat44_napt_rules:
+            for dev_id in rule['interfaces']:
+                interfaces.add(dev_id)
+            for address in rule['addresses']:
+                nat_start_address = int(ipaddress.IPv4Address(address['start']))
+                nat_end_address = int(ipaddress.IPv4Address(address['end']))
+                while (nat_start_address <= nat_end_address):
+                    nat_addresses.append(str(ipaddress.IPv4Address(nat_start_address)) + '/32')
+                    nat_start_address += 1
+        return interfaces, nat_addresses
+
+
+    def process_napt_interfaces (napt_interfaces, nat_interfaces):
+        """
+        Compare NAPT interfaces with NAT-1:1 interfaces and prepare an
+        unique array of the NAT interfaces
+
+        :param napt_interfaces: NAPT rules in the config message
+        :type napt_interfaces: Array
+        :param nat_interfaces: NAT interface context prepared during NAT_1to1 processing
+        :type nat_interfaces: Dict
+        :return: Array of L3 and Bridge interfaces additionally enabled by NAPT rules
+        :rtype: Array, Array
+        """
+        bvi_sw_if_index_array = []
+        napt_interface_array = []
+        for dev_id in napt_interfaces:
+            # Filter interfaces that were already part of NAT 1:1 and
+            # Map the interface to bridge-id if it is a bridged interface
+            bvi_sw_if_index = fwutils.dev_id_to_bvi_sw_if_index (dev_id)
+            if bvi_sw_if_index:
+                if not nat_interfaces or (not nat_interfaces['bvi'].get(bvi_sw_if_index)):
+                    bvi_sw_if_index_array.append(bvi_sw_if_index)
+            else:
+                if not nat_interfaces or (not nat_interfaces['dev_ids'].get(dev_id)):
+                    napt_interface_array.append(dev_id)
+
+        return napt_interface_array, bvi_sw_if_index_array
+
+
+    def get_lan_napt_interface_setup_commands (napt_interface_array, bvi_sw_index_array,
+                                               lo_nat_enable, cmd_list):
+        """
+        Enable NAT feature on the NAPT interfaces and loopback interface used in the reverse path
+
+        :param napt_interface_array: L3 interfaces that have NAPT rules
+        :type napt_interface_array: Array
+        :param bvi_sw_index_array: Bridge interfaces that have NAPT rules
+        :type bvi_sw_index_array: Array
+        :param lo_nat_enable: Flag that indicates to enable NAT feature on the loopback interface
+        :type lo_nat_enable: Boolean
+        :param cmd_list: Array of generated configuration commands
+        :type cmd_list: Array
+        """
+        for dev_id in napt_interface_array:
+
+            cmd = get_interface_nat_setup_command (None, dev_id, None,
+                                                   0x20) #NAT_IS_INSIDE = 0x20
+            cmd_list.append(cmd)
+            cmd = get_lan_nat_interface_ip4_setup_command (dev_id)
+            cmd_list.append(cmd)
+
+        for bvi_sw_if_index in bvi_sw_index_array:
+            cmd = get_interface_nat_setup_command (bvi_sw_if_index, None, None,
+                                                   0x20) #NAT_IS_INSIDE = 0x20
+            cmd_list.append(cmd)
+            cmd = get_lan_nat_interface_ip4_setup_command (None, bvi_sw_if_index)
+            cmd_list.append(cmd)
+
+        if lo_nat_enable:
+            cmd = get_interface_nat_setup_command (None, None, LAN_NAT_LOOPBACK_CACHE_KEY,
+                                                   0x10) # NAT_IS_OUTSIDE = 0x10
+            cmd_list.append(cmd)
+
+
+    def get_lan_napt_address_setup_commands (nat44_napt_rules, cmd_list):
+        """
+        Add NAPT addresses to the corresponding NAT interfaces
+
+        :param nat44_napt_rules: NAPT configuration rules
+        :type nat44_napt_rules: Dict
+        :param cmd_list: Array of generated configuration commands
+        :type cmd_list: Array
+        """
+        for rule in nat44_napt_rules:
+            sw_if_index_array = []
+            for dev_id in rule['interfaces']:
+                bvi_sw_if_index = fwutils.dev_id_to_bvi_sw_if_index (dev_id)
+                if bvi_sw_if_index:
+                    if not bvi_sw_if_index in sw_if_index_array:
+                        sw_if_index_array.append (bvi_sw_if_index)
+                else:
+                    sw_if_index_array.append(fwutils.dev_id_to_vpp_sw_if_index (dev_id))
+            for address in rule['addresses']:
+                nat_start_address = bytes(map(int, address['start'].split('.')))
+                nat_end_address = bytes(map(int, address['end'].split('.')))
+
+                args = {
+                    'is_add'                : True,
+                    'first_ip_address'      : nat_start_address,
+                    'last_ip_address'       : nat_end_address,
+                    'skip_auto_route_setup' : True,
+                    'sw_if_index_count'     : len (sw_if_index_array),
+                    'sw_if_index_array'     : sw_if_index_array
+                }
+
+                revert_args = {
+                    'is_add'                : False,
+                    'first_ip_address'      : nat_start_address,
+                    'last_ip_address'       : nat_end_address,
+                    'skip_auto_route_setup' : True,
+                }
+
+                cmd = {}
+                cmd['cmd'] = {}
+                cmd['cmd']['func']      = "call_vpp_api"
+                cmd['cmd']['object']    = "fwglobals.g.router_api.vpp_api"
+                cmd['cmd']['descr']     = "Enable NAT NAPT address: %s-%s" %\
+                    (address['start'], address['end'])
+                cmd['cmd']['params']    =   {
+                    'api'   : 'nat44_add_del_address_range',
+                    'args'  : args
+                }
+
+                cmd['revert'] = {}
+                cmd['revert']['func']      = "call_vpp_api"
+                cmd['revert']['object']    = "fwglobals.g.router_api.vpp_api"
+                cmd['revert']['descr']     = "Remove NAT NAPT address: %s-%s" %\
+                    (address['start'], address['end'])
+                cmd['revert']['params']    =   {
+                    'api'   : 'nat44_add_del_address_range',
+                    'args'  : revert_args
+                }
+                cmd_list.append(cmd)
+
+
+    ############################################################
+    # Main of add-lan-nat-policy
+    # Can take two type of rules
+    # (a) 1:1 NAT
+    # (b) Network address port translation (kind of Many:1 NAT)
+    ############################################################
+
+    nat44_1to1_params = params.get('nat44-1to1')
+    nat44_napt_params = params.get('nat44-napt')
+    if (not nat44_1to1_params) and (not nat44_napt_params):
         return cmd_list
 
+    nat_interfaces = None
     # Setup NAT-loopback interface specifics
     get_nat_loopback_interface_setup_commands (cmd_list)
 
-    # Setup Match ACLs and build contexts of NAT-Actions, SNAT prefixes and LAN-NAT interfaces
-    nat_actions, src_nat_prefixes, nat_interfaces = get_lan_nat_match_acl_setup_commands(
-        params['nat44-1to1'], cmd_list)
+    if nat44_1to1_params:
+        # Setup Match ACLs and build contexts of NAT-Actions, SNAT prefixes and LAN-NAT interfaces
+        nat_actions, src_nat_prefixes, nat_interfaces = get_lan_nat_match_acl_setup_commands(
+            nat44_1to1_params, cmd_list)
 
-    # Setup SNAT route to process return packets
-    get_lan_nat_route_setup_commands (src_nat_prefixes, cmd_list)
+        # Setup SNAT route to process return packets
+        get_lan_nat_route_setup_commands (src_nat_prefixes, cmd_list)
 
-    # Setup LAN-NAT actions to be applied on ACL match
-    get_lan_nat_1to1_action_setup_commands (nat_actions, cmd_list)
+        # Setup LAN-NAT actions to be applied on ACL match
+        get_lan_nat_1to1_action_setup_commands (nat_actions, cmd_list)
 
-    # Setup FRR for SNAT prefix route propagation - To get return packets
-    get_lan_nat_frr_setup_commands (src_nat_prefixes, cmd_list)
+        # Setup FRR for SNAT prefix route propagation - To get return packets
+        get_lan_nat_frr_setup_commands (src_nat_prefixes, cmd_list)
 
-    # Setup Match ACL attachments on the LAN and loopback interfaces
-    get_lan_nat_interface_setup_commands (nat_interfaces, cmd_list)
+        # Setup Match ACL attachments on the LAN and loopback interfaces
+        get_lan_nat_interface_setup_commands (nat_interfaces, cmd_list)
+
+    if nat44_napt_params:
+        # build contexts of NAT addresses and interfaces used in NAPT
+        napt_interfaces, napt_addresses = process_lan_napt_rules(nat44_napt_params)
+
+        # Remove NAPT interfaces that were already in LAN NAT configuration
+        napt_interface_array, bvi_sw_if_index_array =\
+            process_napt_interfaces (napt_interfaces, nat_interfaces)
+
+        # Enable NAT on the NAPT interfaces
+        get_lan_napt_interface_setup_commands (napt_interface_array, bvi_sw_if_index_array,
+                                               False if nat44_1to1_params else True,
+                                               cmd_list)
+
+        # Setup SNAT route to process return packets
+        get_lan_nat_route_setup_commands(napt_addresses, cmd_list)
+
+        # Setup FRR for SNAT prefix route propagation - To get return packets
+        get_lan_nat_frr_setup_commands (napt_addresses, cmd_list)
+
+        # Add LAN NAPT addresses to the NAT module
+        get_lan_napt_address_setup_commands (nat44_napt_params, cmd_list)
 
     return cmd_list
 
