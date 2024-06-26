@@ -791,7 +791,8 @@ modify_interface_ignored_params = {
     'configuration': {
         'automaticSwitchover': None,
         'tryPrimaryAfter': None,
-        'slots': {}
+        'slots': {},
+        'dualSimEnabled': None
     }
 }
 

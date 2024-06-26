@@ -64,7 +64,7 @@ def peer_stats_get_ping_time(tunnels):
         interface = tunnel['interface']
         tunnel_id = tunnel['tunnel_id']
         hosts =  tunnel.get('hosts_to_ping')
-        timeout = tunnel.get('ping_timeout', fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT)
+        timeout = tunnel.get('ping_timeout', fwglobals.g.cfg.WAN_MONITOR_ATTEMPT_TIMEOUT)
         rows = None
 
         if not hosts:
@@ -105,7 +105,7 @@ def tunnel_stats_get_ping_time(tunnels):
     if not tunnels:
         return ret
 
-    cmd = "fping %s -C 1 -q -t %s" % (" ".join(tunnels.keys()), fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT)
+    cmd = "fping %s -C 1 -q -t %s" % (" ".join(tunnels.keys()), fwglobals.g.cfg.WAN_MONITOR_ATTEMPT_TIMEOUT)
 
     # use single process with process_id = 0 for all non-peering tunnels
     # and combine fping into one call with multiple destinations
@@ -298,17 +298,21 @@ def get_tunnel_info():
     return remote_loopbacks
 
 def get_peer_monitoring_conf(ip_monitor_id, url_monitor_id):
-    ip_monitor_conf = fwglobals.g.system_cfg.get_link_monitor(ip_monitor_id)
-    url_monitor_conf = fwglobals.g.system_cfg.get_link_monitor(url_monitor_id)
-
     hosts_to_ping = []
     timeout = 1000
-    if ip_monitor_conf:
-        hosts_to_ping += ip_monitor_conf.get(ip_monitor_conf.get('type'), {}).get('servers', [])
-        timeout = max(ip_monitor_conf.get(ip_monitor_conf.get('type'), {}).get('timeout', 1000), timeout)
-    if url_monitor_conf:
-        hosts_to_ping += url_monitor_conf.get(url_monitor_conf.get('type'), {}).get('domains', [])
-        timeout = max(url_monitor_conf.get(url_monitor_conf.get('type'), {}).get('timeout', 1000), timeout)
+
+    if ip_monitor_id:
+        ip_monitor_conf = fwglobals.g.system_cfg.get_link_monitors(ip_monitor_id)
+        if ip_monitor_conf:
+            hosts_to_ping += ip_monitor_conf[0].get(ip_monitor_conf[0].get('type'), {}).get('servers', [])
+            timeout = max(ip_monitor_conf[0].get(ip_monitor_conf[0].get('type'), {}).get('timeout', 1000), timeout)
+
+    if url_monitor_id:
+        url_monitor_conf = fwglobals.g.system_cfg.get_link_monitors(url_monitor_id)
+        if url_monitor_conf:
+            hosts_to_ping += url_monitor_conf[0].get(url_monitor_conf[0].get('type'), {}).get('domains', [])
+            timeout = max(url_monitor_conf[0].get(url_monitor_conf[0].get('type'), {}).get('timeout', 1000), timeout)
+
     return hosts_to_ping, timeout
 
 def tunnel_stats_add(params):

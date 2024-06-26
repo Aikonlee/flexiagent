@@ -25,8 +25,7 @@ import fwglobals
 #   "entity": "agent",
 #   "message": "add-link-monitor",
 #   "params": {
-#     "_id": "6665bbff9c180f8bc4c0f322",
-#     "name": "WAN Monitoring",
+#     "id": "6665bbff9c180f8bc4c0f322",
 #     "type": "icmp",
 #     "icmp": {
 #       "servers": [
@@ -52,7 +51,6 @@ def modify_link_monitor(new_params, old_params):
     return []
 
 modify_link_monitor_supported_params = {
-    "name": None,
     "icmp": None,
     "url": None
 }
@@ -64,4 +62,4 @@ def get_request_key(params):
 
     :returns: request key for add-link-monitor request.
     """
-    return 'add-link-monitor-' + params['_id']
+    return 'add-link-monitor-' + params['id']

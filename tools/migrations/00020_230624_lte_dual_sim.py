@@ -40,7 +40,7 @@ def migrate(prev_version=None, new_version=None, upgrade=True):
             return
         with FwSystemCfg(requests_db_path) as system_cfg:
             system_cfg.set_translators(fwsystem_translators)
-            add_lte_requests = system_cfg.get_add_lte()
+            add_lte_requests = system_cfg.get_lte()
 
             if not add_lte_requests:
                 return

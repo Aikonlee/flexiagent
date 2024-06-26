@@ -2034,6 +2034,16 @@ def add_tunnel(params):
 def modify_peer_tunnel(new_params, old_params):
     cmd_list = []
 
+    peer_conf = new_params['peer']
+    if 'ipMonitor' not in peer_conf and 'urlMonitor' not in peer_conf:
+        return []
+
+    if 'ipMonitor' in peer_conf:
+        old_params['peer']['ipMonitor'] = peer_conf.get('ipMonitor')
+
+    if 'urlMonitor' in peer_conf:
+        old_params['peer']['urlMonitor'] = peer_conf.get('urlMonitor')
+
     # Remove tunnel statistics entry for this tunnel
     cmd = {}
     cmd['cmd'] = {}

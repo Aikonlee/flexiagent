@@ -382,7 +382,13 @@ class FWAGENT_API(FwObject):
         :returns: Dictionary status code.
         """
         try:
-            fwglobals.g.modems.get(params['dev_id']).reset(reset_blocked_network=True)
+            dev_id = params.get('dev_id')
+            modem = fwglobals.g.modems.get(dev_id)
+            if not modem:
+                raise Exception(f'Modem is not found for {dev_id}')
+
+            modem.reset()
+            modem.reset_sim_blocked_networks()
 
             # restore lte connection if needed
             fwglobals.g.system_api.restore_configuration(types=['add-lte'])

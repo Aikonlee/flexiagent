@@ -77,12 +77,16 @@ class FwSystemCfg(FwCfgDatabase):
             return None
         return notifications_config_req[0]
 
-    def get_add_lte(self):
+    def get_lte(self):
         return self.get_requests('add-lte')
 
-    def get_link_monitor(self, id):
+    def get_link_monitors(self, link_monitor_id=None):
         link_monitors = self.get_requests('add-link-monitor')
+        if not link_monitor_id:
+            return link_monitors
+
+        result = []
         for link_monitor in link_monitors:
-            if id == link_monitor.get('_id'):
-                return link_monitor
-        return None
+            if link_monitor_id and link_monitor_id == link_monitor.get('id'):
+                result.append(link_monitor)
+        return result

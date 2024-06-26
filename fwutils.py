@@ -3576,7 +3576,7 @@ def get_min_metric_device(skip_dev_id):
         fwglobals.log.trace("Min Metric Check (Device: %s) Metric: %s" %
             (wan['dev_id'], metric_iter_str))
         metric_iter = int(metric_iter_str or 0)
-        metric_iter = get_wan_failover_metric(wan['dev_id'], metric_iter)
+        metric_iter = get_wan_failover_metric(metric_iter, dev_id=wan['dev_id'])
         fwglobals.log.trace("Min Metric Check (Device: %s) FO Metric: %d" %
             (wan['dev_id'], metric_iter))
         if metric_iter < metric_min:
@@ -3895,12 +3895,6 @@ def map_keys_to_acl_ids(keys, cmd_cache):
     for key in keys:
         out_keys.append(cmd_cache[key])
     return out_keys
-
-def build_tunnel_tum_by_loopback_ip(loopback_ip):
-    split_ip = loopback_ip.split('.')
-    l = int(split_ip[2])
-    h = int(split_ip[3])
-    return (l * 127) + (h / 2 - 1)
 
 def build_timestamped_filename(filename, ext='', separator='_'):
     '''Incorporates date and time into the filename in format "%Y%M%d_%H%M%S".
@@ -4474,8 +4468,7 @@ class DYNAMIC_INTERVAL():
             if self.failures % 3 == 0:   # forgive 3 failure before increasing interval
                 self.current = min(self.max, self.current * 2)
         else:
-            self.current  = self.default
-            self.failures = 0
+            self.reset()
 
     def reset(self):
         self.current  = self.default

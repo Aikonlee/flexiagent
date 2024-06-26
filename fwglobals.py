@@ -205,13 +205,15 @@ class Fwglobals(FwObject):
             DEFAULT_UUID           = None
             DEFAULT_WAN_MONITOR_UNASSIGNED_INTERFACES = True
             DEFAULT_WAN_MONITOR_SERVERS = ['1.1.1.1','8.8.8.8']
-            DEFAULT_WAN_MONITOR_PROBE_TIMEOUT = 1000  # msec
+            DEFAULT_WAN_MONITOR_ATTEMPT_TIMEOUT = 1000  # msec
             DEFAULT_WAN_MONITOR_WINDOW_SIZE = 20
             DEFAULT_WAN_MONITOR_THRESHOLD = 12
             DEFAULT_DAEMON_SOCKET_NAME  = "127.0.0.1:9090"  # Used for RPC to daemon
             DEFAULT_WATCHDOG_DEADLOCK_ENABLED     = True
             DEFAULT_WATCHDOG_CONNECTION_ENABLED   = True
             DEFAULT_WATCHDOG_ROUTER_CFG_WINDOW    = 240  # If user changed configuration in last 240 seconds, VPP might be stopped
+            DEFAULT_LTE_SWITCHOVER_INTERVAL           = 60 * 10 #  10 minutes
+            DEFAULT_LTE_SWITCHOVER_OPERATOR_INTERVAL  = 60 * 2 #  2 minutes
             try:
                 with open(filename, 'r') as conf_file:
                     conf = yaml.load(conf_file, Loader=yaml.SafeLoader)
@@ -221,17 +223,19 @@ class Fwglobals(FwObject):
                 self.MANAGEMENT_URL = agent_conf.get('server', DEFAULT_MANAGEMENT_URL)
                 self.TOKEN_FILE     = agent_conf.get('token',  DEFAULT_TOKEN_FILE)
                 self.UUID           = agent_conf.get('uuid',   DEFAULT_UUID)
-                self.DAEMON_SOCKET_NAME  = agent_conf.get('daemon_socket',  DEFAULT_DAEMON_SOCKET_NAME)
-                self.WATCHDOG_DEADLOCK_ENABLED         = agent_conf.get('watchdog',{}).get('deadlock',{}).get('enabled',  DEFAULT_WATCHDOG_DEADLOCK_ENABLED)
 
                 # WAN Monitoring
                 self.WAN_MONITOR_UNASSIGNED_INTERFACES = agent_conf.get('monitor_wan',{}).get('monitor_unassigned_interfaces', DEFAULT_WAN_MONITOR_UNASSIGNED_INTERFACES)
                 self.WAN_MONITOR_SERVERS               = agent_conf.get('monitor_wan',{}).get('servers', DEFAULT_WAN_MONITOR_SERVERS)
-                self.WAN_MONITOR_PROBE_TIMEOUT         = agent_conf.get('monitor_wan',{}).get('probe_timeout', DEFAULT_WAN_MONITOR_PROBE_TIMEOUT)
+                self.WAN_MONITOR_ATTEMPT_TIMEOUT       = agent_conf.get('monitor_wan',{}).get('probe_timeout', DEFAULT_WAN_MONITOR_ATTEMPT_TIMEOUT)
                 self.WAN_MONITORING_WINDOW_SIZE        = DEFAULT_WAN_MONITOR_WINDOW_SIZE
                 self.WAN_MONITORING_THRESHOLD          = DEFAULT_WAN_MONITOR_THRESHOLD
 
-                self.DAEMON_SOCKET_NAME  = agent_conf.get('daemon_socket',  DEFAULT_DAEMON_SOCKET_NAME)
+                # LTE Switchover
+                self.LTE_SWITCHOVER_INTERVAL           = DEFAULT_LTE_SWITCHOVER_INTERVAL
+                self.LTE_SWITCHOVER_OPERATOR_INTERVAL  = DEFAULT_LTE_SWITCHOVER_OPERATOR_INTERVAL
+
+                self.DAEMON_SOCKET_NAME                = agent_conf.get('daemon_socket',  DEFAULT_DAEMON_SOCKET_NAME)
                 self.WATCHDOG_DEADLOCK_ENABLED         = agent_conf.get('watchdog',{}).get('deadlock',{}).get('enabled',  DEFAULT_WATCHDOG_DEADLOCK_ENABLED)
                 self.WATCHDOG_CONNECTION_ENABLED       = agent_conf.get('watchdog',{}).get('connection',{}).get('enabled',  DEFAULT_WATCHDOG_CONNECTION_ENABLED)
                 self.WATCHDOG_ROUTER_CFG_WINDOW        = agent_conf.get('watchdog',{}).get('connection',{}).get('router_cfg_window',  DEFAULT_WATCHDOG_ROUTER_CFG_WINDOW)
@@ -255,13 +259,15 @@ class Fwglobals(FwObject):
                 self.MANAGEMENT_URL = DEFAULT_MANAGEMENT_URL
                 self.TOKEN_FILE     = DEFAULT_TOKEN_FILE
                 self.UUID           = DEFAULT_UUID
-                self.DAEMON_SOCKET_NAME  = DEFAULT_DAEMON_SOCKET_NAME
+                self.DAEMON_SOCKET_NAME                = DEFAULT_DAEMON_SOCKET_NAME
                 self.WATCHDOG_DEADLOCK_ENABLED         = DEFAULT_WATCHDOG_DEADLOCK_ENABLED
                 self.WAN_MONITOR_UNASSIGNED_INTERFACES = DEFAULT_WAN_MONITOR_UNASSIGNED_INTERFACES
                 self.WAN_MONITOR_SERVERS               = DEFAULT_WAN_MONITOR_SERVERS
-                self.WAN_MONITOR_PROBE_TIMEOUT         = DEFAULT_WAN_MONITOR_PROBE_TIMEOUT
+                self.WAN_MONITOR_ATTEMPT_TIMEOUT       = DEFAULT_WAN_MONITOR_ATTEMPT_TIMEOUT
                 self.WAN_MONITORING_WINDOW_SIZE        = DEFAULT_WAN_MONITOR_WINDOW_SIZE
                 self.WAN_MONITORING_THRESHOLD          = DEFAULT_WAN_MONITOR_THRESHOLD
+                self.LTE_SWITCHOVER_INTERVAL           = DEFAULT_LTE_SWITCHOVER_INTERVAL
+                self.LTE_SWITCHOVER_OPERATOR_INTERVAL  = DEFAULT_LTE_SWITCHOVER_OPERATOR_INTERVAL
 
                 self.DAEMON_SOCKET_NAME                = DEFAULT_DAEMON_SOCKET_NAME
                 self.WATCHDOG_DEADLOCK_ENABLED         = DEFAULT_WATCHDOG_DEADLOCK_ENABLED

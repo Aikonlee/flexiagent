@@ -123,11 +123,12 @@ class FWSYSTEM_API(FwCfgRequestHandler):
         is_all_lte_interfaces_connected = True
         check_lte_connectivity = ticks % self.lte_reconnect_interval.current == 0
         check_lte_ip = ticks % 30 == 0
+        check_lte_switchover = ticks % 3 == 0
 
-        wan_list = fwglobals.g.system_cfg.dump(types=['add-lte'])
-        for wan in wan_list:
-            dev_id = wan['params']['dev_id']
-            metric = wan['params']['metric'] or '0'
+        lte_requests = fwglobals.g.system_cfg.get_lte()
+        for params in lte_requests:
+            dev_id = params['dev_id']
+            metric = params['metric'] or '0'
 
             modem = fwglobals.g.modems.get(dev_id)
 
@@ -149,7 +150,8 @@ class FWSYSTEM_API(FwCfgRequestHandler):
             if check_lte_ip:
                 modem.check_ip_change(metric)
 
-            modem.check_switchover(wan['params'])
+            if check_lte_switchover and fwglobals.g.wan_monitor.initialized:
+                modem.check_operator_switchover(params)
 
         if check_lte_connectivity:
             self.lte_reconnect_interval.update(failure=not is_all_lte_interfaces_connected)

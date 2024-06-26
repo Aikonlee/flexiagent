@@ -204,14 +204,19 @@ class FwRouterCfg(FwCfgDatabase):
 
         result = []
         for tunnel in tunnels:
-            loopback_ifc = tunnel.get('loopback-iface', {})
-            if routing and routing != loopback_ifc.get('routing'):
-                continue
+            if routing:
+                if 'peer' in tunnel:
+                    tunnel_routing = tunnel.get('peer').get('routing')
+                else:
+                    tunnel_routing = tunnel.get('loopback-iface').get('routing')
+
+                if tunnel_routing != routing:
+                    continue
             if loopback_ip:
                 if 'peer' in tunnel:
                     network = IPNetwork(tunnel.get('peer').get('addr'))
                 else:
-                    network = IPNetwork(tunnel.get('loopback-iface', {}).get('addr'))
+                    network = IPNetwork(tunnel.get('loopback-iface').get('addr'))
 
                 if not IPNetwork(loopback_ip) in network:
                     continue
