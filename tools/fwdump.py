@@ -57,6 +57,9 @@ g = fwglobals.Fwglobals()
 
 fwglobals.initialize()
 
+have_root_privileges = fwutils.check_root_access(log_errors=False)
+
+
 # Special variables in the dumper commands are substituted in run time as follows:
 #   <dumper_out_file> -> '<temporary_folder>/<dumper>.log'
 #   <temp_folder>     -> current folder or --temp_folder script argument
@@ -92,7 +95,9 @@ g_dumpers = {
     'linux_dpdk_devbind_status':    { 'shell_cmd': 'dpdk-devbind -s > <dumper_out_file>' },
     'linux_grub':                   { 'shell_cmd': 'cp /etc/default/grub <temp_folder>/linux_grub.log 2>/dev/null ; ' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'linux_hardware':               { 'shell_cmd': 'dmidecode > <dumper_out_file>' },
+    'linux_hardware':               { 'shell_cmd': 'dmidecode > <dumper_out_file>',
+                                      'requires_root': True,
+                                    },
     'linux_interfaces':             { 'shell_cmd': 'ip addr > <dumper_out_file>' },
     'linux_wifi':                   { 'shell_cmd': 'iwconfig > <dumper_out_file> 2>/dev/null ;' },
     'linux_lsb_release':            { 'shell_cmd': 'cp /etc/lsb-release <temp_folder>/linux_lsb-release.log 2>/dev/null ; ' +
@@ -112,7 +117,9 @@ g_dumpers = {
                                                    'echo "vppctl: $(pidof vppctl)" >> <dumper_out_file>; '},
     'linux_pppoe':                  { 'shell_cmd': 'mkdir -p <temp_folder>/linux_pppoe/etc/ && ' +
                                                    'cp -r /etc/ppp/ <temp_folder>/linux_pppoe/etc 2>/dev/null && ' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+                                                   'true',         # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+                                      'requires_root': True,
+                                    },
     'linux_ps':                     { 'shell_cmd': 'ps -ww -elf > <dumper_out_file>' },
     'linux_ram':                    { 'shell_cmd': 'free > <dumper_out_file>' },
     'linux_resolvconf':             { 'shell_cmd': 'mkdir -p <temp_folder>/linux_resolvconf/ && ' +
@@ -121,6 +128,7 @@ g_dumpers = {
                                                    'cp /etc/resolvconf/resolv.conf.d/head   <temp_folder>/linux_resolvconf 2>/dev/null ; ' +
                                                    'cp /etc/resolvconf/resolv.conf.d/tail   <temp_folder>/linux_resolvconf 2>/dev/null ; ' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+    'linux_invoked_under_root':     { 'shell_cmd': f'echo {have_root_privileges} > <dumper_out_file>' },
     'linux_routes':                 { 'shell_cmd': 'ip route > <dumper_out_file>' },
     'linux_sys_class_net':          { 'shell_cmd': 'ls -l /sys/class/net/ > <dumper_out_file>' },
     'linux_syslog':                 { 'shell_cmd': 'mkdir -p <temp_folder>/logs && ' +
@@ -141,7 +149,9 @@ g_dumpers = {
     ############################################################################
     # FRR stuff - !!! PLEASE KEEP ALPHABET ORDER !!!
     #
-    'frr_conf':                     { 'shell_cmd': 'mkdir -p <temp_folder>/frr && cp /etc/frr/* <temp_folder>/frr/ 2>/dev/null' },
+    'frr_conf':                     { 'shell_cmd': 'mkdir -p <temp_folder>/frr && cp /etc/frr/* <temp_folder>/frr/ 2>/dev/null',
+                                      'requires_root': True,
+                                    },
     'frr_bgp_summary':              { 'shell_cmd': f'vtysh -c "show bgp summary" > <temp_folder>/frr/frr_bgp_summary.json 2>/dev/null ;' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
     'frr_ip_bgp':                   { 'shell_cmd': f'vtysh -c "show ip bgp" > <temp_folder>/frr/frr_ip_bgp.log 2>/dev/null ;' +
@@ -311,6 +321,14 @@ class FwDump(FwObject):
                 # Substitute special variables
                 cmd = re.sub('<temp_folder>', self.temp_folder, cmd)
                 cmd = re.sub('<dumper_out_file>', output_file, cmd)
+                # add 'sudo' if needed
+                if not have_root_privileges and \
+                    (dumper.startswith('vpp_') or g_dumpers[dumper].get('requires_root')):
+                    # if dumper has 'mkdir' and we enforce superuser, 'chmod 777' for all these
+                    # directories to ensure successful writing into them.
+                    cmd = re.sub('(mkdir -p[ ]+)([^ ]+)', r'\g<1>\g<2> && chmod 777 \g<2>', cmd)
+                    # now prepend 'sudo' globally for the whole command
+                    cmd = "sudo sh -c '" + cmd + "'"
                 try:
                     subprocess.check_call(cmd, shell=True)
                 except Exception as e:
@@ -339,6 +357,9 @@ class FwDump(FwObject):
             self.zip_file = fwutils.build_timestamped_filename(self.zip_file, '.tar.gz')
         if path:
             self.zip_file = os.path.join(path, self.zip_file)
+
+        if not have_root_privileges:
+            os.system(f'sudo chmod 777 -R {self.temp_folder}')
 
         cmd = 'tar -zcf %s -C %s .' % (self.zip_file, self.temp_folder)
         try:
