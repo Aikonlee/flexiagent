@@ -341,7 +341,7 @@ class FwStatistics(FwObject):
         reconfig                     = self.device_info.get('reconfig',"")
         ikev2_certificate_expiration = self.device_info.get('ikev2', {})
         apps_stats = fwglobals.g.applications_api.get_stats()
-
+        pppoe_stats = fwglobals.g.pppoe.get_interfaces_stats()
 
         # If the list of updates is empty, append a dummy update to
         # set the most up-to-date status of the router. If not, update
@@ -376,7 +376,7 @@ class FwStatistics(FwObject):
                 'alerts_hash': fwglobals.g.notifications.get_alerts_hash(),
                 'wan_monitoring': fwglobals.g.wan_monitor.get_stats(),
                 'dhcp': {},
-                'pppoe_stats': pppoe.get_interfaces_stats()
+                'pppoe_stats': pppoe_stats
             }
             res_update_list.append(info)
         else:

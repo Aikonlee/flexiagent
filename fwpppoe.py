@@ -726,7 +726,6 @@ class FwPppoeClient(FwObject):
                 "gw": pppoe_iface.gw,
                 "error": get_pppoe_error(if_name)
             }
-            self.log.error(f'~~~~~get_interfaces_stats adding status of {dev_id}, {if_name}')
             interfaces_stats.append(status)
 
         return interfaces_stats
