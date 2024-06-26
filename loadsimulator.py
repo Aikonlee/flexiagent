@@ -26,6 +26,8 @@ import fwglobals
 import random
 import time
 import signal
+import os
+import psutil
 
 import fwagent
 
@@ -88,19 +90,21 @@ class LoadSimulator(FwObject):
         self.started = True
         if reconnect:
             devices_info = self.db.fetch('devices_info', [])
-            if not devices_info:
-                self.log.error("No simulate devices are registered to reconnect")
-                return
 
             for device_info in devices_info:
-                if not device_info.get('connected', False):
+                pid = device_info['created_by_process']
+                start_time = device_info['process_created_time']
+                if not self.is_process_alive(pid, start_time):
                     t = threading.Thread(
                             target=self.device_thread,
                             name='Simulate Device Thread',
                             args=(None, device_info['machine_id'], device_info['device_token'], True))
                     self.simulate_threads.append(t)
                     t.start()
-            if not self.simulate_threads: return  #if No thread started, close the reconnect
+            if not self.simulate_threads:
+                self.log.info("No simulate devices are registered to reconnect")
+                fwglobals.g.destroy_agent()
+                return  #if No thread started, close the reconnect
         else:
             for id in range(count):
                 simulated_agent = agent if id == 0 else None
@@ -137,13 +141,23 @@ class LoadSimulator(FwObject):
             self.log.info(f"agent {machine_id}: registered")
             # Update device information in the database
             device_info_list = self.db.fetch('devices_info', [])
-            device_info_list.append({"machine_id": machine_id, "device_token": device_token, "connected": True})
+            device_info_list.append({
+                                    "machine_id": machine_id,
+                                    "device_token": device_token,
+                                    "created_by_process": os.getpid(),
+                                    "process_created_time": self.get_process_time(os.getpid())
+                                    })
             self.db.put('devices_info', device_info_list)
         else:
-            # Mark the device as connected in the database
+            # Update device information in the database on reconnect
             devices_info = self.db.fetch('devices_info', [])
-            next((device_info for device_info in devices_info if device_info['machine_id'] == machine_id), {}).update({'connected': True})
-            self.db.put('devices_info', devices_info)
+            for device_info in devices_info:
+                if device_info['machine_id'] == machine_id:
+                    device_info.update({
+                                        "created_by_process": os.getpid(),
+                                        "process_created_time": self.get_process_time(os.getpid())
+                                        })
+                    self.db.put('devices_info', devices_info)
 
         while not agent.connect(machine_id, device_token)[0] and self.started:
             retry_sec = random.randint(fwglobals.g.RETRY_INTERVAL_MIN, fwglobals.g.RETRY_INTERVAL_MAX)
@@ -153,14 +167,22 @@ class LoadSimulator(FwObject):
         while agent.ws.is_connected():
             agent.receive(timeout=1)
 
-        # Mark the device as disconnected in the database
-        devices_info = self.db.fetch('devices_info', [])
-        updated_devices_info = [dict(device_info, connected=False) if device_info['machine_id'] == machine_id else device_info for device_info in devices_info]
-        self.db.put('devices_info', updated_devices_info)
+    def is_process_alive(self, pid, start_time):
+        """Check if the process with the given PID and start time is still running."""
+        try:
+            proc = psutil.Process(pid)
+            return int(proc.create_time()) == start_time
+        except psutil.NoSuchProcess:
+            return False
+
+    def get_process_time(self, pid):
+        return int(psutil.Process(pid).create_time())
 
     def reset_devices_list(self):
         """Reset the device list in the database."""
         self.db.put('devices_info', [])
+        time.sleep(1)
+        self.log.info(f"{self.db} > database reset successfully")
 
     def update_stats(self):
         """Update fake statistics.
@@ -223,14 +245,12 @@ class LoadSimulator(FwObject):
             'utc': time.time()
         })
 
-def simulate(count, reconnect, reset):
+def simulate(count, reconnect, delete):
     fwglobals.g.loadsimulator = LoadSimulator()
-    if reset:
+    if delete:
         fwglobals.g.loadsimulator.reset_devices_list()
         return
-    if not reconnect:
-        reset_choice = input("Do you want to reset the device list before starting? (yes/no): ").strip().lower()
-        if reset_choice in ["yes", "y"]: fwglobals.g.loadsimulator.reset_devices_list()
+    fwglobals.g.cfg.debug['agent']['requests']['ignored'].append("sync-device")
     fwglobals.g.loadsimulator.start(count, reconnect)
     # Press CTRL-C to stop the simulation
 
