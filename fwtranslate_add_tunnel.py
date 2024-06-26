@@ -187,6 +187,7 @@ def set_loopback_ip_and_bring_up(cmd_list, addr, cache_key, internal=False):
                             'prefix': addr,
                             'substs': [ { 'add_param':'sw_if_index', 'val_by_key':cache_key} ]
                         },
+                        'ignore_retval': False,
         }
         cmd['revert'] = {}
         cmd['revert']['func']   = "call_vpp_api"
@@ -214,6 +215,7 @@ def set_loopback_ip_and_bring_up(cmd_list, addr, cache_key, internal=False):
                             'flags':  1, # VppEnum.vl_api_if_status_flags_t.IF_STATUS_API_FLAG_ADMIN_UP
                             'substs': [ { 'add_param':'sw_if_index', 'val_by_key':cache_key} ]
                         },
+                        'ignore_retval': False,
         }
         cmd['revert'] = {}
         cmd['revert']['func']   = "call_vpp_api"
@@ -311,7 +313,8 @@ def _add_loopback(cmd_list, cache_key, iface_params, tunnel_params, bridge_cache
                                 'is_specified': 1,
                                 'flexiwan_flags': (no_vppsb|vppsb_tun),
                                 'substs': [ { 'add_param':'user_instance', 'val_by_key':bridge_cache_key} ],
-                            }
+                    },
+                    'ignore_retval': False,
     }
     cmd['cmd']['cache_ret_val'] = (ret_attr,cache_key)
     cmd['cmd']['descr']         = "create loopback interface (mac=%s, addr=%s)" % (mac, addr)
@@ -340,6 +343,7 @@ def _add_loopback(cmd_list, cache_key, iface_params, tunnel_params, bridge_cache
                         'feature_bitmap': 1,    # 1 stands for LEARN (see test\test_l2bd_multi_instance.py)
                         'substs': [{ 'add_param':'sw_if_index', 'val_by_key':cache_key} ],
                     },
+                    'ignore_retval': False,
     }
     cmd_list.append(cmd)
 
@@ -389,7 +393,8 @@ def _add_loopback(cmd_list, cache_key, iface_params, tunnel_params, bridge_cache
                     'args': {
                         'mtu': [ mtu , 0, 0, 0 ],
                         'substs': [ { 'add_param':'sw_if_index', 'val_by_key':cache_key} ]
-                    }
+                    },
+                    'ignore_retval': False,
     }
     cmd_list.append(cmd)
 
@@ -512,7 +517,8 @@ def _add_bridge(cmd_list, bridge_cache_key):
                         'uu_flood': 1,
                         'flood':    1,
                         'arp_term': 0
-                    }
+                    },
+                    'ignore_retval': False,
     }
     cmd['cmd']['descr']     = "create bridge"
     cmd['revert'] = {}
@@ -557,6 +563,7 @@ def _add_interface_to_bridge(cmd_list, iface_description, bridge_cache_key, bvi,
                             { 'add_param':'rx_sw_if_index', 'val_by_key':cache_key}
                         ]
                     },
+                    'ignore_retval': False,
     }
     cmd['revert'] = {}
     cmd['revert']['func']   = "call_vpp_api"
@@ -663,6 +670,7 @@ def _add_gre_tunnel(cmd_list, cache_key, src, dst, local_sa_id = None, remote_sa
                             'flags':  1,   # VppEnum.vl_api_if_status_flags_t.IF_STATUS_API_FLAG_ADMIN_UP
                             'substs': [ { 'add_param':'sw_if_index', 'val_by_key':cache_key} ]
                         },
+                        'ignore_retval': False,
         }
         cmd_list.append(cmd)
 
@@ -718,6 +726,7 @@ def _add_ipip_tunnel(cmd_list, cache_key, params, addr, instance):
                         'prefix': addr,
                         'substs': [ { 'add_param':'sw_if_index', 'val_by_key':cache_key} ]
                     },
+                    'ignore_retval': False,
     }
     cmd['revert'] = {}
     cmd['revert']['func']   = "call_vpp_api"
@@ -831,7 +840,8 @@ def _add_vxlan_tunnel(cmd_list, cache_key, dev_id, vni, src, dst, params):
     cmd['cmd']['object'] = "fwglobals.g.router_api.vpp_api"
     cmd['cmd']['params'] = {
                     'api':  "vxlan_add_del_tunnel",
-                    'args': cmd_params
+                    'args': cmd_params,
+                    'ignore_retval': False,
     }
     cmd['cmd']['cache_ret_val'] = (ret_attr , cache_key)
     cmd['cmd']['descr']         = "create vxlan tunnel %s -> %s" % (src, dst)
@@ -858,6 +868,7 @@ def _add_vxlan_tunnel(cmd_list, cache_key, dev_id, vni, src, dst, params):
                         'flags':  1, # VppEnum.vl_api_if_status_flags_t.IF_STATUS_API_FLAG_ADMIN_UP
                         'substs': [ { 'add_param':'sw_if_index', 'val_by_key':cache_key} ]
                     },
+                    'ignore_retval': False,
     }
     cmd_list.append(cmd)
 
@@ -1628,7 +1639,8 @@ def _add_loop_bridge_vxlan(cmd_list, params, loop_cfg, remote_loop_cfg, vxlan_ip
         cmd['cmd']['object']    = "fwglobals.g.router_api.vpp_api"
         cmd['cmd']['params']    = {
                         'api': "ip_neighbor_add_del",
-                        'args': { 'neighbor': neighbor, 'is_add':1 }
+                        'args': { 'neighbor': neighbor, 'is_add':1 },
+                        'ignore_retval': False,
         }
         cmd['cmd']['descr']     = "add static arp entry %s %s" % (remote_loop_ip, remote_loop_mac)
         cmd['revert'] = {}
@@ -1750,6 +1762,7 @@ def _add_peer(cmd_list, params, peer_loopback_cache_key, bridge_cache_key):
                         'mtu':    [ mtu , 0, 0, 0 ],
                         'substs': [ { 'add_param':'sw_if_index', 'val_by_key':tunnel_cache_key} ]
                     },
+                    'ignore_retval': False,
     }
     cmd_list.append(cmd)
 
@@ -1889,10 +1902,10 @@ def add_tunnel(params):
             ospf_if_commands_revert.append('no ip ospf cost')
         if ospf_hello_timer:
             ospf_if_commands_cmd.append(f"ip ospf hello-interval {ospf_hello_timer}")
-            ospf_if_commands_revert.append(f"no ip ospf hello-interval {ospf_hello_timer}")
+            ospf_if_commands_revert.append(f"no ip ospf hello-interval")
         if ospf_dead_timer:
             ospf_if_commands_cmd.append(f"ip ospf dead-interval {ospf_dead_timer}")
-            ospf_if_commands_revert.append(f"no ip ospf dead-interval {ospf_dead_timer}")
+            ospf_if_commands_revert.append(f"no ip ospf dead-interval")
 
         cmd = {}
         cmd['cmd'] = {}
@@ -2065,11 +2078,47 @@ def modify_peer_tunnel(new_params, old_params):
 
     return cmd_list
 
-def modify_tunnel(new_params, old_params):
+def get_modify_ospf_timers_params(new_params, old_params):
     if 'peer' in new_params:
-        return modify_peer_tunnel(new_params, old_params)
+        old_ospf_hello = old_params.get('peer').get('ospf-hello-timer')
+        old_ospf_dead  = old_params.get('peer').get('ospf-dead-timer')
+        new_ospf_hello = new_params.get('peer').get('ospf-hello-timer')
+        new_ospf_dead  = new_params.get('peer').get('ospf-dead-timer')
+    else:
+        old_ospf_hello = old_params.get('loopback-iface', {}).get('ospf-hello-timer')
+        old_ospf_dead  = old_params.get('loopback-iface', {}).get('ospf-dead-timer')
+        new_ospf_hello = new_params.get('loopback-iface', {}).get('ospf-hello-timer')
+        new_ospf_dead  = new_params.get('loopback-iface', {}).get('ospf-dead-timer')
 
+    return old_ospf_hello, old_ospf_dead, new_ospf_hello, new_ospf_dead
+
+def modify_tunnel(new_params, old_params):
     cmd_list = []
+
+    old_ospf_hello, old_ospf_dead, new_ospf_hello, new_ospf_dead = get_modify_ospf_timers_params(new_params, old_params)
+
+    ospf_timers_commands = []
+    if new_ospf_hello and old_ospf_hello != new_ospf_hello:
+        ospf_timers_commands.append(f"ip ospf hello-interval {new_ospf_hello}")
+    if new_ospf_dead and old_ospf_dead != new_ospf_dead:
+        ospf_timers_commands.append(f"ip ospf dead-interval {new_ospf_dead}")
+
+    if ospf_timers_commands:
+        dev_id = old_params.get('dev_id')
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']   = "frr_vtysh_run"
+        cmd['cmd']['module'] = "fwutils"
+        cmd['cmd']['params'] = {
+                'commands': ["interface DEV-STUB"] + ospf_timers_commands,
+                'substs': [ {'replace':'DEV-STUB', 'key': 'commands', 'val_by_func':'tunnel_to_tap', 'arg':new_params['tunnel-id']} ]
+        }
+        cmd['cmd']['descr']   = f"set ospf timers for tunnel loopback interface {dev_id}"
+        cmd_list.append(cmd)
+
+    if 'peer' in new_params:
+        cmd_list += modify_peer_tunnel(new_params, old_params)
+        return cmd_list
 
     if old_params.get('ikev2'):
         remote_device_id = str(old_params['ikev2']['remote-device-id'])
@@ -2123,6 +2172,8 @@ modify_tunnel_supported_params = {
     'peer': {
         'ips' : None,
         'urls': None,
+        'ospf-hello-timer': None,
+        'ospf-dead-timer': None
     },
     'ikev2': {
         'certificate': None,
@@ -2131,7 +2182,11 @@ modify_tunnel_supported_params = {
         'tx' : None,
         'rx' : None
     },
-    'notificationsSettings': {}
+    'notificationsSettings': {},
+    'loopback-iface': {
+        'ospf-hello-timer': None,
+        'ospf-dead-timer': None
+    }
 }
 
 def get_request_key(params):

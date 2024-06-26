@@ -365,7 +365,8 @@ def start_router(params=None):
             'args': {
                 'is_specified'  : 1,
                 'user_instance' : fwglobals.g.DEVICE_LOGICAL_INTERFACE,
-            }
+            },
+            'ignore_retval': False,
         }
         cmd['cmd']['cache_ret_val'] = ('sw_if_index', DEVICE_LOGICAL_INTERFACE_CACHE_KEY)
 

@@ -28,6 +28,7 @@ import hashlib
 import inspect
 import ipaddress
 import json
+import linecache
 import os
 import platform
 import re
@@ -41,6 +42,7 @@ import zlib
 
 import psutil
 import yaml
+
 from netaddr import IPAddress, IPNetwork
 
 import fw_os_utils
@@ -68,6 +70,8 @@ from fwsystem_cfg import FwSystemCfg
 from fwwan_monitor import get_wan_failover_metric
 from tools.common.fw_vpp_startupconf import FwStartupConf
 
+
+fwutils_dir = os.path.dirname(os.path.realpath(__file__))
 
 libc = None
 
@@ -175,7 +179,8 @@ def get_linux_distro():
         cmd = 'lsb_release -rscs'
         distro = subprocess.check_output(cmd, shell=True).decode().strip().split('\n')
         return (str(distro[0]), str(distro[1]))
-    except:
+    except Exception as e:
+        fwglobals.log.excep(f'get_linux_distro: {e}')
         return ('','')
 
 def get_vpp_tap_interface_mac_addr(dev_id):
@@ -459,7 +464,7 @@ def dev_id_to_full(dev_id):
     :returns: full device bus address.
     """
     (addr_type, addr) = dev_id_parse(dev_id)
-    if addr_type == 'usb':
+    if addr_type == 'usb' or is_loopback_interface(dev_id=dev_id):
         return dev_id
 
     pc = addr.split('.')
@@ -477,7 +482,7 @@ def dev_id_to_short(dev_id):
     :returns: Short PCI address.
     """
     addr_type, addr = dev_id_parse(dev_id)
-    if addr_type == 'usb':
+    if addr_type == 'usb' or is_loopback_interface(dev_id=dev_id):
         return dev_id
 
     l = addr.split('.')
@@ -629,6 +634,7 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
             is_wifi = fwwifi.is_wifi_interface(if_name)
             is_lte = fwlte.is_lte_interface(if_name)
             is_vlan = is_vlan_interface(dev_id=dev_id)
+            is_loopback = is_loopback_interface(dev_id=dev_id)
 
             if is_lte:
                 interface['deviceType'] = 'lte'
@@ -639,6 +645,8 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
             elif is_vlan:
                 interface['deviceType'] = 'vlan'
                 interface['driver'] = 'vlan'
+            elif is_loopback:
+                interface['deviceType'] = 'loopback'
             else:
                 interface['deviceType'] = 'dpdk'
 
@@ -861,6 +869,12 @@ def dev_id_to_linux_if(dev_id):
     # lrwxrwxrwx 1 root root 0 Jul  4 16:21 enp0s9 -> ../../devices/pci0000:00/0000:00:09.0/net/enp0s9
     # lrwxrwxrwx 1 root root 0 Jul  4 16:21 lo -> ../../devices/virtual/net/lo
 
+    # Ignore virtual loopback interfaces - loopback interfaces that user can configure
+    # on flexiManage and that never appear in Linux when VPP does not run.
+    #
+    if is_loopback_interface(dev_id=dev_id):
+        return None
+
     # We get 0000:00:08.01 from management and not 0000:00:08.1, so convert a little bit
     dev_id = dev_id_to_short(dev_id)
     _, addr = dev_id_parse(dev_id)
@@ -911,7 +925,7 @@ def dev_id_is_vmxnet3(dev_id):
     # We get pci:0000:00:08.01 from management and not 0000:00:08.1, so convert a little bit
     dev_id = dev_id_to_short(dev_id)
     addr_type, addr = dev_id_parse(dev_id)
-    if addr_type == 'usb':
+    if addr_type == 'usb' or is_loopback_interface(dev_id=dev_id):
         return False
 
     try:
@@ -1795,6 +1809,11 @@ def reset_router_api_db(enforce=False):
         min_id, max_id = fwglobals.g.LOOPBACK_ID_SWITCHES
         router_api_db['switch_bridges'] = {
             'vacant_ids': list(range(min_id, max_id, 2))
+        }
+    if not 'loopback_interfaces' in fwglobals.g.db['router_api'] or enforce:
+        min_id, max_id = fwglobals.g.LOOPBACK_ID_LOGICAL_INTERFACE
+        router_api_db['loopback_interfaces'] = {
+            'vacant_ids': list(range(min_id, max_id, 1))
         }
     if not 'tunnel_bridges' in fwglobals.g.db['router_api'] or enforce:
         min_id, max_id = fwglobals.g.LOOPBACK_ID_TUNNELS
@@ -2931,6 +2950,8 @@ def get_interface_link_state(if_name, dev_id, device_type=None):
     if not fwglobals.g.router_api.state_is_started():
         # no need to check for tap if router is not running
         return _return_ethtool_value(if_name)
+    elif device_type == 'loopback':
+        return 'up'
 
     if not is_interface_assigned_to_vpp(dev_id):
         # no need to check for tap if interface is not assigned to vpp
@@ -2991,6 +3012,8 @@ def is_non_dpdk_interface(dev_id):
     if fwwifi.is_wifi_interface_by_dev_id(dev_id):
         return True
     if fwlte.is_lte_interface_by_dev_id(dev_id):
+        return True
+    if fwpppoe.is_pppoe_interface(dev_id=dev_id):
         return True
     if fwutils.is_vlan_interface(dev_id=dev_id):
         return True
@@ -3360,9 +3383,10 @@ def check_if_virtual_environment():
     else:
         return True
 
-def check_root_access():
+def check_root_access(log_errors=True):
     if os.geteuid() == 0: return True
-    print("Error: requires root privileges, try to run 'sudo'")
+    if log_errors:
+        print("Error: requires root privileges, try to run 'sudo'")
     return False
 
 def disable_ipv6():
@@ -3635,7 +3659,7 @@ def linux_check_gateway_exist(gw):
                     return True
     return False
 
-def exec(cmd, timeout=60):
+def exec(cmd, timeout=60, logger=None):
     """Runs bash command and return result in format suitable for
     fwcfg_request_handler (see _parse_result() function for details).
 
@@ -3643,18 +3667,20 @@ def exec(cmd, timeout=60):
 
     :returns: tuple of (<boolean success>, <output/error string>)
     """
-    success = False
     try:
         p = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
         (out, err) = p.communicate(timeout=timeout)
-        if p.returncode != 0:
-            return (False, err)
-        return (True, out)
+        ok = bool(p.returncode == 0)
+        if ok:
+            err = out
     except subprocess.TimeoutExpired:
         p.kill()
-        return (False, f"timeout ({timeout} seconds) on waiting for command to return")
+        ok, err = False, f"timeout ({timeout} seconds) on waiting for command to return"
     except Exception as err:
-        return (False, str(err))
+        ok, err = False, str(err)
+    if logger:
+        logger.debug(f"{cmd}: {ok}: {err}")
+    return (ok, err)
 
 def exec_with_timeout(cmd, timeout=60):
     """Run bash command with timeout option
@@ -3677,6 +3703,29 @@ def exec_with_timeout(cmd, timeout=60):
     state['returncode'] = state['proc'].returncode
 
     return {'output':state['output'], 'error':state['error'], 'returncode':state['returncode']}
+
+def get_file(file_path, offset=0, size=1024*1024):
+    """Get and return file part from disk
+
+    :param file_path:   Full file path to receive
+    :param offset:      Offset of the file
+    :param size:        Size of part to get
+
+    :returns: File part encoded in base64, number of bytes read full file size
+    """
+    result = {'data':'', 'file_size':0, 'error':''}
+    try:
+        result['file_size'] = os.path.getsize(file_path)
+        with open(file_path, 'rb') as fd:
+            fd.seek(offset)
+            chunk = fd.read(size)
+        result['data'] = base64.b64encode(chunk).decode("utf-8")
+    except Exception as err:
+        result['error'] = f'Error getting file {file_path}, error: {err}'
+        fwglobals.log.error(result['error'])
+
+    return result
+
 
 def get_template_data_by_hw(template_fname):
     system_info = subprocess.check_output('lshw -c system', shell=True).decode().strip()
@@ -3979,7 +4028,8 @@ def dict_deep_update(dst, src):
     for key, value in src.items():
         if isinstance(value, dict):
             if not key in dst:
-                dst[key] = {}
+                dst[key] = copy.deepcopy(value)
+                return
             dict_deep_update(dst[key], value)
         else:
             dst[key] = value
@@ -4008,6 +4058,16 @@ def os_system(cmd, log_prefix="", log=True, print_error=True, raise_exception_on
             raise Exception(error)
 
     return (not bool(rc), error)
+
+def os_remove_files(glob_pattern, raise_exception_on_error=False):
+    failed = {}
+    for filepath in glob.glob(glob_pattern):
+        try:
+            os.remove(filepath)
+        except Exception as e:
+            failed.update({filepath: str(e)})
+    if failed and raise_exception_on_error:
+        raise Exception(str(failed))
 
 def detect_gcp_vm():
     '''Detect if the machine is a VM of Google Cloud Platform.
@@ -4085,6 +4145,29 @@ def exec_with_retrials(cmd, retrials = 30, expected_to_fail=False):
                 return True
         time.sleep(1)
     return False
+
+def call_func_with_retrials(func, kargs=[], kwargs={}, check_func=None, check_kargs=[], check_kwargs={}, retrials=30):
+    '''Calls the python function, and if the function fails, retries the call.
+    The retrials are repeated every 1 second until either function succeeds or
+    'retrials' limit is reached.
+        Function is considered to be failed if:
+    1. The 'check_func' was provided and it returned value that was evaluated to False
+    2. The 'check_func' was not provided and 'func' returned value evaluated to False
+    '''
+    ret = None
+    for _ in range(retrials):
+        try:
+            ret = func(*kargs, **kwargs)
+            if check_func:
+                ret_check = check_func(*check_kargs, **check_kwargs)
+                if ret_check:
+                    break
+            elif ret:
+                break
+        except Exception as e:
+            raise e
+        time.sleep(1)
+    return ret
 
 def exec_to_file(cmd, file_name):
     with open(file_name, 'w') as f:
@@ -4217,6 +4300,71 @@ class FwJsonEncoder(json.JSONEncoder):
         except:
             serialized = o.__dict__  # As a last resort, assume complex object
         return serialized
+
+class FwJsonEncoderFwObject(json.JSONEncoder):
+    '''Customization of the JSON encoder that is able to serialize objects that
+    are inherited from the FwObject and/or include enum-s, e.g. _RecoverNetplan.
+    It strips out real values of some heavy to serialize objects, which are not
+    needed for our logic, replacing them with "null". Than, the FwJsonDecoderFwObject
+    that should be used to decode output of FwJsonEncoderFwObject, will ignore
+    these fields.
+    This encoder should be used within json.dump/json.dumps calls.
+    '''
+    def default(self, o):
+        if o.__class__.__module__ == 'fwlog':  # Filter out too common FwObject attributes
+            return None
+        elif str(o.__class__).startswith('<enum '):
+            return f"enum.{str(o)}"
+        serialized = o.__dict__
+        return serialized
+
+class FwJsonDecoderFwObject(json.JSONDecoder):
+    '''Customization of the JSON decoder that works in conjunction with
+    FwJsonEncoderFwObject encoder - it strips out values, marked by the latest
+    as out of our interest. The mark is done by assigning "null" value.
+    This deecoder should be used within json.load/json.loads calls.
+    '''
+    def decode(self, s):
+        _dict = super().decode(s)
+
+        from fwrecover_connection import FwRecoveryState
+        keys_to_strip = []
+        for key, val in _dict.items():
+            if val is None:                 # remove element stripped out by FwJsonEncoderFwObject
+                keys_to_strip.append(key)
+            elif type(val) == list and None in val:
+                keys_to_strip.append(key)   # remove list if it has element stripped out by FwJsonEncoderFwObject
+            elif type(val) == str and val.startswith('enum.'):
+                parsed = val.split('.')     # 'enum.FwRecoveryState.IDLE' -> ['enum','FwRecoveryState','IDLE']
+                if parsed[1] == 'FwRecoveryState':
+                    val = FwRecoveryState[parsed[2]]
+                _dict[key] = val
+        for key in keys_to_strip:
+            del _dict[key]
+        return _dict
+
+def deserialize(obj, obj_str):
+    '''Deserializes object from string. String should be formatted by json.dumps().
+    The attributes that present in string and that exist in the object, are overrode.
+    The attributes that do not present in string and that exist in the object, are not removed from the object.
+    The attributes that present in string and do not exist in the object causes exception.
+    '''
+    loaded = json.loads(obj_str, cls=FwJsonDecoderFwObject)
+    for key, val in loaded.items():
+        if not hasattr(obj, key):
+            raise KeyError(f'_restore: illegal attribute "{key}: {val}"')
+        setattr(obj, key, val)
+
+def is_loopback_interface(dev_id=None, if_name=None):
+    '''Check if dev_id/if_name stands for Edge Loopback interface.
+    '''
+    if dev_id:
+        return dev_id.startswith('loopback:')
+    elif if_name:
+        if_id = if_name.replace('loop', '')
+        if if_id.isdigit():
+            return int(if_id) in fwglobals.g.LOOPBACK_ID_LOGICAL_INTERFACE
+    return False
 
 def is_vlan_interface(dev_id=None, if_name=None):
     '''Check if dev_id/if_name stands for VLAN interface.
@@ -4367,3 +4515,117 @@ def allocate_bridge_id(object_id, type, result_cache=None):
         result_cache['cache']['bridge_id_1'] = bridge_id+1
 
     return bridge_id
+
+def release_loopback_id(object_id):
+    router_api_db = fwglobals.g.db['router_api']
+    loopbacks_db = router_api_db['loopback_interfaces']
+
+    loopback_id = get_loopback_id(object_id)
+    if not loopback_id:
+        return (True, None)
+    del loopbacks_db[object_id]
+    loopbacks_db['vacant_ids'].append(loopback_id)
+    loopbacks_db['vacant_ids'].sort()
+
+    # SqlDict can't handle in-memory modifications, so we have to replace whole top level dict
+    fwglobals.g.db['router_api'] = router_api_db
+
+def get_loopback_id(object_id):
+    router_api_db = fwglobals.g.db['router_api']
+    loopbacks_db = router_api_db['loopback_interfaces']
+    return loopbacks_db.get(object_id)
+
+def allocate_loopback_id(object_id, result_cache):
+    """Get a loopback identifier.
+
+    :returns: A loopback identifier.
+    """
+    router_api_db = fwglobals.g.db['router_api']
+    loopbacks_db = router_api_db['loopback_interfaces']
+
+    # Check if loopback id already created for this address
+    loopback_id = get_loopback_id(object_id)
+
+    # Allocate a new id
+    if not loopback_id:
+        if loopbacks_db['vacant_ids']:
+            loopback_id = loopbacks_db['vacant_ids'].pop(0)
+        else:
+            raise Exception(f'Failed to allocate loopback_id, vacant_ids is empty')
+
+    # SqlDict can't handle in-memory modifications, so we have to replace whole top level dict
+    router_api_db['loopback_interfaces'][object_id] = loopback_id
+    fwglobals.g.db['router_api'] = router_api_db
+
+    vpp_if_name = f'loop{loopback_id}'
+    fwglobals.g.cache.dev_id_to_vpp_if_name[object_id] = vpp_if_name
+    fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_if_name] = object_id
+
+    # Store 'loopback_id' in cache if provided by caller
+    #
+    if result_cache and result_cache['result_attr'] == 'loopback_id':
+        result_cache['cache']['loopback_id'] = loopback_id
+
+    return loopback_id
+
+def get_kernel_interfaces():
+    '''Retrieves device names and PCI-s from kernel.
+    Returns dictionary that maps PCI addresses into device names.
+    '''
+    devices = {}
+    out = subprocess.check_output("ls -l /sys/class/net/*/device", shell=True).decode().strip()
+    # lrwxrwxrwx 1 root root 0 Feb 24 19:21 /sys/class/net/enp0s10/device -> ../../../0000:00:0a.0
+    for dev_line in out.split('\n'):
+        m = re.match(r'.*/sys/class/net/(.*).device -> .*/([.:0-9a-f]+)$', dev_line)
+        if m:
+            devices.update(
+                {f"pci:{fwutils.dev_id_to_full(m.group(2))}": m.group(1)})
+    return devices
+
+def get_backtrace(thread_id, substr=""):
+    '''Dumps current backtrace of the thread with 'thread_id' value of 'thread.ident' property,
+    while adding name and value of all arguments of dumped functions.
+    The output format is pretty similar to the format of output of traceback.format_stack().
+    The only difference is in stack function arguments - the latest does not print them.
+
+    :param thread_id: thread.ident property of the thread, backtrace for which should be taken
+    :param substr:    substring to be find in backtrace frames. This function serializes dumped
+                      frames into strings. These strings are searched for the 'substr'.
+
+    :returns: tuple of 1. Thread backtrace in form of list of strings,
+                       2. True if 'substr' was provided and was found in one of these strings.
+    '''
+    bt, pattern_found = [], False
+    thread_frame = sys._current_frames().get(thread_id)
+    while thread_frame:
+
+        code, lineno        = thread_frame.f_code, thread_frame.f_lineno
+        filename, function  = code.co_filename, code.co_name
+        line_at_lineno      = linecache.getline(filename, lineno).strip()
+
+        # Skip not interesting lines:
+        #   "/usr/lib/python3.8/threading.py:932, in _bootstrap_inner(self=<FwThread(FwThread PPPOE Client, started 140263406159616)>): self.run()",
+        #   "/usr/lib/python3.8/threading.py:890, in _bootstrap(self=<FwThread(FwThread PPPOE Client, started 140263406159616)>): self._bootstrap_inner()",
+        #   "/root/.vscode-server/extensions/ms-python.debugpy-2024.6.0-linux-x64/bundled/libs/debugpy/_vendored/pydevd/_pydev_bundle/pydev_monkey.py:1118, in __call__(self=<_pydev_bundle.pydev_monkey._New..."
+        #
+        if "_bootstrap" in function or "__call__" in function:
+            thread_frame = thread_frame.f_back
+            continue
+
+        # Skip argument retrival for not flexiwan files, they can be huge:
+        #   "/usr/lib/python3/dist-packages/yaml/__init__.py:290, in dump(data={'api': 'acl_add_replace', 'args': {'acl_index': 4294967295, 'count': 229, 'r': [{'is_permit': 1, 'is_ipv6': ..."
+        arg_hash = ""
+        if os.path.dirname(filename).startswith(fwutils_dir):
+            args, _, _, values  = inspect.getargvalues(thread_frame)
+            if args:
+                arg_hash = sum([hash(repr(values[arg])) for arg in args])
+
+        thread_frame_str = rf"{filename}:{lineno}, in {function}(arg_hash={arg_hash}): {line_at_lineno}"
+        bt.append(thread_frame_str)
+
+        if substr and not pattern_found:
+            pattern_found = substr in thread_frame_str
+
+        thread_frame = thread_frame.f_back
+
+    return bt, pattern_found

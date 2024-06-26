@@ -1,12 +1,13 @@
 argcomplete
 getmac
 pyjwt
+mergedeep
 netaddr
-Pyro4
 psutil
+Pyro4
+pyroute2
+pyserial
 ruamel.yaml
 sqlitedict
-pyserial
 vpp-papi
 websocket-client
-pyroute2

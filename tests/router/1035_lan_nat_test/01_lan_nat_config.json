@@ -32,7 +32,21 @@
                         "action": "10.128.0.0/24"
                     }
                 }
+            ],
+            "nat44-napt": [
+                {
+                    "interfaces" :[
+                        "__INTERFACE_2__dev_id"
+                    ],
+                    "addresses" :[
+                        {
+                            "start" : "172.16.90.1",
+                            "end": "172.16.90.2"
+                        }
+                    ]
+                }
             ]
+
         }
     },
     {
