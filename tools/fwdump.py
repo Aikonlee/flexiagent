@@ -246,10 +246,13 @@ g_dumpers = {
     'vpp_tap_inject_routes':        { 'shell_cmd': 'vppctl show tap-inject routes > <dumper_out_file>' },
     'vpp_vrrp_vr':                  { 'shell_cmd': 'vppctl sh vrrp vr > <dumper_out_file>' },
     'vpp_vxlan_tunnel':             { 'shell_cmd': 'vppctl sh vxlan tunnel > <dumper_out_file>' },
+    'vpp_qos_classifier_acls':      { 'shell_cmd': 'vppctl show classifier-acls > <dumper_out_file>' },
     'vpp_qos_interface_config':     { 'shell_cmd': 'vppctl show dpdk interface hqos > <dumper_out_file>' },
     'vpp_qos_interface_stats':      { 'shell_cmd': 'vppctl show dpdk hqos queue > <dumper_out_file>' },
     'vpp_qos_egress_map':           { 'shell_cmd': 'vppctl show qos egress map > <dumper_out_file>' },
     'vpp_qos_egress_mark':          { 'shell_cmd': 'vppctl show qos mark > <dumper_out_file>' },
+    'vpp_qos_show_policer':         { 'shell_cmd': 'vppctl show policer > <dumper_out_file>' },
+    'vpp_show_errors':              { 'shell_cmd': 'vppctl show errors > <dumper_out_file>' },
 }
 
 class FwDump(FwObject):

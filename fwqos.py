@@ -535,6 +535,8 @@ class FwQoS(FwObject):
         :param result_cache: The cache where the result needs to be updated
         :type result_cache: dict
         """
+        if not self.__is_qos_state_setup(parent_dev_id, dev_id):
+            return
         tunnel_id = tunnel_params.get('tunnel-id') if tunnel_params else 0
         pipe_id = self.get_tunnel_qos_hierarchy_id(parent_dev_id, dev_id, tunnel_id)
         subport_id = self.get_subport_qos_hierarchy_id (parent_dev_id, dev_id)
