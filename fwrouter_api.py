@@ -54,6 +54,7 @@ from fwfrr import FwFrr
 from fwikev2 import FwIKEv2
 from fwmultilink import FwMultilink
 from fwpolicies import FwPolicies
+from fwroutes import FwLinuxRoutes
 from vpp_api import VPP_API
 from tools.common.fw_vpp_startupconf import FwStartupConf
 from fwcfg_request_handler import FwCfgMultiOpsWithRevert
@@ -283,7 +284,7 @@ class FWROUTER_API(FwCfgRequestHandler):
             if is_vpp_synced:
                 return
 
-            self.log.debug(f"Going to change optional VRRP tracked interfaces")
+            self.log.debug("Going to change optional VRRP tracked interfaces")
             # if all down, we adding all interfaces, mandatory and optionals,
             # if not all down, we adding only mandatory interfaces
             mandatory_only = 0 if is_all_optional_links_down else 1
@@ -307,18 +308,6 @@ class FWROUTER_API(FwCfgRequestHandler):
                 mandatory_only=mandatory_only, # if even one optional is ok, add only mandatory,
                 sw_if_index=sw_if_index
             )
-
-    def get_routes(self, destination, via, proto=None):
-        cmd = f'ip r | grep {destination}.*{via}'
-        if proto:
-            cmd += f'.*{proto}'
-        try:
-            return subprocess.check_output(cmd, shell=True).decode().splitlines()
-        except subprocess.CalledProcessError:
-            return []   # 'grep' returns failure on no match!
-        except Exception as e:
-            self.thread_monitor_vrrp.log_debug(f'get_routes({destination}, {via}, {proto}) failed: {e}')
-            return []
 
     def start_stop_vrrp(self, is_start, vr_id, sw_if_index):
         fwglobals.g.router_api.vpp_api.vpp.call(
@@ -436,7 +425,21 @@ class FWROUTER_API(FwCfgRequestHandler):
                 protocol     = vrrp_group.get('routesMonitoring').get('protocol')
                 monitor_type = vrrp_group.get('routesMonitoring').get('type')
 
-                route_exists = self.get_routes(destination, via, protocol)
+                via_network = IPNetwork(via)
+
+                route_exists = False
+                routes_to_destination = FwLinuxRoutes(prefix=destination)
+                for route_to_destination in routes_to_destination.values():
+                    if not route_to_destination.via: # local routes have no "via"
+                        continue
+
+                    route_via_network = IPNetwork(route_to_destination.via)
+                    if not route_via_network in via_network:
+                        continue
+                    if protocol and route_to_destination.proto is not protocol:
+                        continue
+                    route_exists = True
+
 
                 if monitor_type == 'route-exist' and route_exists:
                     set_priority = vrrp_group.get('priority')
@@ -517,20 +520,20 @@ class FWROUTER_API(FwCfgRequestHandler):
 
         # Update OSPF/BGP with the new master/backup state
         #
-        ospf_interfaces = fwglobals.g.router_api.frr.get_ospf_interfaces_json().get('interfaces', {})
-        if ospf_interfaces:
-            # As we use global 'passive-interface' flag, it should appear in all interfaces.
-            # Therefore it is enough to check one interface only.
-            passive = 'timerPassiveIface' in list(ospf_interfaces.values())[0]
-            if vrrp_state == 'BACKUP' and not passive:
-                no_passive = ""
-            elif vrrp_state == 'MASTER' and passive:
-                no_passive = "no "
-            else:
-                no_passive = None
-            if no_passive is not None:
-                self.log.debug(f"VRRP switched to {vrrp_state}: mark interfaces in OSPF as {no_passive}passive")
-                fwutils.frr_vtysh_run(['router ospf', f'{no_passive}passive-interface default', 'end', 'clear ip ospf interface'])
+        # ospf_interfaces = fwglobals.g.router_api.frr.get_ospf_interfaces_json().get('interfaces', {})
+        # if ospf_interfaces:
+        #     # As we use global 'passive-interface' flag, it should appear in all interfaces.
+        #     # Therefore it is enough to check one interface only.
+        #     passive = 'timerPassiveIface' in list(ospf_interfaces.values())[0]
+        #     if vrrp_state == 'BACKUP' and not passive:
+        #         no_passive = ""
+        #     elif vrrp_state == 'MASTER' and passive:
+        #         no_passive = "no "
+        #     else:
+        #         no_passive = None
+        #     if no_passive is not None:
+        #         self.log.debug(f"VRRP switched to {vrrp_state}: mark interfaces in OSPF as {no_passive}passive")
+        #         fwutils.frr_vtysh_run(['router ospf', f'{no_passive}passive-interface default', 'end', 'clear ip ospf interface'])
 
         if fwglobals.g.router_cfg.get_bgp(): # if BGP enabled
             bgp_neighbors = fwglobals.g.router_api.frr.get_bgp_neighbors_json()
