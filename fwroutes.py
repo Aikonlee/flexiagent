@@ -23,6 +23,7 @@ import socket
 import subprocess
 import time
 import traceback
+import threading
 
 import fwglobals
 import fwpppoe
@@ -310,6 +311,8 @@ class FwRoutes(FwObject):
         self.default_route = None
         self.default_iface = None
 
+        self.routes_update_lock = threading.Lock()
+
     def __enter__(self):
         return self
 
@@ -343,7 +346,14 @@ class FwRoutes(FwObject):
         #
         if fwglobals.g.router_api and fwglobals.g.router_api.state_is_started():
             if ticks % 5 == 0:  # Check routes every ~5 seconds
-                self._check_reinstall_static_routes()
+                # There's a race between WAN Monitoring and our function.
+                # WAN Monitoring increases the metric of the default static route via a tunnel,
+                # and at the same time, our function fails to find the route with the correct metric,
+                # resulting in unresolved route duplication,
+                # one with the WAN monitoring metric and the other with the user-configured metric.
+                # A lock is needed to prevent the check while WAN Monitoring updates the routes.
+                with self.routes_update_lock:
+                    self._check_reinstall_static_routes()
 
         # Check if the default route was modified or if address of the interface
         # used for default route was changed. If it was, reconnect the agent
@@ -667,10 +677,3 @@ def add_remove_static_routes(via, is_add):
         success, err_str = add_remove_route(addr, via, metric, not is_add, dev_id, 'static', on_link=on_link)
         if not success:
             fwglobals.log.error(f"failed to add/remove static route ({str(route)}): {err_str}")
-
-def get_linux_route_metric(addr, via, proto):
-    linux_routes = FwLinuxRoutes(prefix=addr, via=via, proto=proto)
-    # result expected to be one route only
-    for linux_route in dict.values(linux_routes):
-        return linux_route.metric
-    return None

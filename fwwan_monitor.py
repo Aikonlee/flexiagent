@@ -44,8 +44,8 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
 
         self.WATERMARK       = fwglobals.g.wan_monitor.WATERMARK
 
-        self.identifier_type = None
-        self.identifier = self._initialize_identifier()
+        self.tunnel_id = None if self.dev_id else self._get_tunnel_id()
+        self.device_id = self.dev_id if self.dev_id else self.tunnel_id
 
         self.probes           = {}        # Ping results per server
         self.attempt_timeout  = None
@@ -58,17 +58,11 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
 
         self.set_monitoring_config(servers, attempt_timeout, attempts, threshold)
 
-    def _initialize_identifier(self):
-        if self.dev_id:
-            self.identifier_type = 'interface'
-            return self.dev_id
-
+    def _get_tunnel_id(self):
         tunnels = fwglobals.g.router_cfg.get_tunnels(loopback_ip=self.via)
         if not tunnels:
-            self.log.error(f"cannot find dev_id or tunnel number on {str(self)}")
+            self.log.error(f"cannot find tunnel number for {str(self)}")
             raise Exception('Failed to monitor route')
-
-        self.identifier_type = 'tunnel'
         return tunnels[0].get('tunnel-id')
 
     def set_monitoring_config(self, servers, attempt_timeout, attempts, threshold):
@@ -89,16 +83,13 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
             reset_probes = True
 
         if reset_probes:
-            self.reset_probes()
-
-    def reset_probes(self):
-        self.probes = {}
-        # Be optimistic and assume connectivity to all servers are OK
-        for server in self.servers:
-            self.probes[server] = {
-                'probes': [True] * self.attempts,
-                'ok': True
-            }
+            self.probes = {}
+            # Be optimistic and assume connectivity to all servers are OK
+            for server in self.servers:
+                self.probes[server] = {
+                    'probes': [True] * self.attempts,
+                    'ok': True
+                }
 
     def get_next_server(self):
         if len(self.servers) <= 0:
@@ -141,10 +132,10 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
     def _update_rtt_stats(self, server, new_rtt):
         ifname = self.stats.get('ifname')
         if not ifname:
-            if self.identifier_type == 'interface':
-                ifname = fwutils.dev_id_to_vpp_if_name(self.identifier)
-            elif self.identifier_type == 'tunnel':
-                ifname = fwutils.tunnel_to_vpp_if_name(self.identifier)
+            if self.dev_id:
+                ifname = fwutils.dev_id_to_vpp_if_name(self.dev_id)
+            elif self.tunnel_id:
+                ifname = fwutils.tunnel_to_vpp_if_name(self.tunnel_id)
             if not ifname:
                 self.log.debug(f"WAN Monitor: Cannot get VPP interface name for {self.dev}")
                 return
@@ -241,7 +232,10 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
         # and not relay on 'netplan apply', as in last case VPPSB does not handle
         # properly kernel NETLINK messages and does not update VPP FIB.
         #
-        success = self.update(new_metric)
+        # A lock is needed to prevent a race with "check_reinstall_static_routes()" (see comment there)
+        #
+        with fwglobals.g.routes.routes_update_lock:
+            success = self.update(new_metric)
         if not success:
             self.ok = prev_ok
             self.log.error(f"failed to modify metric in OS for {self.dev}: {self.metric} -> {new_metric}")
@@ -255,8 +249,8 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
         # created in vpp/vvpsb by tap-inject for tapcli-X interfaces used for
         # LTE/WiFi devices. These interfaces are assigned too.
         #
-        db_if = fwglobals.g.router_cfg.get_interfaces(dev_id=self.dev_id) if self.dev_id else []
-        assigned = (not self.dev_id) or (db_if)
+        interfaces = fwglobals.g.router_cfg.get_interfaces(dev_id=self.dev_id) if self.dev_id else []
+        assigned = (not self.dev_id) or (interfaces)
         is_pppoe = fwpppoe.is_pppoe_interface(dev_id=self.dev_id)
         if fwglobals.g.router_api.state_is_started() and assigned and not is_pppoe:
 
@@ -286,7 +280,7 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
                     dhcp = 'yes' if proto == 'dhcp' else 'no'
                     via = self.via
 
-                    ifc = db_if[0] if db_if else {}
+                    ifc = interfaces[0] if interfaces else {}
                     mtu = ifc.get('mtu')
                     dns_servers  = ifc.get('dnsServers', [])
                     # If for any reason, static IP interface comes without static dns servers, we set the default automatically
@@ -372,8 +366,8 @@ class FwWanMonitor(FwObject):
     def get_stats(self):
         res = {}
         for route in self.routes:
-            identifier = str(self.routes[route].identifier) # must be str for device stats reply
-            res[identifier] = self.routes[route].stats
+            device_id = str(self.routes[route].device_id) # must be str for device stats reply
+            res[device_id] = self.routes[route].stats
         return res
 
     def wan_monitor_thread_func(self, ticks):
@@ -386,7 +380,7 @@ class FwWanMonitor(FwObject):
                 continue
             r.check_connectivity()
 
-    def check_internet(self, check_dns=True):
+    def check_internet(self, check_dns=True, identifier=None):
         '''Checks if internet is reachable and works. Just checks that there are default routes
         that are OK from the PING perspective. In addition, if the 'url' was provided, ensures
         that DNS resolution works.
@@ -398,7 +392,10 @@ class FwWanMonitor(FwObject):
             self.log.debug("check_internet: no WAN routes are available")
             return False
 
-        routes = list(self.routes.values())  # get a snapshot to work on it without locks
+        if identifier:
+            routes = [self.routes.get(identifier)]
+        else:
+            routes = list(self.routes.values())  # get a snapshot to work on it without locks
         if not [r for r in routes if r.ok]:
             self.log.debug("check_internet: no WAN routes at the moment")
             return False
@@ -436,7 +433,7 @@ class FwWanMonitor(FwObject):
                 if not route.proto == 'static': # we monitor only static default routes
                     continue
                 static_routes = fwglobals.g.router_cfg.get_routes(addr='0.0.0.0/0', via=route.via)
-                link_monitor_id = static_routes[0].get('wanMonitoring') if static_routes else None
+                link_monitor_id = static_routes[0].get('monitorInternet') if static_routes else None
             else:
                 interfaces = fwglobals.g.router_cfg.get_interfaces(dev_id=route.dev_id)
                 link_monitor_id = interfaces[0].get('monitorInternet') if interfaces else None
@@ -457,8 +454,8 @@ class FwWanMonitor(FwObject):
             threshold = conf.get('threshold', fwglobals.g.cfg.WAN_MONITORING_THRESHOLD)
 
             monitor_route = FwWanMonitorRoute(route, servers, timeout, attempts, threshold)
-            if monitor_route.identifier in self.routes:
-                monitor_route = self.routes[monitor_route.identifier]
+            if monitor_route.device_id in self.routes:
+                monitor_route = self.routes[monitor_route.device_id]
                 monitor_route.set_monitoring_config(servers, timeout, attempts, threshold)
 
             # Filter out routes on interfaces where flexiManage disabled monitoring.
@@ -466,38 +463,38 @@ class FwWanMonitor(FwObject):
             # upgrade). In that case we enable the monitoring.
             #
             if is_disabled:
-                if not monitor_route.identifier in self.disabled_routes:
-                    self.log.debug("disabled on %s(%s)" % (monitor_route.dev, monitor_route.identifier))
-                    self.disabled_routes[monitor_route.identifier] = route
+                if not monitor_route.device_id in self.disabled_routes:
+                    self.log.debug("disabled on %s(%s)" % (monitor_route.dev, monitor_route.device_id))
+                    self.disabled_routes[monitor_route.device_id] = route
                 continue
             # If monitoring was enabled again, log this.
-            if not is_disabled and monitor_route.identifier in self.disabled_routes:
-                self.log.debug("enabled on %s(%s)" % (monitor_route.dev, monitor_route.identifier))
-                del self.disabled_routes[monitor_route.identifier]
+            if not is_disabled and monitor_route.device_id in self.disabled_routes:
+                self.log.debug("enabled on %s(%s)" % (monitor_route.dev, monitor_route.device_id))
+                del self.disabled_routes[monitor_route.device_id]
 
             # Filter out unassigned interfaces, if fwagent_conf.yaml orders that.
             #
             if monitor_route.dev_id and not interfaces and not fwglobals.g.cfg.WAN_MONITOR_UNASSIGNED_INTERFACES:
-                if not monitor_route.identifier  in self.disabled_routes:
-                    self.log.debug(f"disabled on unassigned {monitor_route.dev}({monitor_route.identifier})")
-                    self.disabled_routes[monitor_route.identifier] = monitor_route
+                if not monitor_route.device_id  in self.disabled_routes:
+                    self.log.debug(f"disabled on unassigned {monitor_route.dev}({monitor_route.device_id})")
+                    self.disabled_routes[monitor_route.device_id] = monitor_route
                 continue
             # If interface was assigned again, log this.
-            if monitor_route.dev_id and not interfaces and monitor_route.identifier in self.disabled_routes:
-                self.log.debug(f"enabled on unassigned {monitor_route.dev}({monitor_route.identifier})")
-                del self.disabled_routes[monitor_route.identifier]
+            if monitor_route.dev_id and not interfaces and monitor_route.device_id in self.disabled_routes:
+                self.log.debug(f"enabled on unassigned {monitor_route.dev}({monitor_route.device_id})")
+                del self.disabled_routes[monitor_route.device_id]
 
-            if not monitor_route.identifier in self.routes:
+            if not monitor_route.device_id in self.routes:
                 self.log.debug(f"Start WAN Monitoring on '{route}'")
 
             # Finally store the route into cache.
             #
-            self.routes[monitor_route.identifier] = monitor_route
+            self.routes[monitor_route.device_id] = monitor_route
 
             # Record keys of routes fetched from OS.
             # We will use them a bit later to remove stale routes from cache.
             #
-            os_routes[monitor_route.identifier] = None
+            os_routes[monitor_route.device_id] = None
 
         # Remove stale routes from cache
         #
@@ -573,8 +570,8 @@ class FwWanMonitor(FwObject):
             route.uninstall()
             del routes[key]
 
-    def is_connected(self, identifier):
-        route: FwWanMonitorRoute = self.routes.get(identifier)
+    def is_connected(self, device_id):
+        route: FwWanMonitorRoute = self.routes.get(device_id)
         if not route:
             return None
 

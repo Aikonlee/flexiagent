@@ -219,9 +219,9 @@ class FWROUTER_API(FwCfgRequestHandler):
             self.thread_monitor_vrrp.log_error(f"_sync_vrrp_connectivity_tracking_interfaces: {str(e)} ({traceback.format_exc()})")
 
         try:
-            self._vrrp_disable_routing(vrrp_groups, vrrp_dump)
+            self._sync_vrrp_state(vrrp_groups, vrrp_dump)
         except Exception as e:
-            self.thread_monitor_vrrp.log_error(f"_vrrp_disable_routing: {str(e)} ({traceback.format_exc()})")
+            self.thread_monitor_vrrp.log_error(f"_sync_vrrp_state: {e} ({traceback.format_exc()})")
 
     def _sync_vrrp_link_tracking_interfaces(self, vrrp_groups):
         vr_ids_by_tracked_dev_id, \
@@ -376,20 +376,20 @@ class FWROUTER_API(FwCfgRequestHandler):
                         optional_connectivity.append(True)
 
                     dev_id = track_interface.get('devId')
-                    connected = fwglobals.g.wan_monitor.is_connected(dev_id)
+                    connected = fwglobals.g.wan_monitor.is_connected(device_id=dev_id)
                     if connected or connected is None:
                         continue
 
                     if is_mandatory:
                         reason = f'Mandatory interface {dev_id} has no connectivity'
-                        set_priority = 1
+                        set_priority = 1 # use the lowest possible priority
                         break
                     else:
                         optional_connectivity[-1] = False
 
                 if optional_connectivity and not any(optional_connectivity): # there is no even one connected(True)
                     reason = 'All optional interfaces have no connectivity'
-                    set_priority = 1
+                    set_priority = 1 # use the lowest possible priority
 
             if vrrp_group.get('trackTunnelMonitoring'):
                 tunnel_stats = fwtunnel_stats.tunnel_stats_get()
@@ -410,20 +410,20 @@ class FWROUTER_API(FwCfgRequestHandler):
 
                     if is_mandatory:
                         reason = f'Mandatory tunnel number {tunnel_num} is in down state'
-                        set_priority = 1
+                        set_priority = 1 # use the lowest possible priority
                         break
                     else:
                         optional_connectivity[-1] = False
 
                 if optional_connectivity and not any(optional_connectivity): # there is no even one connected(True)
                     reason = 'All optional tunnels have no connectivity'
-                    set_priority = 1
+                    set_priority = 1 # use the lowest possible priority
 
-            if vrrp_group.get('routesMonitoring'):
-                destination  = vrrp_group.get('routesMonitoring').get('destination')
-                via          = vrrp_group.get('routesMonitoring').get('via')
-                protocol     = vrrp_group.get('routesMonitoring').get('protocol')
-                monitor_type = vrrp_group.get('routesMonitoring').get('type')
+            for route_monitoring in vrrp_group.get('routesMonitoring', []):
+                destination  = route_monitoring.get('destination')
+                via          = route_monitoring.get('via')
+                protocol     = route_monitoring.get('protocol')
+                monitor_type = route_monitoring.get('type')
 
                 via_network = IPNetwork(via)
 
@@ -440,20 +440,20 @@ class FWROUTER_API(FwCfgRequestHandler):
                         continue
                     route_exists = True
 
+                    if monitor_type == 'route-exist' and route_exists:
+                        continue
 
-                if monitor_type == 'route-exist' and route_exists:
-                    set_priority = vrrp_group.get('priority')
+                    elif monitor_type == 'route-not-exist' and not route_exists:
+                        continue
 
-                elif monitor_type == 'route-not-exist' and not route_exists:
-                    set_priority = vrrp_group.get('priority')
-
-                else:
-                    route_str = f'monitored route ({destination} via {via} proto {protocol}))'
-                    if monitor_type == 'route-exist':
-                        reason = f"expected {route_str} is not found"
                     else:
-                        reason = f"unexpected {route_str} is found"
-                    set_priority = 1
+                        route_str = f'monitored route ({destination} via {via} proto {protocol})'
+                        if monitor_type == 'route-exist':
+                            reason = f"expected {route_str} is not found"
+                        else:
+                            reason = f"unexpected {route_str} is found"
+                        set_priority = 1 # use the lowest possible priority
+                        break
 
             if set_priority != vpp_priority:
                 self.thread_monitor_vrrp.log_debug(f'going to update VRRP {vr_id} with priority {set_priority}: {reason}')
@@ -495,7 +495,7 @@ class FWROUTER_API(FwCfgRequestHandler):
             self.thread_monitor_interfaces.log_error(
                 f"_sync_interfaces: {str(e)} ({traceback.format_exc()})")
 
-    def _vrrp_disable_routing(self, vrrp_groups, vrrp_dump):
+    def _sync_vrrp_state(self, vrrp_groups, vrrp_dump):
         if not vrrp_groups and self.vrrp_state is None:
             return
 
@@ -518,22 +518,27 @@ class FWROUTER_API(FwCfgRequestHandler):
         if self.vrrp_state == vrrp_state:
             return
 
+        self._vrrp_disable_routing(vrrp_state)
+
+        self.vrrp_state = vrrp_state
+
+    def _vrrp_disable_routing(self, vrrp_state):
         # Update OSPF/BGP with the new master/backup state
         #
-        # ospf_interfaces = fwglobals.g.router_api.frr.get_ospf_interfaces_json().get('interfaces', {})
-        # if ospf_interfaces:
-        #     # As we use global 'passive-interface' flag, it should appear in all interfaces.
-        #     # Therefore it is enough to check one interface only.
-        #     passive = 'timerPassiveIface' in list(ospf_interfaces.values())[0]
-        #     if vrrp_state == 'BACKUP' and not passive:
-        #         no_passive = ""
-        #     elif vrrp_state == 'MASTER' and passive:
-        #         no_passive = "no "
-        #     else:
-        #         no_passive = None
-        #     if no_passive is not None:
-        #         self.log.debug(f"VRRP switched to {vrrp_state}: mark interfaces in OSPF as {no_passive}passive")
-        #         fwutils.frr_vtysh_run(['router ospf', f'{no_passive}passive-interface default', 'end', 'clear ip ospf interface'])
+        ospf_interfaces = fwglobals.g.router_api.frr.get_ospf_interfaces_json().get('interfaces', {})
+        if ospf_interfaces:
+            # As we use global 'passive-interface' flag, it should appear in all interfaces.
+            # Therefore it is enough to check one interface only.
+            passive = 'timerPassiveIface' in list(ospf_interfaces.values())[0]
+            if vrrp_state == 'BACKUP' and not passive:
+                no_passive = ""
+            elif vrrp_state == 'MASTER' and passive:
+                no_passive = "no "
+            else:
+                no_passive = None
+            if no_passive is not None:
+                self.log.debug(f"VRRP switched to {vrrp_state}: mark interfaces in OSPF as {no_passive}passive")
+                fwutils.frr_vtysh_run(['router ospf', f'{no_passive}passive-interface default', 'end', 'clear ip ospf interface'])
 
         if fwglobals.g.router_cfg.get_bgp(): # if BGP enabled
             bgp_neighbors = fwglobals.g.router_api.frr.get_bgp_neighbors_json()
@@ -548,8 +553,6 @@ class FWROUTER_API(FwCfgRequestHandler):
                 if no_shutdown is not None:
                     self.log.debug(f"VRRP switched to {vrrp_state} - {no_shutdown}shutdown BGP neighbor {neighbor_ip}")
                     fwutils.frr_vtysh_run(['router bgp', f'{no_shutdown}neighbor {neighbor_ip} shutdown'])
-
-        self.vrrp_state = vrrp_state
 
     def _get_vrrp_optional_tracked_interfaces(self, vrrp_groups):
         '''This function builds helper mappings between dev-id of the VRRP tracked interfaces

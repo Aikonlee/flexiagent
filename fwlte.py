@@ -974,10 +974,7 @@ class FwModem(FwLinuxModem):
             return sim_card_info.get('iccid')
 
     def _get_sim_blocked_networks(self, iccid):
-        blocked_networks = self._get_db_entry(f'blocked_networks_{iccid}')
-        if not blocked_networks:
-            blocked_networks = []
-        return blocked_networks
+        return self._get_db_entry(f'blocked_networks_{iccid}', [])
 
     def _set_sim_blocked_network(self, iccid, code):
         blocked_networks = self._get_sim_blocked_networks(iccid)
@@ -1179,7 +1176,7 @@ class FwModem(FwLinuxModem):
         except subprocess.CalledProcessError as e:
             return (False, str(e))
 
-    def _reset(self, reset_func=None, *reset_func_args, **reset_func_kwargs):
+    def reset(self, reset_func=None, *reset_func_args, **reset_func_kwargs):
         '''
         When performing a modem reset operation, it is important to remember that the interface will be deleted from Linux.
         This means that any settings added to the interface by the agent, such as TC, routing, Netplan set-name, and others will also be deleted.
@@ -1233,13 +1230,6 @@ class FwModem(FwLinuxModem):
             self.state = MODEM_STATES.IDLE
             # clear wrong PIN cache on reset
             self._set_db_entry('wrong_pin', None)
-
-    def reset(self):
-        '''
-        The function resets the modem while handling the consequences created by the reset in Linux.
-        '''
-        self._reset()
-
 
     def get_lte_info(self, data=None):
         lte_info = {
@@ -1336,10 +1326,10 @@ class FwModem(FwLinuxModem):
             cmd = f"set ip neighbor del static {vpp_if_name} {gw} ff:ff:ff:ff:ff:ff"
             fwutils.vpp_cli_execute([cmd], log_prefix=log_prefix, raise_exception_on_error=True)
 
-    def _get_db_entry(self, key):
+    def _get_db_entry(self, key, default=None):
         lte_db = fwglobals.g.db.get('lte' ,{})
         dev_id_entry = lte_db.get(self.dev_id ,{})
-        return dev_id_entry.get(key)
+        return dev_id_entry.get(key, default)
 
     def _set_db_entry(self, key, value):
         lte_db = fwglobals.g.db.get('lte' ,{})
@@ -1652,7 +1642,7 @@ class FwModem(FwLinuxModem):
         primary_slot          = add_lte_params.get('primarySlot')
         try_primary_after     = add_lte_params.get('tryPrimaryAfter')
 
-        has_internet = fwglobals.g.wan_monitor.is_connected(self.dev_id)
+        has_internet = fwglobals.g.wan_monitor.is_connected(device_id=self.dev_id)
         if has_internet is None:
             return
 
@@ -1806,7 +1796,7 @@ class FwModem(FwLinuxModem):
                     self.reset()
                 elif len(generic.get('sim-slots', [])) > 0:
                     # modem manager detected dual sim
-                    self._reset(self._mmcli_modem_exec, f'--set-primary-sim-slot={slot}', json_format=False)
+                    self.reset(self._mmcli_modem_exec, f'--set-primary-sim-slot={slot}', json_format=False)
                 else:
                     raise Exception('Dual SIM on this card is not currently supported')
             except Exception as e:

@@ -28,7 +28,7 @@ import copy
 from netaddr import IPNetwork
 
 from fwcfg_database import FwCfgDatabase
-from fwroutes       import FwRoute, FwConditionalRoute, get_linux_route_metric
+from fwroutes       import FwRoute, FwConditionalRoute
 
 import fwglobals
 import fwrouter_api
@@ -160,15 +160,12 @@ class FwRouterCfg(FwCfgDatabase):
         routes = self.get_requests('add-route')
         for r in routes:
             if not r.get('condition'):
-                # metric can be changed by WAN Monitoring
-                metric = get_linux_route_metric(r['addr'], r['via'], 'static')
-
                 result.append(FwRoute(
                                 r['addr'],
                                 r['via'],
                                 r.get('dev'),
                                 proto   = 'static',
-                                metric  = metric if metric else int(r.get('metric', '0')),
+                                metric  = int(r.get('metric', '0')),
                                 on_link = r.get('onLink', False),
                                 dev_id  = r.get('dev_id')
                                 ))
@@ -179,16 +176,13 @@ class FwRouterCfg(FwCfgDatabase):
         routes = self.get_requests('add-route')
         for r in routes:
             if r.get('condition'):
-                # metric can be changed by WAN Monitoring
-                metric = get_linux_route_metric(r['addr'], r['via'], 'static')
-
                 result.append(FwConditionalRoute(
                                 r['condition'],
                                 r['addr'],
                                 r['via'],
                                 r.get('dev'),
                                 proto   = 'static',
-                                metric  = metric if metric else int(r.get('metric', '0')),
+                                metric  = int(r.get('metric', '0')),
                                 on_link = r.get('onLink', False),
                                 dev_id  = r.get('dev_id')
                                 ))
