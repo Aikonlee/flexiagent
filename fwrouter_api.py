@@ -149,7 +149,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         self.vpp_coredump_in_progress = False
         self.monitor_interfaces  = {}  # Interfaces that are monitored for IP changes
         self.vpp_link_statuses   = {}  # dict contains map of link state by dev_id
-        self.vrrp_state      = fwglobals.g.db.fetch('router_api/vrrp/state')
+        self.vrrp_state          = fwglobals.g.db.fetch('router_api/vrrp/state')
 
         pending_cfg_db = fwrouter_cfg.FwRouterCfg(pending_cfg_file)
         FwCfgRequestHandler.__init__(self, fwrouter_translators, cfg, pending_cfg_db)
@@ -518,41 +518,124 @@ class FWROUTER_API(FwCfgRequestHandler):
         if self.vrrp_state == vrrp_state:
             return
 
-        self._vrrp_disable_routing(vrrp_state)
+        self._vrrp_disable_routing(vrrp_state, vrrp_groups)
 
         self.vrrp_state = vrrp_state
 
-    def _vrrp_disable_routing(self, vrrp_state):
-        # Update OSPF/BGP with the new master/backup state
-        #
-        ospf_interfaces = fwglobals.g.router_api.frr.get_ospf_interfaces_json().get('interfaces', {})
-        if ospf_interfaces:
-            # As we use global 'passive-interface' flag, it should appear in all interfaces.
-            # Therefore it is enough to check one interface only.
-            passive = 'timerPassiveIface' in list(ospf_interfaces.values())[0]
-            if vrrp_state == 'BACKUP' and not passive:
-                no_passive = ""
-            elif vrrp_state == 'MASTER' and passive:
-                no_passive = "no "
-            else:
-                no_passive = None
-            if no_passive is not None:
-                self.log.debug(f"VRRP switched to {vrrp_state}: mark interfaces in OSPF as {no_passive}passive")
-                fwutils.frr_vtysh_run(['router ospf', f'{no_passive}passive-interface default', 'end', 'clear ip ospf interface'])
+    def _vrrp_routes_ospf_handle_continue(self):
+        """
+        Restores default OSPF configuration when user switches from 'tag' or 'passive' action to 'continue'.
 
-        if fwglobals.g.router_cfg.get_bgp(): # if BGP enabled
-            bgp_neighbors = fwglobals.g.router_api.frr.get_bgp_neighbors_json()
-            for neighbor_ip, neighbor in bgp_neighbors.items():
-                active = not neighbor.get('adminShutDown')
-                if vrrp_state == 'BACKUP' and active:
-                    no_shutdown = ""
-                elif vrrp_state == 'MASTER' and not active:
-                    no_shutdown = "no "
-                else:
-                    no_shutdown = None
-                if no_shutdown is not None:
-                    self.log.debug(f"VRRP switched to {vrrp_state} - {no_shutdown}shutdown BGP neighbor {neighbor_ip}")
-                    fwutils.frr_vtysh_run(['router bgp', f'{no_shutdown}neighbor {neighbor_ip} shutdown'])
+        This function removes any previously applied tags to redistributed OSPF routes
+        and disables passive interface mode on all OSPF interfaces.
+        """
+        self._vrrp_routes_ospf_handle_passive(vrrp_state='MASTER')
+        self._vrrp_routes_ospf_handle_tag(vrrp_state='MASTER')
+
+    def _vrrp_routes_ospf_handle_passive(self, vrrp_state):
+        current_passive = self.frr.is_ospf_passive_mode_enabled()
+
+        if vrrp_state == 'BACKUP' and not current_passive:
+            set_passive = ""
+        elif vrrp_state == 'MASTER' and current_passive:
+            set_passive = "no "
+        else:
+            set_passive = None
+
+        if set_passive is not None:
+            self.log.debug(f"VRRP switched to {vrrp_state}: mark interfaces in OSPF as {set_passive}passive")
+            fwutils.frr_vtysh_run(['router ospf', f'{set_passive}passive-interface default', 'end', 'clear ip ospf interface'])
+
+    def _vrrp_routes_ospf_handle_tag(self, vrrp_state, ospf_action_tag=None):
+        tags = self.frr.get_ospf_route_map_tags()
+
+        for route_map_name, data in tags.items():
+            current_tag = data['tag']
+            route_map   = data['route_map']
+
+            if vrrp_state == 'BACKUP' and (not current_tag or int(current_tag) != ospf_action_tag):
+                if not ospf_action_tag:
+                    raise Exception('_vrrp_routes_ospf_handle_tag(): OSPF Tag is required')
+                set_tag = f"set tag {ospf_action_tag}"
+            elif vrrp_state == 'MASTER' and current_tag:
+                set_tag = f"no set tag"
+            else:
+                set_tag = None
+
+            if set_tag is None:
+                continue
+
+            rules = route_map.get('rules', [])
+            if not rules:
+                continue
+
+            # we are working on the first rule as it has the highest priority
+            rule = rules[0]
+            rule_type    = rule.get('type')
+            rule_seq_num = rule.get('sequenceNumber')
+            set_unset_str = 'Set' if set_tag else 'Unset'
+            self.log.debug(f"VRRP switched to {vrrp_state}: {set_unset_str} tag in {route_map_name} route map")
+            fwutils.frr_vtysh_run([f"route-map {route_map_name} {rule_type} {rule_seq_num}", set_tag])
+
+    def _vrrp_routes_bgp_handle_shutdown(self, vrrp_state):
+        bgp_neighbors = fwglobals.g.router_api.frr.get_bgp_neighbors_json()
+        for neighbor_ip, neighbor in bgp_neighbors.items():
+            active = not neighbor.get('adminShutDown')
+            if vrrp_state == 'BACKUP' and active:
+                no_shutdown = ""
+            elif vrrp_state == 'MASTER' and not active:
+                no_shutdown = "no "
+            else:
+                no_shutdown = None
+            if no_shutdown is not None:
+                self.log.debug(f"VRRP switched to {vrrp_state} - {no_shutdown}shutdown BGP neighbor {neighbor_ip}")
+                fwutils.frr_vtysh_run(['router bgp', f'{no_shutdown}neighbor {neighbor_ip} shutdown'])
+
+    def _vrrp_disable_routing(self, vrrp_state, vrrp_groups):
+        """
+        Modifies routing behavior when VRRP transitions to Backup state, addressing scenarios
+        where customers prefer not to publish routes from backup devices.
+
+        OSPF Actions:
+            * continue: Publish routes normally.
+            * tag: Add a tag to redistributed OSPF routes (LAN NAT, static), allowing customer to filter routes based on the tag.
+                    This offers faster convergence when the device becomes Master, but does not affect
+                    routes on local network interfaces.
+            * passive: Put all OSPF interfaces in passive mode, preventing them from receiving or
+                    publishing any routes. This covers all routes including local networks, but results in
+                    slower convergence when the device becomes Master.
+
+        BGP Actions:
+            * continue: Publish routes normally.
+            * shutdown: Disable BGP peers, preventing them from receiving or publishing routes.
+        """
+        if not vrrp_groups:
+            return
+
+        # the action must be the same for all groups (validated in backend)
+        # hence we can take the first one
+        ospf_action     = vrrp_groups[0].get('backupRoutesAdvertisementOspf')
+        ospf_action_tag = vrrp_groups[0].get('backupRoutesAdvertisementOspfTag')
+        bgp_action      = vrrp_groups[0].get('backupRoutesAdvertisementBgp')
+
+        if ospf_action == 'continue':
+            self._vrrp_routes_ospf_handle_continue()
+
+        elif ospf_action == 'tag':
+            self._vrrp_routes_ospf_handle_tag(vrrp_state, ospf_action_tag)
+
+        elif ospf_action == 'passive':
+           self._vrrp_routes_ospf_handle_passive(vrrp_state)
+
+        # only if BGP enabled
+        if not fwglobals.g.router_cfg.get_bgp():
+            return
+
+        if bgp_action == 'continue':
+            self._vrrp_routes_bgp_handle_shutdown(vrrp_state='MASTER')
+
+        elif bgp_action == 'shutdown':
+            self._vrrp_routes_bgp_handle_shutdown(vrrp_state)
 
     def _get_vrrp_optional_tracked_interfaces(self, vrrp_groups):
         '''This function builds helper mappings between dev-id of the VRRP tracked interfaces
@@ -1925,6 +2008,9 @@ class FWROUTER_API(FwCfgRequestHandler):
             via = fwutils.build_tunnel_remote_loopback_ip(params['loopback-iface']['addr'])
 
         fwroutes.add_remove_static_routes(via, False)
+
+    def _reset_vrrp_state_cache(self):
+        self.vrrp_state = None
 
     def _update_cache_sw_if_index(self, sw_if_index, type, add, params=None):
         """Updates persistent caches that store mapping of sw_if_index into
