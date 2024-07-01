@@ -34,7 +34,7 @@ import fwutils
 from fwobject import FwObject
 
 class FwWanMonitorRoute(fwroutes.FwRoute):
-    def __init__(self, route, servers, attempt_timeout, attempts, threshold):
+    def __init__(self, route, servers, probe_timeout, probe_count, threshold):
         fwroutes.FwRoute.__init__(self, route.prefix, route.via, route.dev, route.proto, route.metric, dev_id=route.dev_id)
         self.ok             = True      # If True there is connectivity to internet
         self.stats          = {'ifname': '', 'rtt': 0, 'drop_rate':0, 'connected': False}    # Connectivity stats results
@@ -48,15 +48,15 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
         self.device_id = self.dev_id if self.dev_id else self.tunnel_id
 
         self.probes           = {}        # Ping results per server
-        self.attempt_timeout  = None
-        self.attempts         = None
+        self.probe_timeout  = None
+        self.probe_count      = None
         self.threshold        = None
 
         self.hysteresis_delay = 30
         self.approx_factor = 16
         self.hysteresis_loss = 1
 
-        self.set_monitoring_config(servers, attempt_timeout, attempts, threshold)
+        self.set_monitoring_config(servers, probe_timeout, probe_count, threshold)
 
     def _get_tunnel_id(self):
         tunnels = fwglobals.g.router_cfg.get_tunnels(loopback_ip=self.via)
@@ -65,13 +65,13 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
             raise Exception('Failed to monitor route')
         return tunnels[0].get('tunnel-id')
 
-    def set_monitoring_config(self, servers, attempt_timeout, attempts, threshold):
-        self.attempt_timeout = attempt_timeout
+    def set_monitoring_config(self, servers, probe_timeout, probe_count, threshold):
+        self.probe_timeout = probe_timeout
 
         reset_probes = False
 
-        if attempts != self.attempts:
-            self.attempts = attempts
+        if probe_count != self.probe_count:
+            self.probe_count = probe_count
             reset_probes = True
 
         if threshold != self.threshold:
@@ -87,7 +87,7 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
             # Be optimistic and assume connectivity to all servers are OK
             for server in self.servers:
                 self.probes[server] = {
-                    'probes': [True] * self.attempts,
+                    'probes': [True] * self.probe_count,
                     'ok': True
                 }
 
@@ -148,7 +148,7 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
         failures  = len(self.probes[server]['probes']) - successes
 
         old_drop_rate = self.stats.get('drop_rate', 0)
-        new_drop_rate = 100.0 * float(failures) / float(self.attempts)
+        new_drop_rate = 100.0 * float(failures) / float(self.probe_count)
         drop_rate = round(float(old_drop_rate + new_drop_rate) / 2, 2)
         # if "old_drop_rate" > 0.0 and "new_drop_rate"  == 0.0,
         # the average will never be 0.0 and it is always 0.01.
@@ -171,7 +171,7 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
 
     def check_connectivity(self):
         server_address = self.get_next_server()
-        cmd = f"fping {server_address} -C 1 -q -R -I {self.dev} -t {self.attempt_timeout} 2>&1"
+        cmd = f"fping {server_address} -C 1 -q -R -I {self.dev} -t {self.probe_timeout} 2>&1"
         (ok, output) = fwutils.exec(cmd)
 
         new_rtt = 0.0
@@ -232,10 +232,7 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
         # and not relay on 'netplan apply', as in last case VPPSB does not handle
         # properly kernel NETLINK messages and does not update VPP FIB.
         #
-        # A lock is needed to prevent a race with "check_reinstall_static_routes()" (see comment there)
-        #
-        with fwglobals.g.routes.routes_update_lock:
-            success = self.update(new_metric)
+        success = self.update(new_metric)
         if not success:
             self.ok = prev_ok
             self.log.error(f"failed to modify metric in OS for {self.dev}: {self.metric} -> {new_metric}")
@@ -380,7 +377,7 @@ class FwWanMonitor(FwObject):
                 continue
             r.check_connectivity()
 
-    def check_internet(self, check_dns=True, identifier=None):
+    def check_internet(self, check_dns=True, device_id=None):
         '''Checks if internet is reachable and works. Just checks that there are default routes
         that are OK from the PING perspective. In addition, if the 'url' was provided, ensures
         that DNS resolution works.
@@ -392,8 +389,8 @@ class FwWanMonitor(FwObject):
             self.log.debug("check_internet: no WAN routes are available")
             return False
 
-        if identifier:
-            routes = [self.routes.get(identifier)]
+        if device_id:
+            routes = [self.routes.get(device_id)]
         else:
             routes = list(self.routes.values())  # get a snapshot to work on it without locks
         if not [r for r in routes if r.ok]:
@@ -440,7 +437,7 @@ class FwWanMonitor(FwObject):
 
             if link_monitor_id:
                 link_monitor = fwglobals.g.system_cfg.get_link_monitors(link_monitor_id)
-                conf = link_monitor[0].get(link_monitor[0].get('type'), {}) if link_monitor else {}
+                conf = link_monitor[0].get('icmp') if link_monitor else {}
             else:
                 is_disabled = True
                 conf = {}
@@ -448,15 +445,16 @@ class FwWanMonitor(FwObject):
             if link_monitor_id and not conf:
                 self.log.debug(f"link monitor object is not found for {link_monitor_id}")
 
-            servers   = conf.get('servers', fwglobals.g.cfg.WAN_MONITOR_SERVERS)
-            timeout   = conf.get('timeout', fwglobals.g.cfg.WAN_MONITOR_ATTEMPT_TIMEOUT)
-            attempts  = conf.get('attempts', fwglobals.g.cfg.WAN_MONITORING_WINDOW_SIZE)
-            threshold = conf.get('threshold', fwglobals.g.cfg.WAN_MONITORING_THRESHOLD)
+            servers     = conf.get('servers', fwglobals.g.cfg.WAN_MONITOR_SERVERS)
+            timeout     = conf.get('timeout', fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT)
+            probe_count = conf.get('attempts', fwglobals.g.cfg.WAN_MONITORING_WINDOW_SIZE)
+            threshold   = conf.get('threshold', fwglobals.g.cfg.WAN_MONITORING_THRESHOLD)
 
-            monitor_route = FwWanMonitorRoute(route, servers, timeout, attempts, threshold)
+            monitor_route = FwWanMonitorRoute(route, servers, timeout, probe_count, threshold)
             if monitor_route.device_id in self.routes:
                 monitor_route = self.routes[monitor_route.device_id]
-                monitor_route.set_monitoring_config(servers, timeout, attempts, threshold)
+                monitor_route.set_monitoring_config(servers, timeout, probe_count, threshold)
+                monitor_route.dev = route.dev
 
             # Filter out routes on interfaces where flexiManage disabled monitoring.
             # Note the 'monitorInternet' flag might not exist (in case of device
@@ -569,13 +567,6 @@ class FwWanMonitor(FwObject):
         for key, route in routes_to_remove.items():
             route.uninstall()
             del routes[key]
-
-    def is_connected(self, device_id):
-        route: FwWanMonitorRoute = self.routes.get(device_id)
-        if not route:
-            return None
-
-        return route.is_connected()
 
 def get_wan_failover_metric(metric, dev_id=None, tunnel_id=None):
     '''Fetches the metric of the default route on the device with specified dev_id.

@@ -26,7 +26,6 @@ import fwglobals
 #   "message": "add-link-monitor",
 #   "params": {
 #     "id": "6665bbff9c180f8bc4c0f322",
-#     "type": "icmp",
 #     "icmp": {
 #       "servers": [
 #         "8.8.8.8",

@@ -311,8 +311,6 @@ class FwRoutes(FwObject):
         self.default_route = None
         self.default_iface = None
 
-        self.routes_update_lock = threading.Lock()
-
     def __enter__(self):
         return self
 
@@ -346,14 +344,7 @@ class FwRoutes(FwObject):
         #
         if fwglobals.g.router_api and fwglobals.g.router_api.state_is_started():
             if ticks % 5 == 0:  # Check routes every ~5 seconds
-                # There's a race between WAN Monitoring and our function.
-                # WAN Monitoring increases the metric of the default static route via a tunnel,
-                # and at the same time, our function fails to find the route with the correct metric,
-                # resulting in unresolved route duplication,
-                # one with the WAN monitoring metric and the other with the user-configured metric.
-                # A lock is needed to prevent the check while WAN Monitoring updates the routes.
-                with self.routes_update_lock:
-                    self._check_reinstall_static_routes()
+                self._check_reinstall_static_routes()
 
         # Check if the default route was modified or if address of the interface
         # used for default route was changed. If it was, reconnect the agent

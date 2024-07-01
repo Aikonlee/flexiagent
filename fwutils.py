@@ -586,14 +586,14 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
     """
     with fwglobals.g.cache.lock:
 
-        cached_interfaces = copy.deepcopy(fwglobals.g.cache.linux_interfaces)
-
-        if cached and cached_interfaces:
-            if if_dev_id:
-                return cached_interfaces.get(if_dev_id)
-            return cached_interfaces
-
         interfaces = fwglobals.g.cache.linux_interfaces
+
+        if cached and interfaces:
+            if if_dev_id:
+                return copy.deepcopy(interfaces.get(if_dev_id))
+            return copy.deepcopy(interfaces)
+
+        old_interfaces = copy.deepcopy(interfaces)
         interfaces.clear()
 
         linux_inf = psutil.net_if_addrs()
@@ -688,7 +688,7 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
 
                 modem = fwglobals.g.modems.get(dev_id)
                 if modem.is_connecting_or_resetting():
-                    cached_values = cached_interfaces.get(dev_id, {})
+                    cached_values = old_interfaces.get(dev_id, {})
                     interface['deviceParams'] = cached_values.get('deviceParams')
                 else:
                     interface['deviceParams'] = {

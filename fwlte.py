@@ -1051,10 +1051,16 @@ class FwModem(FwLinuxModem):
         self.config = params
 
     def _get_active_conf(self):
-        primary_slot = self.config.get('primarySlot')
-        slots = self.config.get('slots')
+        primary_slot        = self.config.get('primarySlot')
+        slots               = self.config.get('slots')
+        is_dual_sim_enabled = self.config.get('dualSimEnabled', False)
 
-        if int(primary_slot) != self.active_slot:
+        if not is_dual_sim_enabled:
+            # If dual sim disabled, the "primarySlot" might be incorrect.
+            # it usually happens when backend does not know the correct slot.
+            # in this case, we need to get the one and only slot configuration.
+            conf = list(slots.values())[0]
+        elif int(primary_slot) != self.active_slot:
             conf = slots.get(str(self.active_slot))
         else:
             conf = slots.get(primary_slot)
@@ -1642,7 +1648,7 @@ class FwModem(FwLinuxModem):
         primary_slot          = add_lte_params.get('primarySlot')
         try_primary_after     = add_lte_params.get('tryPrimaryAfter')
 
-        has_internet = fwglobals.g.wan_monitor.is_connected(device_id=self.dev_id)
+        has_internet = fwglobals.g.wan_monitor.check_internet(device_id=self.dev_id, check_dns=False)
         if has_internet is None:
             return
 

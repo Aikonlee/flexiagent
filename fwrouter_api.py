@@ -376,7 +376,7 @@ class FWROUTER_API(FwCfgRequestHandler):
                         optional_connectivity.append(True)
 
                     dev_id = track_interface.get('devId')
-                    connected = fwglobals.g.wan_monitor.is_connected(device_id=dev_id)
+                    connected = fwglobals.g.wan_monitor.check_internet(device_id=dev_id, check_dns=False)
                     if connected or connected is None:
                         continue
 
@@ -653,8 +653,7 @@ class FWROUTER_API(FwCfgRequestHandler):
                     self.log.debug(f"restarting VRRP ID {virtual_router_id}. dev_id={dev_id}. tap_name={tap_name}")
                     fwutils.vpp_vrrp_restart(vr_id=virtual_router_id, dev_id=dev_id)
 
-            if status_vpp:
-                vpp_link_statuses[dev_id] = status_vpp
+            vpp_link_statuses[dev_id] = status_vpp
 
         self.vpp_link_statuses = vpp_link_statuses
 

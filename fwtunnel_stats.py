@@ -64,7 +64,7 @@ def peer_stats_get_ping_time(tunnels):
         interface = tunnel['interface']
         tunnel_id = tunnel['tunnel_id']
         hosts =  tunnel.get('hosts_to_ping')
-        timeout = tunnel.get('ping_timeout', fwglobals.g.cfg.WAN_MONITOR_ATTEMPT_TIMEOUT)
+        timeout = tunnel.get('ping_timeout', fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT)
         rows = None
 
         if not hosts:
@@ -105,7 +105,7 @@ def tunnel_stats_get_ping_time(tunnels):
     if not tunnels:
         return ret
 
-    cmd = "fping %s -C 1 -q -t %s" % (" ".join(tunnels.keys()), fwglobals.g.cfg.WAN_MONITOR_ATTEMPT_TIMEOUT)
+    cmd = "fping %s -C 1 -q -t %s" % (" ".join(tunnels.keys()), fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT)
 
     # use single process with process_id = 0 for all non-peering tunnels
     # and combine fping into one call with multiple destinations
