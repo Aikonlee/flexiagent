@@ -45,8 +45,8 @@ def migrate(prev_version=None, new_version=None, upgrade=True):
             if not add_lte_requests:
                 return
 
-            is_add    = upgrade == 'upgrade'   and fwutils.version_less_than(prev_version, '6.4.0')
-            is_remove = upgrade == 'downgrade' and fwutils.version_less_than(new_version, '6.4.0')
+            is_add    = upgrade == 'upgrade'   and fwutils.version_less_than(prev_version, '6.4.14')
+            is_remove = upgrade == 'downgrade' and fwutils.version_less_than(new_version, '6.4.14')
 
             if not is_add and not is_remove:
                 return
