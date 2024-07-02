@@ -60,7 +60,6 @@ def migrate(prev_version=None, new_version=None, upgrade=True):
                     new_params = {
                         "metric": add_lte_request.get('metric'),
                         "dev_id": add_lte_request.get('dev_id'),
-                        "dualSimEnabled": False,
                         "primarySlot": active_slot_str,
                         "automaticSwitchover": False,
                         "tryPrimaryAfter": "",

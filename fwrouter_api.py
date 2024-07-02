@@ -235,10 +235,8 @@ class FWROUTER_API(FwCfgRequestHandler):
         for interface in interfaces:
             dev_id = interface.get('dev_id')
             vpp_link_status = self.vpp_link_statuses.get(dev_id)
-
-            vr_ids = vr_ids_by_tracked_dev_id.get(dev_id, [])
-
             if vpp_link_status:
+                vr_ids = vr_ids_by_tracked_dev_id.get(dev_id, [])
                 for vr_id in vr_ids:
                     tracked_dev_ids_by_router_id[vr_id].update({dev_id: (vpp_link_status == 'up')})
 

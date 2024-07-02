@@ -33,7 +33,6 @@ def add_lte(params):
     metric                = params.get('metric')
     primary_slot          = params.get('primarySlot')
     is_switchover_enabled = params.get('automaticSwitchover', False)
-    is_dual_sim_enabled   = params.get('dualSimEnabled', False)
 
     cmd = {}
     cmd['cmd'] = {}
@@ -59,7 +58,7 @@ def add_lte(params):
     cmd_list.append(cmd)
 
     # Activate the primary slot if switchover is disabled
-    if is_dual_sim_enabled and not is_switchover_enabled:
+    if not is_switchover_enabled:
         cmd = {}
         cmd['cmd'] = {}
         cmd['cmd']['func']   = "call"

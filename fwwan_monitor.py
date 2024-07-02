@@ -42,19 +42,19 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
         self.servers        = None
         self.current_server = 0
 
-        self.WATERMARK       = fwglobals.g.wan_monitor.WATERMARK
+        self.WATERMARK      = fwglobals.g.wan_monitor.WATERMARK
 
         self.tunnel_id = None if self.dev_id else self._get_tunnel_id()
         self.device_id = self.dev_id if self.dev_id else self.tunnel_id
 
         self.probes           = {}        # Ping results per server
-        self.probe_timeout  = None
+        self.probe_timeout    = None
         self.probe_count      = None
         self.threshold        = None
 
         self.hysteresis_delay = 30
-        self.approx_factor = 16
-        self.hysteresis_loss = 1
+        self.approx_factor    = 16
+        self.hysteresis_loss  = 1
 
         self.set_monitoring_config(servers, probe_timeout, probe_count, threshold)
 
@@ -387,7 +387,7 @@ class FwWanMonitor(FwObject):
 
         if not self.routes:
             self.log.debug("check_internet: no WAN routes are available")
-            return False
+            return None
 
         if device_id:
             routes = [self.routes.get(device_id)]

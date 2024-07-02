@@ -1053,14 +1053,8 @@ class FwModem(FwLinuxModem):
     def _get_active_conf(self):
         primary_slot        = self.config.get('primarySlot')
         slots               = self.config.get('slots')
-        is_dual_sim_enabled = self.config.get('dualSimEnabled', False)
 
-        if not is_dual_sim_enabled:
-            # If dual sim disabled, the "primarySlot" might be incorrect.
-            # it usually happens when backend does not know the correct slot.
-            # in this case, we need to get the one and only slot configuration.
-            conf = list(slots.values())[0]
-        elif int(primary_slot) != self.active_slot:
+        if int(primary_slot) != self.active_slot:
             conf = slots.get(str(self.active_slot))
         else:
             conf = slots.get(primary_slot)
