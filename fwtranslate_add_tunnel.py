@@ -2035,14 +2035,14 @@ def modify_peer_tunnel(new_params, old_params):
     cmd_list = []
 
     peer_conf = new_params['peer']
-    if 'ipMonitor' not in peer_conf and 'urlMonitor' not in peer_conf:
+    if 'icmpMonitor' not in peer_conf and 'httpMonitor' not in peer_conf:
         return []
 
-    if 'ipMonitor' in peer_conf:
-        old_params['peer']['ipMonitor'] = peer_conf.get('ipMonitor')
+    if 'icmpMonitor' in peer_conf:
+        old_params['peer']['icmpMonitor'] = peer_conf.get('icmpMonitor')
 
-    if 'urlMonitor' in peer_conf:
-        old_params['peer']['urlMonitor'] = peer_conf.get('urlMonitor')
+    if 'httpMonitor' in peer_conf:
+        old_params['peer']['httpMonitor'] = peer_conf.get('httpMonitor')
 
     # Remove tunnel statistics entry for this tunnel
     cmd = {}

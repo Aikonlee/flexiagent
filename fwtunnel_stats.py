@@ -163,7 +163,7 @@ def tunnel_stats_test():
         if tunnel_stats_entry.get('vpp_peer_tunnel_name'):
             loopback_tap_name = tunnel_stats_entry.get('loopback_tap_name', None)
             monitoring = tunnel_stats_entry.get('monitoring', {})
-            hosts_to_ping, timeout = get_peer_monitoring_conf(monitoring.get('ip_monitor_id'), monitoring.get('url_monitor_id'))
+            hosts_to_ping, timeout = get_peer_monitoring_conf(monitoring.get('icmp_monitor_id'), monitoring.get('http_monitor_id'))
             peers.append({
                 'tunnel_id':tunnel_id,
                 'interface':loopback_tap_name,
@@ -297,21 +297,21 @@ def get_tunnel_info():
         remote_loopbacks[ip] = status
     return remote_loopbacks
 
-def get_peer_monitoring_conf(ip_monitor_id, url_monitor_id):
+def get_peer_monitoring_conf(icmp_monitor_id, http_monitor_id):
     hosts_to_ping = []
     timeout = 1000
 
-    if ip_monitor_id:
-        ip_monitor_conf = fwglobals.g.system_cfg.get_link_monitors(ip_monitor_id)
+    if icmp_monitor_id:
+        ip_monitor_conf = fwglobals.g.system_cfg.get_link_monitors(icmp_monitor_id)
         if ip_monitor_conf:
-            hosts_to_ping += ip_monitor_conf[0].get(ip_monitor_conf[0].get('type'), {}).get('servers', [])
-            timeout = max(ip_monitor_conf[0].get(ip_monitor_conf[0].get('type'), {}).get('timeout', 1000), timeout)
+            hosts_to_ping += ip_monitor_conf[0].get('icmp', {}).get('servers', [])
+            timeout = max(ip_monitor_conf[0].get('icmp', {}).get('timeout', 1000), timeout)
 
-    if url_monitor_id:
-        url_monitor_conf = fwglobals.g.system_cfg.get_link_monitors(url_monitor_id)
+    if http_monitor_id:
+        url_monitor_conf = fwglobals.g.system_cfg.get_link_monitors(http_monitor_id)
         if url_monitor_conf:
-            hosts_to_ping += url_monitor_conf[0].get(url_monitor_conf[0].get('type'), {}).get('domains', [])
-            timeout = max(url_monitor_conf[0].get(url_monitor_conf[0].get('type'), {}).get('timeout', 1000), timeout)
+            hosts_to_ping += url_monitor_conf[0].get('http', {}).get('urls', [])
+            timeout = max(url_monitor_conf[0].get('http', {}).get('timeout', 1000), timeout)
 
     return hosts_to_ping, timeout
 
@@ -337,11 +337,11 @@ def tunnel_stats_add(params):
         stats_entry['vpp_if_name'] = fwutils.tunnel_to_vpp_if_name(params['tunnel-id'])
 
     if 'peer' in params:
-        ip_monitor_id  = params['peer'].get('ipMonitor')
-        url_monitor_id = params['peer'].get('urlMonitor')
+        icmp_monitor_id  = params['peer'].get('icmpMonitor')
+        http_monitor_id = params['peer'].get('httpMonitor')
         stats_entry['monitoring'] = {
-            'ip_monitor_id': ip_monitor_id,
-            'url_monitor_id': url_monitor_id
+            'icmp_monitor_id': icmp_monitor_id,
+            'http_monitor_id': http_monitor_id
         }
     else:
         hosts_to_ping = [fwutils.build_tunnel_remote_loopback_ip(params['loopback-iface']['addr'])]
