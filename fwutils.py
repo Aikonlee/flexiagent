@@ -4287,13 +4287,32 @@ def get_wan_tunnel_ports():
 
 def get_version(version_str):
     source_version = version_str.split('-')[0].split('.')
-    return (int(source_version[0]), int(source_version[1]))
+    return (int(source_version[0]), int(source_version[1]), int(source_version[2]))
 
-def version_less_than(source_version_str, target_version_str):
-    source_major_version, source_minor_version = get_version(source_version_str)
-    target_major_version, target_minor_version = get_version(target_version_str)
-    return source_major_version < target_major_version or \
-        (source_major_version == target_major_version and source_minor_version < target_minor_version)
+def version_less_than(version_a, version_b):
+    a_major, a_minor, a_patch = get_version(version_a)
+    b_major, b_minor, b_patch = get_version(version_b)
+
+    # Compare major versions
+    if a_major > b_major: # 7.4.0, 6.4.0
+        return False
+    if a_major < b_major: # 6.4.0, 7.4.0
+        return True
+
+    # If major versions are equal, compare minor versions
+    if a_minor > b_minor: # 6.5.0, 6.4.0
+        return False
+    if a_minor < b_minor: # 6.4.0, 6.5.0
+        return True
+
+    # If major and minor versions are equal, compare patch versions
+    if a_patch > b_patch: # 6.4.1, 6.4.0
+        return False
+    if a_patch < b_patch: # 6.4.0, 6.4.1
+        return True
+
+    # If major, minor, and patch versions are equal, versions are the same
+    return False
 
 class FwJsonEncoder(json.JSONEncoder):
     '''Customization of the JSON encoder that is able to serialize simple
