@@ -77,6 +77,17 @@ def add_vrrp_group(params):
 
     cmd = {}
     cmd['cmd'] = {}
+    cmd['cmd']['func']    = "_reset_vrrp_state_cache"
+    cmd['cmd']['object']  = "fwglobals.g.router_api"
+    cmd['cmd']['descr']   = "fwrouter_api._reset_vrrp_state_cache()"
+    cmd['revert'] = {}
+    cmd['revert']['func']   = "_reset_vrrp_state_cache"
+    cmd['revert']['object'] = "fwglobals.g.router_api"
+    cmd['revert']['descr']  = "fwrouter_api._reset_vrrp_state_cache()"
+    cmd_list.append(cmd)
+
+    cmd = {}
+    cmd['cmd'] = {}
     cmd['cmd']['func']      = "call_vpp_api"
     cmd['cmd']['object']    = "fwglobals.g.router_api.vpp_api"
     cmd['cmd']['params']    = {

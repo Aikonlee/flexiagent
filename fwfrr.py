@@ -579,8 +579,59 @@ class FwFrr(FwObject):
         cmd = 'vtysh -c "show bgp neighbors json"'
         frr_json_output = subprocess.check_output(cmd, shell=True).decode().strip()
         return json.loads(frr_json_output)
-    
+
     def get_ospf_interfaces_json(self):
         cmd = 'vtysh -c "show ip ospf interface json"'
         frr_json_output = subprocess.check_output(cmd, shell=True).decode().strip()
         return json.loads(frr_json_output)
+
+    def is_ospf_passive_mode_enabled(self):
+        ospf_interfaces = self.get_ospf_interfaces_json().get('interfaces', {})
+        if not ospf_interfaces:
+            return None
+        # As we use global 'passive-interface' flag, it should appear in all interfaces.
+        # Therefore it is enough to check one interface only.
+        return 'timerPassiveIface' in list(ospf_interfaces.values())[0]
+
+    def get_ospf_route_map_tags(self):
+        # currently we use two route-maps for redistribution routes: kernel and static
+        res = {}
+
+        def _get_route_map_tag(route_map):
+            rules = route_map.get('rules', [])
+            if rules:
+                set_actions = rules[0].get('setClauses', [])
+                for set_action in set_actions:
+                    if 'tag' in set_action:
+                        return set_action.split(' ')[-1]
+            return None
+
+        # The output from "vtysh" in this case returns invalid JSON without a comma between the sections.
+        # Using "jq -c" (where -c stands for "compact") is helpful as it allows us
+        # to use "splitlines" to return each section in a separate line.
+        # This makes it possible to use "json.loads()" on it.
+        #
+        cmd = 'vtysh -c "show route-map json" | jq -c'
+        frr_protocols = subprocess.check_output(cmd, shell=True).decode().splitlines()
+        # {"ZEBRA":{"fw-redist-bgp-rm":{"invoked":0,"disabledOptimization":false,"processedChange":false,"rule...
+        # {"OSPF":{"fw-redist-bgp-rm":{"invoked":0,"disabledOptimization":false,"processedChange":false,"rules...
+        # {"BGP":{"fw-redist-bgp-rm":{"invoked":2,"disabledOptimization":false,"processedChange":false,"rules"...
+
+        for frr_protocol in frr_protocols:
+            protocol_route_maps = json.loads(frr_protocol)
+            ospf_route_maps = protocol_route_maps.get('OSPF')
+            if not ospf_route_maps:
+                continue
+
+            kernel_route_map = ospf_route_maps.get(fwglobals.g.FRR_OSPF_ROUTE_MAP)
+            static_route_map = ospf_route_maps.get(fwglobals.g.FRR_LAN_NAT_ROUTE_MAP)
+
+            if kernel_route_map:
+                kernel_tag = _get_route_map_tag(kernel_route_map)
+                res[fwglobals.g.FRR_OSPF_ROUTE_MAP] = { 'tag': kernel_tag, 'route_map': kernel_route_map }
+
+            if static_route_map:
+                static_tag = _get_route_map_tag(static_route_map)
+                res[fwglobals.g.FRR_LAN_NAT_ROUTE_MAP] = { 'tag': static_tag, 'route_map': static_route_map }
+
+        return res
