@@ -25,6 +25,8 @@ import re
 import traceback
 import copy
 
+from netaddr import IPNetwork
+
 from fwcfg_database import FwCfgDatabase
 from fwroutes       import FwRoute, FwConditionalRoute
 
@@ -189,15 +191,31 @@ class FwRouterCfg(FwCfgDatabase):
     def get_routing_filters(self):
         return self.get_requests('add-routing-filter')
 
-    def get_tunnels(self, routing=None):
+    def get_tunnels(self, routing=None, loopback_ip=None):
         tunnels = self.get_requests('add-tunnel')
-        if routing:
-            result = []
-            for tunnel in tunnels:
-                if routing == tunnel.get('loopback-iface', {}).get('routing'):
-                    result.append(tunnel)
-            tunnels = result
-        return tunnels
+        if not routing and not loopback_ip:
+            return tunnels
+
+        result = []
+        for tunnel in tunnels:
+            if routing:
+                if 'peer' in tunnel:
+                    tunnel_routing = tunnel.get('peer').get('routing')
+                else:
+                    tunnel_routing = tunnel.get('loopback-iface').get('routing')
+
+                if tunnel_routing != routing:
+                    continue
+            if loopback_ip:
+                if 'peer' in tunnel:
+                    network = IPNetwork(tunnel.get('peer').get('addr'))
+                else:
+                    network = IPNetwork(tunnel.get('loopback-iface').get('addr'))
+
+                if not IPNetwork(loopback_ip) in network:
+                    continue
+            result.append(tunnel)
+        return result
 
     def get_bgp(self):
         bgp_req = self.get_requests('add-routing-bgp')

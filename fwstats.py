@@ -87,6 +87,7 @@ class FwStatistics(FwObject):
             'bgp':                  {},
             'alerts':               {},
             'alerts_hash':          '',
+            'wan_monitoring':       {},
             'dhcp':                 {},
         }
 
@@ -287,6 +288,7 @@ class FwStatistics(FwObject):
                 'bgp': stats['bgp'],
                 'alerts': fwglobals.g.notifications.calculate_alerts(stats['tunnel_stats'], system_health),
                 'alerts_hash': fwglobals.g.notifications.get_alerts_hash(),
+                'wan_monitoring': fwglobals.g.wan_monitor.get_stats(),
                 'dhcp': stats['dhcp'],
             })
 
@@ -367,6 +369,7 @@ class FwStatistics(FwObject):
                 'reconfig': reconfig,
                 'alerts': fwglobals.g.notifications.alerts,
                 'alerts_hash': fwglobals.g.notifications.get_alerts_hash(),
+                'wan_monitoring': fwglobals.g.wan_monitor.get_stats(),
                 'dhcp': {},
             }
             res_update_list.append(info)
@@ -378,6 +381,7 @@ class FwStatistics(FwObject):
             res_update_list[-1]['application_stats'] = apps_stats
             res_update_list[-1]['health'] = self._get_system_health()
             res_update_list[-1]['ikev2'] = ikev2_certificate_expiration
+            res_update_list[-1]['wan_monitoring'] = fwglobals.g.wan_monitor.get_stats()
         return res_update_list
 
     def _prepare_tunnel_info(self, tunnel_ids):

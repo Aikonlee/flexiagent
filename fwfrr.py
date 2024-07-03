@@ -196,7 +196,7 @@ class FwFrr(FwObject):
             f'neighbor {ip} ebgp-multihop {ebgp_multihop}',
         ]
 
-        # If VRRP is in a backup state, BGP configuration should be adjusted to reflect that. 
+        # If VRRP is in a backup state, BGP configuration should be adjusted to reflect that.
         # To do this we just reset the VRPP state, thus enforcing VRRP thread ("_sync_vrrp_state") to do the job.
         #
         if fwglobals.g.router_api.vrrp_state == 'BACKUP':

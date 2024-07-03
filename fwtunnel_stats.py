@@ -63,10 +63,14 @@ def peer_stats_get_ping_time(tunnels):
     for tunnel in tunnels:
         interface = tunnel['interface']
         tunnel_id = tunnel['tunnel_id']
-        hosts =  tunnel['hosts']
+        hosts =  tunnel.get('hosts_to_ping')
+        timeout = tunnel.get('ping_timeout', fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT)
         rows = None
 
-        cmd = "fping %s -C 1 -q -t %s" % (" ".join(hosts), fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT)
+        if not hosts:
+            continue
+
+        cmd = "fping %s -C 1 -q -t %s" % (" ".join(hosts), timeout)
         cmd += " -I %s" % interface
         if tunnel_id in fping_processes:
             if fping_processes[tunnel_id].poll() is not None:
@@ -157,9 +161,15 @@ def tunnel_stats_test():
     tunnels = {}
     for tunnel_id, tunnel_stats_entry in tunnel_stats_global_copy.items():
         if tunnel_stats_entry.get('vpp_peer_tunnel_name'):
-            hosts = tunnel_stats_entry.get('hosts_to_ping', [])
             loopback_tap_name = tunnel_stats_entry.get('loopback_tap_name', None)
-            peers.append({'tunnel_id':tunnel_id, 'interface':loopback_tap_name, 'hosts':hosts})
+            monitoring = tunnel_stats_entry.get('monitoring', {})
+            hosts_to_ping, timeout = get_peer_monitoring_conf(monitoring.get('icmp_monitor_id'), monitoring.get('http_monitor_id'))
+            peers.append({
+                'tunnel_id':tunnel_id,
+                'interface':loopback_tap_name,
+                'hosts_to_ping': hosts_to_ping,
+                'ping_timeout': timeout
+            })
         else:
             hosts = " ".join(tunnel_stats_entry.get('hosts_to_ping'))
             if hosts:
@@ -287,6 +297,35 @@ def get_tunnel_info():
         remote_loopbacks[ip] = status
     return remote_loopbacks
 
+
+def _convert_urls_to_fqdns(urls):
+    res = []
+    for url in urls:
+        fqdn = fwutils.url_extract_fqdn(url)
+        if fqdn:
+            res.append(fqdn)
+        else:
+            res.append(url) # assuming it is already fqdn
+    return res
+
+def get_peer_monitoring_conf(icmp_monitor_id, http_monitor_id):
+    hosts_to_ping = []
+    timeout = 1000
+
+    if icmp_monitor_id:
+        ip_monitor_conf = fwglobals.g.system_cfg.get_link_monitors(icmp_monitor_id)
+        if ip_monitor_conf:
+            hosts_to_ping += ip_monitor_conf[0].get('icmp', {}).get('servers', [])
+            timeout = max(ip_monitor_conf[0].get('icmp', {}).get('timeout', 1000), timeout)
+
+    if http_monitor_id:
+        url_monitor_conf = fwglobals.g.system_cfg.get_link_monitors(http_monitor_id)
+        if url_monitor_conf:
+            hosts_to_ping += _convert_urls_to_fqdns(url_monitor_conf[0].get('http', {}).get('urls', []))
+            timeout = max(url_monitor_conf[0].get('http', {}).get('timeout', 1000), timeout)
+
+    return hosts_to_ping, timeout
+
 def tunnel_stats_add(params):
     """Add tunnel statistics entry into a dictionary.
 
@@ -309,11 +348,15 @@ def tunnel_stats_add(params):
         stats_entry['vpp_if_name'] = fwutils.tunnel_to_vpp_if_name(params['tunnel-id'])
 
     if 'peer' in params:
-        hosts_to_ping =  copy.deepcopy(params['peer']['ips'])
-        hosts_to_ping += copy.deepcopy(params['peer']['urls'])
+        icmp_monitor_id  = params['peer'].get('icmpMonitor')
+        http_monitor_id = params['peer'].get('httpMonitor')
+        stats_entry['monitoring'] = {
+            'icmp_monitor_id': icmp_monitor_id,
+            'http_monitor_id': http_monitor_id
+        }
     else:
         hosts_to_ping = [fwutils.build_tunnel_remote_loopback_ip(params['loopback-iface']['addr'])]
-    stats_entry['hosts_to_ping'] = hosts_to_ping
+        stats_entry['hosts_to_ping'] = hosts_to_ping
 
     with tunnel_stats_global_lock:
         tunnel_stats_global[params['tunnel-id']] = stats_entry

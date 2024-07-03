@@ -44,6 +44,7 @@ import psutil
 import yaml
 
 from netaddr import IPAddress, IPNetwork
+from urllib.parse import urlparse
 
 import fw_os_utils
 import fwglobals
@@ -593,6 +594,7 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
                 return copy.deepcopy(interfaces.get(if_dev_id))
             return copy.deepcopy(interfaces)
 
+        old_interfaces = copy.deepcopy(interfaces)
         interfaces.clear()
 
         linux_inf = psutil.net_if_addrs()
@@ -683,12 +685,17 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
                         interface[addr_af_name + 'Mask'] = (str(IPAddress(addr.netmask).netmask_bits()))
 
             if is_lte:
-                modem = fwglobals.g.modems.get(dev_id)
                 interface['dhcp'] = 'yes'
-                interface['deviceParams'] = {
-                    'initial_pin1_state': modem.get_pin_state(),
-                    'default_settings':   modem.get_default_settings()
-                }
+
+                modem = fwglobals.g.modems.get(dev_id)
+                if modem.is_connecting_or_resetting():
+                    cached_values = old_interfaces.get(dev_id, {})
+                    interface['deviceParams'] = cached_values.get('deviceParams')
+                else:
+                    interface['deviceParams'] = {
+                        'default_settings': modem.get_default_settings(),
+                        'activeSimSlot': modem.active_slot
+                    }
 
             elif is_wifi:
                 interface['deviceParams'] = fwwifi.wifi_get_capabilities(dev_id)
@@ -3571,7 +3578,7 @@ def get_min_metric_device(skip_dev_id):
         fwglobals.log.trace("Min Metric Check (Device: %s) Metric: %s" %
             (wan['dev_id'], metric_iter_str))
         metric_iter = int(metric_iter_str or 0)
-        metric_iter = get_wan_failover_metric(wan['dev_id'], metric_iter)
+        metric_iter = get_wan_failover_metric(metric_iter, dev_id=wan['dev_id'])
         fwglobals.log.trace("Min Metric Check (Device: %s) FO Metric: %d" %
             (wan['dev_id'], metric_iter))
         if metric_iter < metric_min:
@@ -3890,7 +3897,6 @@ def map_keys_to_acl_ids(keys, cmd_cache):
     for key in keys:
         out_keys.append(cmd_cache[key])
     return out_keys
-
 
 def build_timestamped_filename(filename, ext='', separator='_'):
     '''Incorporates date and time into the filename in format "%Y%M%d_%H%M%S".
@@ -4464,8 +4470,11 @@ class DYNAMIC_INTERVAL():
             if self.failures % 3 == 0:   # forgive 3 failure before increasing interval
                 self.current = min(self.max, self.current * 2)
         else:
-            self.current  = self.default
-            self.failures = 0
+            self.reset()
+
+    def reset(self):
+        self.current  = self.default
+        self.failures = 0
 
 def release_bridge_id(object_id, type):
     router_api_db = fwglobals.g.db['router_api']
@@ -4629,3 +4638,12 @@ def get_backtrace(thread_id, substr=""):
         thread_frame = thread_frame.f_back
 
     return bt, pattern_found
+
+def url_extract_fqdn(url_string):
+    try:
+        parsed_url = urlparse(url_string)
+        if parsed_url.scheme:  # Check if it has a scheme (http, https, etc.)
+            return parsed_url.hostname
+    except ValueError as e:
+        fwglobals.log.debug(f'url_extract_fqdn({url_string}) failed. {e}')
+    return None

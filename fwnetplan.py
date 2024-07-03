@@ -399,7 +399,7 @@ def add_remove_netplan_interface(is_add, dev_id, ip, gw, metric, dhcp, type, dns
          dnsServers=%s, dnsDomains=%s, mtu=%s, if_name=%s" %
         (is_add, dev_id, ip, gw, metric, dhcp, type, dnsServers, dnsDomains, str(mtu), if_name))
 
-    fo_metric = get_wan_failover_metric(dev_id, metric)
+    fo_metric = get_wan_failover_metric(metric, dev_id=dev_id)
     if fo_metric != metric:
         fwglobals.log.debug(
             "add_remove_netplan_interface: dev_id=%s, use wan failover metric %d" % (dev_id, fo_metric))
@@ -789,7 +789,7 @@ def add_remove_netplan_vlan(is_add, dev_id, ip, gw, metric, dhcp, type):
         "add_remove_netplan_vlan: is_add=%d, dev_id=%s, ip=%s, gw=%s, metric=%d, dhcp=%s, type=%s" % \
         (is_add, dev_id, ip, gw, metric, dhcp, type))
 
-    fo_metric = get_wan_failover_metric(dev_id, metric)
+    fo_metric = get_wan_failover_metric(metric, dev_id=dev_id)
     if fo_metric != metric:
         fwglobals.log.debug(
             "add_remove_netplan_vlan: dev_id=%s, use wan failover metric %d" % (dev_id, fo_metric))

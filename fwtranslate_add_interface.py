@@ -791,6 +791,11 @@ modify_interface_ignored_params = {
     'PublicIP': None,
     'PublicPort': None,
     'useStun': None,
+    'configuration': {
+        'automaticSwitchover': None,
+        'tryPrimaryAfter': None,
+        'slots': {},
+    }
 }
 
 # In the modify-interface request, If the change is in one of the below params, then it is
