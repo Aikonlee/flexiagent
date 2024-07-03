@@ -297,6 +297,17 @@ def get_tunnel_info():
         remote_loopbacks[ip] = status
     return remote_loopbacks
 
+
+def _convert_urls_to_fqdns(urls):
+    res = []
+    for url in urls:
+        fqdn = fwutils.url_extract_fqdn(url)
+        if fqdn:
+            res.append(fqdn)
+        else:
+            res.append(url) # assuming it is already fqdn
+    return res
+
 def get_peer_monitoring_conf(icmp_monitor_id, http_monitor_id):
     hosts_to_ping = []
     timeout = 1000
@@ -310,7 +321,7 @@ def get_peer_monitoring_conf(icmp_monitor_id, http_monitor_id):
     if http_monitor_id:
         url_monitor_conf = fwglobals.g.system_cfg.get_link_monitors(http_monitor_id)
         if url_monitor_conf:
-            hosts_to_ping += url_monitor_conf[0].get('http', {}).get('urls', [])
+            hosts_to_ping += _convert_urls_to_fqdns(url_monitor_conf[0].get('http', {}).get('urls', []))
             timeout = max(url_monitor_conf[0].get('http', {}).get('timeout', 1000), timeout)
 
     return hosts_to_ping, timeout

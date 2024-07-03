@@ -44,6 +44,7 @@ import psutil
 import yaml
 
 from netaddr import IPAddress, IPNetwork
+from urllib.parse import urlparse
 
 import fw_os_utils
 import fwglobals
@@ -4636,3 +4637,12 @@ def get_backtrace(thread_id, substr=""):
         thread_frame = thread_frame.f_back
 
     return bt, pattern_found
+
+def url_extract_fqdn(url_string):
+    try:
+        parsed_url = urlparse(url_string)
+        if parsed_url.scheme:  # Check if it has a scheme (http, https, etc.)
+            return parsed_url.hostname
+    except ValueError as e:
+        fwglobals.log.debug(f'url_extract_fqdn({url_string}) failed. {e}')
+    return None
