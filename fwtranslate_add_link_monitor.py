@@ -37,6 +37,22 @@ import fwglobals
 #     }
 #   }
 # }
+# {
+#   "entity": "agent",
+#   "message": "add-link-monitor",
+#   "params": {
+#     "id": "6665bbff9c180f8bc4c0f321",
+#     "http": {
+#       "urls": [
+#         "http://example.com/api/get",
+#         "google.com"
+#       ],
+#       "timeout": 1000,
+#       "attempts": 20,
+#       "threshold": 12
+#     }
+#   }
+# }
 def add_link_monitor(params):
     """Generate commands to add Link Monitor configuration.
 
@@ -51,7 +67,7 @@ def modify_link_monitor(new_params, old_params):
 
 modify_link_monitor_supported_params = {
     "icmp": None,
-    "url": None
+    "http": None
 }
 
 def get_request_key(params):
