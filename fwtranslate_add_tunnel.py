@@ -2169,8 +2169,8 @@ def modify_tunnel(new_params, old_params):
 #
 modify_tunnel_supported_params = {
     'peer': {
-        'ips' : None,
-        'urls': None,
+        'icmpMonitor' : None,
+        'httpMonitor': None,
         'ospf-hello-timer': None,
         'ospf-dead-timer': None
     },
