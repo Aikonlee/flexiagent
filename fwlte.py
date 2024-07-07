@@ -188,6 +188,12 @@ class FwLinuxModem(FwObject):
         # Try to detect with modem manager
         sim_slots = data.get('generic', {}).get('sim-slots', []) # empty if there only one slot is supported
         for idx, sim_slot in enumerate(sim_slots):
+            # Modem Manager output might return "/" as a sim that we need to skip:
+            # "sim-slots": [
+            # 	"/org/freedesktop/ModemManager1/SIM/0",
+            # 	"/"
+            # ],
+            #
             if sim_slot == '/' or sim_slot == '':
                 continue
 
@@ -847,6 +853,15 @@ class FwLinuxModem(FwObject):
             sim_indexes = [data.get('generic', {}).get('sim')]
 
         for idx, sim_index in enumerate(sim_indexes):
+            # Modem Manager output might return "/" as a sim that we need to filter out:
+            # "sim-slots": [
+            # 	"/org/freedesktop/ModemManager1/SIM/0",
+            # 	"/"
+            # ],
+            #
+            if sim_index == '/' or sim_index == '':
+                continue
+
             sim_data = self._mmcli_exec(f'-i {sim_index}').get('sim', {})
             sim_info[idx + 1] = {
                 'iccid': sim_data.get('properties', {}).get('iccid'),
