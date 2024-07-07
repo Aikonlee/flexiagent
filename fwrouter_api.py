@@ -437,21 +437,19 @@ class FWROUTER_API(FwCfgRequestHandler):
                     if protocol and route_to_destination.proto is not protocol:
                         continue
                     route_exists = True
+                    break
 
-                    if monitor_type == 'route-exist' and route_exists:
-                        continue
+                if monitor_type == 'route-exist' and not route_exists: # change only if exists
+                    continue
 
-                    elif monitor_type == 'route-not-exist' and not route_exists:
-                        continue
+                elif monitor_type == 'route-not-exist' and route_exists: # change only if doesn't exist
+                    continue
 
-                    else:
-                        route_str = f'monitored route ({destination} via {via} proto {protocol})'
-                        if monitor_type == 'route-exist':
-                            reason = f"expected {route_str} is not found"
-                        else:
-                            reason = f"unexpected {route_str} is found"
-                        set_priority = 1 # use the lowest possible priority
-                        break
+                else:
+                    found  = "found" if monitor_type == 'route-exist' else "not found"
+                    reason = f'monitored route is {found}: {route_monitoring}'
+                    set_priority = 1 # use the lowest possible priority
+                    break
 
             if set_priority != vpp_priority:
                 self.thread_monitor_vrrp.log_debug(f'going to update VRRP {vr_id} with priority {set_priority}: {reason}')
