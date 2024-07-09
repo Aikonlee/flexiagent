@@ -18,6 +18,7 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 ################################################################################
 
+import copy
 import json
 import os
 import re
@@ -1047,8 +1048,31 @@ class FwModem(FwLinuxModem):
         sorted_by_signal = sorted(success_networks, key=lambda network: network['signal'])
         return sorted_by_signal
 
-    def set_config(self, params):
+    def apply_configuration(self, params):
+        """
+        Handles configuration changes and updates the primary slot based on conditions.
+
+        Args:
+            params (dict): The new configuration parameters.
+        """
+        # Make a deep copy of the old config to preserve it for comparison
+        old_config  = copy.deepcopy(self.config)
         self.config = params
+
+        old_primary_slot      = old_config.get('primarySlot')
+        primary_slot          = params.get('primarySlot')
+        is_switchover_enabled = params.get('automaticSwitchover', False)
+
+        #  If switchover is not enabled, always update the slot
+        if not is_switchover_enabled:
+            self.set_slot(primary_slot)
+            return
+
+        # If switchover is enabled and the primary slot has changed, update it.
+        # Ignoring None value after agent restart.
+        if old_primary_slot and old_primary_slot != primary_slot:
+            self.set_slot(primary_slot)
+
 
     def _get_active_conf(self):
         primary_slot        = self.config.get('primarySlot')

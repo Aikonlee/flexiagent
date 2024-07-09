@@ -51,25 +51,11 @@ def add_lte(params):
     cmd['cmd']['object'] = "fwglobals.g.modems"
     cmd['cmd']['params'] = {
                             'dev_id': dev_id,
-                            'func': 'set_config',
+                            'func': 'apply_configuration',
                             'args': { 'params': params },
     }
     cmd['cmd']['descr']  = f"set slots config in modem object for {dev_id}"
     cmd_list.append(cmd)
-
-    # Activate the primary slot if switchover is disabled
-    if not is_switchover_enabled:
-        cmd = {}
-        cmd['cmd'] = {}
-        cmd['cmd']['func']   = "call"
-        cmd['cmd']['object'] = "fwglobals.g.modems"
-        cmd['cmd']['params'] = {
-                                'dev_id': dev_id,
-                                'func': 'set_slot',
-                                'args': { 'slot': primary_slot },
-        }
-        cmd['cmd']['descr']  = f"set {primary_slot} as primary slot for {dev_id}"
-        cmd_list.append(cmd)
 
     cmd = {}
     cmd['cmd'] = {}
