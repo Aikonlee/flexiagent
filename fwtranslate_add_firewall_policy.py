@@ -236,8 +236,8 @@ def add_firewall_policy(params):
                         intf_attachments[dev_id] = {}
                         intf_attachments[dev_id]['ingress'] = copy.deepcopy(global_ingress_ids)
                         intf_attachments[dev_id]['egress'] = copy.deepcopy(global_egress_ids)
-                intf_attachments[dev_id]['ingress'].append(ingress_id)
-                intf_attachments[dev_id]['egress'].append(egress_id)
+                    intf_attachments[dev_id]['ingress'].append(ingress_id)
+                    intf_attachments[dev_id]['egress'].append(egress_id)
             else:
                 # Global rule
                 for dev_id in intf_attachments.keys():
