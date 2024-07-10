@@ -791,6 +791,7 @@ modify_interface_ignored_params = {
     'PublicIP': None,
     'PublicPort': None,
     'useStun': None,
+    'monitorInternet': None,
     'configuration': {
         'automaticSwitchover': None,
         'tryPrimaryAfter': None,

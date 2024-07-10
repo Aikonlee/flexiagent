@@ -407,7 +407,7 @@ class FWAGENT_API(FwObject):
             return {'ok': 1, 'message': ''}
 
         try:
-            modem.set_slot(slot=slot, next_switchover_time=fwlte.SWITCHOVER_INTERVAL) # Update next_switchover_time to avoid premature automatic switchover
+            modem.set_slot(slot=slot, next_switchover_time=fwglobals.g.cfg.LTE_SWITCHOVER_INTERVAL) # Update next_switchover_time to avoid premature automatic switchover
             reply = {'ok': 1, 'message': ''}
         except Exception as e:
             reply = {'ok': 0, 'message': str(e)}
