@@ -40,10 +40,11 @@ class MODEM_STATES():
     RESETTING = 'RESETTING'
 
 class FwLinuxModem(FwObject):
-    def __init__(self, usb_device):
+    def __init__(self, dev_id):
         FwObject.__init__(self)
 
-        self.usb_device = usb_device
+        self.dev_id = dev_id
+        self.usb_device = self._dev_id_to_usb_device()
         self.modem_manager_id = None
         self.linux_if = None
         self.at_ports = []
@@ -144,7 +145,24 @@ class FwLinuxModem(FwObject):
                 return self._mmcli_exec(f'-m {current_modem_manager_id} {flag}', json_format)
             raise e
 
-    def _enable(self):
+    def _dev_id_to_usb_device(self):
+        try:
+            # do not use here self.driver, as "FwLinuxModem.__init__" has not been called yet
+            driver = fwutils.get_interface_driver_by_dev_id(self.dev_id)
+            usb_addr = self.dev_id.split('/')[-1]
+            output = subprocess.check_output(f'ls /sys/bus/usb/drivers/{driver}/{usb_addr}/usbmisc/', shell=True).decode().strip()
+            return output
+        except subprocess.CalledProcessError:
+            return None
+
+    def _find_modem_manager_object(self):
+        # Currently, we only have the dev_id and the usb_device (from _dev_id_to_usb_device).
+        # Since a device can have multiple modems, we need to identify the correct ModemManager object.
+        # ModemManager doesn't recognize our dev_id, so we must use alternative data for matching.
+        # While the usb_device value (stored by ModemManager as "primary-port") is typically the most reliable approach,
+        # we've encountered cases where this value is unreliable.
+        # Therefore, we'll use a fallback method that matches against the "device" field if the primary approach fails.
+        #
         # # Give up to 40 seconds to the ModemManager to load the modems list.
         for _ in range(20):
             modem_list_output = self._mmcli_exec('-L')
@@ -162,24 +180,41 @@ class FwLinuxModem(FwObject):
 
         modem_info = None
         for modem in modem_list:
-            modem_info = self._mmcli_exec(f'-m {modem}').get('modem', {})
-            primary_port =  modem_info.get('generic', {}).get('primary-port')
-            if primary_port != self.usb_device:
-                continue
-
-            self.modem_manager_id = modem_info.get('dbus-path')
-
-            modem_state, modem_failed_reason = self._get_modem_state(modem_info)
-            if modem_state == 'failed' and modem_failed_reason == 'sim-missing':
-                break
-            if modem_state == 'locked':
+            modem_obj = self._mmcli_exec(f'-m {modem}').get('modem', {})
+            primary_port =  modem_obj.get('generic', {}).get('primary-port')
+            if primary_port == self.usb_device:
+                modem_info = modem_obj
                 break
 
-            self._modem_manager_enable_modem()
-            self._modem_manager_signal_setup()
+            # check by "device" field
+            device_path =  modem_obj.get('generic', {}).get('device', '') # -> "/sys/devices/pci0000:00/0000:00:15.0/usb1/1-1"
+            device_path = device_path.replace('/sys', '')
+            linux_if = fwutils.dev_id_to_linux_if(self.dev_id)
+            try:
+                subprocess.check_call(f'ls -l /sys/class/net/ | grep {linux_if} | grep "{device_path}"', shell=True)
+                modem_info = modem_obj
+                break
+            except subprocess.CalledProcessError:
+                # 'grep' returns failure on no match!
+                self.log.debug(f'failed to find a modem: device {device_path}, port {primary_port}, interface {linux_if}')
 
         if not modem_info:
-            raise Exception(f"modem {self.usb_device} not found in modem list: {str(modem_list)}")
+            raise Exception(f"modem {self.usb_device} not found in modem list: {modem_list}")
+
+        return modem_info
+
+    def _enable(self):
+        modem_info = self._find_modem_manager_object()
+        self.modem_manager_id = modem_info.get('dbus-path')
+
+        modem_state, modem_failed_reason = self._get_modem_state(modem_info)
+        if modem_state == 'failed' and modem_failed_reason == 'sim-missing':
+            return self.modem_manager_id
+        if modem_state == 'locked':
+            return self.modem_manager_id
+
+        self._modem_manager_enable_modem()
+        self._modem_manager_signal_setup()
         return self.modem_manager_id
 
     def _get_active_slot(self, data):
@@ -929,7 +964,6 @@ class FwModem(FwLinuxModem):
         FwObject.__init__(self)
 
         self.state = MODEM_STATES.IDLE
-        self.dev_id = dev_id
 
         self.initialization_time = round(time.time())
 
@@ -940,8 +974,7 @@ class FwModem(FwLinuxModem):
 
         self.config = {}
 
-        usb_device = self._dev_id_to_usb_device()
-        FwLinuxModem.__init__(self, usb_device)
+        FwLinuxModem.__init__(self, dev_id)
 
     def _convert_signal_to_number(self, signal):
         rssi = signal.get('rssi') # LTE technology
@@ -1075,16 +1108,6 @@ class FwModem(FwLinuxModem):
             conf = slots.get(primary_slot)
 
         return conf
-
-    def _dev_id_to_usb_device(self):
-        try:
-            # do not use here self.driver, as "FwLinuxModem.__init__" has not been called yet
-            driver = fwutils.get_interface_driver_by_dev_id(self.dev_id)
-            usb_addr = self.dev_id.split('/')[-1]
-            output = subprocess.check_output(f'ls /sys/bus/usb/drivers/{driver}/{usb_addr}/usbmisc/', shell=True).decode().strip()
-            return output
-        except subprocess.CalledProcessError:
-            return None
 
     def ensure_tc_config(self):
         devices = [self.linux_if]
