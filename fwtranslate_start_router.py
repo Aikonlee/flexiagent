@@ -149,6 +149,20 @@ def start_router(params=None):
     cmd['cmd']['params']  = { 'vpp_config_filename' : vpp_filename, 'enable': 1 }
     cmd_list.append(cmd)
 
+    # Clean iptables
+    cmd = {}
+    cmd['cmd'] = {}
+    cmd['cmd']['func']    = "exec"
+    cmd['cmd']['module']  = "fwutils"
+    cmd['cmd']['descr']   = f"clean iptables"
+    cmd['cmd']['params']  = {'cmd': 'iptables -F INPUT && iptables -F OUTPUT'}
+    cmd['revert'] = {}
+    cmd['revert']['func']    = "exec"
+    cmd['revert']['module']  = "fwutils"
+    cmd['revert']['descr']   = f"clean iptables"
+    cmd['revert']['params']  = {'cmd': 'iptables -F INPUT && iptables -F OUTPUT'}
+    cmd_list.append(cmd)
+
     # Setup HQoS worker to startup conf and update QoS context with system settings
     cmd = {}
     cmd['cmd'] = {}

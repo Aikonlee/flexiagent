@@ -276,6 +276,36 @@ def add_firewall_policy(params):
 
         return cmd_list
 
+    def process_iptables_rules(outbound_rules):
+
+        cmd_list = []
+
+        for rule_index, rule in enumerate(outbound_rules['rules']):
+
+            classification = rule.get('classification')
+            if classification:
+                destination = classification.get('destination')
+                source = classification.get('source')
+            else:
+                destination = None
+                source = None
+
+            action = rule['action']
+            permit = action['permit']
+            # interfaces ['Array of LAN device ids] received from flexiManage
+            dev_ids = action.get('interfaces', [])
+
+            for dev_id in dev_ids:
+                if fwutils.is_loopback_interface(dev_id=dev_id):
+                    if_address = fwutils.get_interface_address(dev_id=dev_id)
+                    if if_address:
+                        cmd_list.extend(fw_acl_command_helpers.add_iptables_rule(if_address, source, destination, permit))
+                    else:
+                        fwglobals.log.warning(f'Outbound firewall: Cannot get ip address for interface {dev_id}')
+
+
+        return cmd_list
+
     # Reset Firewall contexts
     fwglobals.g.firewall.reset()
 
@@ -301,6 +331,11 @@ def add_firewall_policy(params):
 
     #Setup command to be executed for making global Identity NAT rules
     cmd_list.append(get_setup_global_identity_nat_command())
+
+    #Setup command to be executed for making iptables rules for linux interfaces
+    if outbound_rules:
+        cmd_list.extend(process_iptables_rules(outbound_rules))
+
     return cmd_list
 
 
