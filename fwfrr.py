@@ -635,3 +635,17 @@ class FwFrr(FwObject):
                 res[fwglobals.g.FRR_LAN_NAT_ROUTE_MAP] = { 'tag': static_tag, 'route_map': static_route_map }
 
         return res
+
+    def validate_config(self, commands):
+        with open(fwglobals.g.FRR_VTYSH_FILE_TMP, 'w+') as f:
+            f.write('\n'.join(commands))
+
+        try:
+            subprocess.check_output(f'vtysh -f {fwglobals.g.FRR_VTYSH_FILE_TMP} -C',  stderr=subprocess.STDOUT, shell=True)
+        except subprocess.CalledProcessError as e:
+            err = str(e.output.decode().strip())
+            self.log.error(f"_validate_config({commands}) failed: {err}")
+            raise Exception(err)
+        except Exception as e:
+            self.log.error(f"_validate_config({commands}) failed: {str(e)}")
+            raise e

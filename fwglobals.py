@@ -365,6 +365,7 @@ class Fwglobals(FwObject):
         self.FRR_BGPD_FILE      = '/etc/frr/bgpd.conf'
         self.FRR_STATICD_FILE   = '/etc/frr/staticd.conf'
         self.FRR_VTYSH_FILE      = '/etc/frr/vtysh.conf'
+        self.FRR_VTYSH_FILE_TMP  = '/tmp/frr.tmp'
         self.FRR_OSPF_ACL       = 'fw-redist-ospf-acl'
         self.FRR_OSPF_ROUTE_MAP = 'fw-redist-ospf-rm'
         self.FRR_BGP_ACL       = 'fw-redist-bgp-acl'

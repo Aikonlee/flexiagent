@@ -49,6 +49,14 @@ def add_routing_general(params):
 
         cmd = {}
         cmd['cmd'] = {}
+        cmd['cmd']['func']    = "validate_config"
+        cmd['cmd']['object']  = "fwglobals.g.router_api.frr"
+        cmd['cmd']['descr']   =  "validate user FRR config"
+        cmd['cmd']['params']  = { 'commands': frr_commands }
+        cmd_list.append(cmd)
+
+        cmd = {}
+        cmd['cmd'] = {}
         cmd['cmd']['func']   = "frr_vtysh_run"
         cmd['cmd']['module'] = "fwutils"
         cmd['cmd']['descr']  =  "add global routing commands"
