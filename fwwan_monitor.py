@@ -312,11 +312,11 @@ class FwWanMonitor(FwObject):
         """Constructor.
 
         """
-        self.disabled = not fwglobals.g.cfg.debug['agent']['features']['wan_monitor']['enabled']
+        FwObject.__init__(self)
+
+        self.disabled     = not fwglobals.g.cfg.debug['agent']['features']['wan_monitor']['enabled']
         if self.disabled:
             return
-
-        FwObject.__init__(self)
 
         # Make few shortcuts to get more readable code
         #
@@ -326,7 +326,6 @@ class FwWanMonitor(FwObject):
         self.disabled_routes = fwglobals.g.cache.wan_monitor['disabled_routes']
         self.route_rule_re   = re.compile(r"(\w+) via ([0-9.]+) dev (\w+)(.*)") #  'default via 20.20.20.22 dev enp0s9 proto dhcp metric 100'
         self.thread_wan_monitor = None
-        self.initialized        = False
 
     def __enter__(self):
         return self
@@ -341,10 +340,9 @@ class FwWanMonitor(FwObject):
     def initialize(self):
         if self.disabled:
             return
-        self.thread_wan_monitor = fwthread.FwRouterThread(target=self.wan_monitor_thread_func, name="WAN Monitor", log=self.log)
+        self.thread_wan_monitor = fwthread.FwRouterThread(target=self._wan_monitor_thread_func, name="WAN Monitor", log=self.log)
         self.thread_wan_monitor.start()
         super().initialize()
-        self.initialized = True
 
     def finalize(self):
         """Destructor method
@@ -355,16 +353,18 @@ class FwWanMonitor(FwObject):
             self.thread_wan_monitor.join()
             self.thread_wan_monitor = None
         super().finalize()
-        self.initialized = False
 
     def get_stats(self):
         res = {}
+        if self.disabled:
+            return res
+
         for route in self.routes:
             device_id = str(self.routes[route].device_id) # must be str for device stats reply
             res[device_id] = self.routes[route].stats
         return res
 
-    def wan_monitor_thread_func(self, ticks):
+    def _wan_monitor_thread_func(self, ticks):
         routes = self._get_routes()
         for r in routes:
             if r.stale:  # the route does not present in OS currently
@@ -384,7 +384,7 @@ class FwWanMonitor(FwObject):
 
         if not self.routes:
             self.log.debug("check_internet: no WAN routes are available")
-            return None
+            return None # None to differentiate between "no internet" and "unknown".
 
         if device_id:
             routes = [self.routes.get(device_id)]

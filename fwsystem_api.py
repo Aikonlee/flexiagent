@@ -150,7 +150,7 @@ class FWSYSTEM_API(FwCfgRequestHandler):
             if check_lte_ip:
                 modem.check_ip_change(metric)
 
-            if check_lte_switchover and fwglobals.g.wan_monitor.initialized:
+            if check_lte_switchover:
                 modem.check_operator_switchover(params)
 
         if check_lte_connectivity:
