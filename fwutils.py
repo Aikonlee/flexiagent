@@ -3608,18 +3608,31 @@ def fwdump(filename=None, path=None, clean_log=False, normal_dump=True, full_dum
                 path = fwglobals.g.DUMP_FOLDER
             cmd += ' --dest_folder ' + path
 
-            # Ensure no more than last 3 regular dumps or 3 last full dumps in order not to shock the disk
+            # Ensure no more than last 3 dumps of every type are stored at any moment.
+            # This is to avoid disk blowing up. Types of dumps are deduced based on 'X_X_' prefix.
+            # The "full" dump stands out - it has "_full" suffix :)
             #
-            dump_files, full_dump_files = [], []
+            dump_files = {}
             for f in glob.glob(f"{path}/*.tar.gz"):
-                if "_full_" in os.path.basename(f):
-                    full_dump_files.append(f)
+                file_name = os.path.basename(f)
+                if "_full_" in file_name:
+                    files = dump_files.get('_full_', [])
+                    files.append(f)
+                    dump_files.update({"_full_": files})
                 else:
-                    dump_files.append(f)
-            files = full_dump_files if full_dump else dump_files
-            files.sort()                # Timestamp incorporated into fwdump filename should grow alphabetically
-            while len(files) > 4:       # 'while' is needed to clean dumps created by earlier versions that used larger limit
-                os.remove(files.pop(0))
+                    m = re.match(r'([^_]+_[^_]+_).*', file_name)
+                    if not m:
+                        fwglobals.g.log(f"_fwdump: not supported type of dump: {file_name}")
+                        continue
+                    prefix = m.group(1)
+                    files = dump_files.get(prefix, [])
+                    files.append(f)
+                    dump_files.update({prefix: files})
+            for files in dump_files.values():
+                if len(files) > 3:
+                    files.sort()            # Timestamp in filename grows alphabetically
+                    while len(files) > 3:   # 'while' is needed to clean dumps by earlier versions with higher limit
+                        os.remove(files.pop(0))
 
             result = subprocess.run(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
             result.check_returncode()

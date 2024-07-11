@@ -17,6 +17,7 @@
         "fwapplications",
         "fwautosense",
         "fwdhcp",
+        "fwdump",
         "fwfrr",
         "fwglobals",
         "fwgrub",
