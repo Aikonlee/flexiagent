@@ -97,19 +97,6 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
         self.current_server = (self.current_server + 1) % len(self.servers)
         return self.servers[self.current_server]
 
-    def is_connected(self):
-        # Deduce connectivity status for route based on statuses of all servers:
-        # At least one responding server is enough to report positive connectivity.
-        #
-        connected = False
-        for server in self.probes.values():
-            if server['ok']:
-                connected = True
-                break
-
-        self.stats['connected'] = connected
-        return connected
-
     def update_connectivity(self, server, is_ok):
         self.probes[server]['probes'].append(is_ok)
         del self.probes[server]['probes'][0]  # Keep WINDOWS SIZE
@@ -127,7 +114,17 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
         elif not self.probes[server]['ok'] and successes >= self.threshold:
             self.probes[server]['ok'] = True
 
-        return self.is_connected()
+        # Deduce connectivity status for route based on statuses of all servers:
+        # At least one responding server is enough to report positive connectivity.
+        #
+        connected = False
+        for server in self.probes.values():
+            if server['ok']:
+                connected = True
+                break
+
+        self.stats['connected'] = connected
+        return connected
 
     def _update_rtt_stats(self, server, new_rtt):
         ifname = self.stats.get('ifname')
@@ -421,7 +418,7 @@ class FwWanMonitor(FwObject):
                 continue
 
             interfaces       = None
-            is_disabled      = False
+            monitor_disabled = False
 
             # Tunnels use loopback interfaces that has no physical device, so dev_id should be None.
             # Filter out routes on tunnel interfaces unless user choose to monitors them
@@ -434,12 +431,12 @@ class FwWanMonitor(FwObject):
             else:
                 interfaces = fwglobals.g.router_cfg.get_interfaces(dev_id=route.dev_id)
                 link_monitor_id = interfaces[0].get('monitorInternet') if interfaces else None
+                monitor_disabled = link_monitor_id is None if interfaces else monitor_disabled  # "if interface" since only assigned can be disabled
 
             if link_monitor_id:
                 link_monitor = fwglobals.g.system_cfg.get_link_monitors(link_monitor_id)
                 conf = link_monitor[0].get('icmp') if link_monitor else {}
             else:
-                is_disabled = True
                 conf = {}
 
             if link_monitor_id and not conf:
@@ -460,13 +457,13 @@ class FwWanMonitor(FwObject):
             # Note the 'monitorInternet' flag might not exist (in case of device
             # upgrade). In that case we enable the monitoring.
             #
-            if is_disabled:
+            if monitor_disabled:
                 if not monitor_route.device_id in self.disabled_routes:
                     self.log.debug("disabled on %s(%s)" % (monitor_route.dev, monitor_route.device_id))
                     self.disabled_routes[monitor_route.device_id] = route
                 continue
             # If monitoring was enabled again, log this.
-            if not is_disabled and monitor_route.device_id in self.disabled_routes:
+            if not monitor_disabled and monitor_route.device_id in self.disabled_routes:
                 self.log.debug("enabled on %s(%s)" % (monitor_route.dev, monitor_route.device_id))
                 del self.disabled_routes[monitor_route.device_id]
 
