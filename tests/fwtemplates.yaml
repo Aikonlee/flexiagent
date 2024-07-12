@@ -9,6 +9,7 @@ devices:
       addr_no_mask: 10.0.0.4
       gateway:      10.0.0.10
       type:         wan
+      deviceType:   pppoe     
     __INTERFACE_2__:
       addr:         10.10.10.254/24
       addr_no_mask: 10.10.10.254
