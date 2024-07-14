@@ -434,7 +434,7 @@ class FWROUTER_API(FwCfgRequestHandler):
                     route_via_network = IPNetwork(route_to_destination.via)
                     if not route_via_network in via_network:
                         continue
-                    if protocol and route_to_destination.proto is not protocol:
+                    if protocol and route_to_destination.proto != protocol:
                         continue
                     route_exists = True
                     break
