@@ -81,11 +81,31 @@ clean_and_reboot() {
 }
 
 linux_upgrade() {
+    log "INFO: Running apt-get update ..."
+    res=$(apt-get update --error-on=any)
+    if [ ${PIPESTATUS[0]} != 0 ]; then
+        log "WARN: apt update failed. Trying to solve it by installing/upgrading ca-certificates package. res=${res}"
+        res=$(apt-get install ca-certificates)
+        if [ ${PIPESTATUS[0]} != 0 ]; then
+            log "Error: failed upgrading ca-certificates package. res=${res}"
+            handle_upgrade_failure 'update debian repositories' 'Failed to update debian repositores'
+            exit 1
+        fi
+        log "Running apt-get update again"
+        res=$(apt-get update --error-on=any)
+        if [ ${PIPESTATUS[0]} != 0 ]; then
+            log "Error: failed second apt-get update. res=${res}"
+            handle_upgrade_failure 'update debian repositories' 'Failed to update debian repositores again'
+            exit 1
+        fi
+    fi
 
     log "INFO: Running apt upgrade -y ..."
     apt upgrade -y
+
     log "INFO: Running apt dist-upgrade -y ..."
     apt dist-upgrade -y
+
     log "INFO: Running apt install -y update-manager-core ..."
     apt install -y update-manager-core
 
@@ -190,25 +210,6 @@ log "Starting linux upgrade process..."
 date_now=$(date "+%F %H:%M:%S")
 log "Starting Ubuntu upgrade at ${date_now}"
 
-# Update debian repositories
-res=$(apt-get update)
-if [ ${PIPESTATUS[0]} != 0 ]; then
-    log "WARN: apt update failed. Trying to solve it by installing/upgrading ca-certificates package. res=${res}"
-    res=$(apt-get install ca-certificates)
-    if [ ${PIPESTATUS[0]} != 0 ]; then
-        log "Error: failed upgrading ca-certificates package. res=${res}"
-        handle_upgrade_failure 'update debian repositories' 'Failed to update debian repositores'
-        exit 1
-    fi
-    log "Running apt-get update again"
-    res=$(apt-get update)
-    if [ ${PIPESTATUS[0]} != 0 ]; then
-        log "Error: failed second apt-get update. res=${res}"
-        handle_upgrade_failure 'update debian repositories' 'Failed to update debian repositores again'
-        exit 1
-    fi
-fi
-
 # Stop agent connection loop to the MGMT, to make sure the
 # agent does not prcoess messages during the upgrade process.
 log "Closing connection to MGMT..."
@@ -216,6 +217,14 @@ res=$(fwagent stop)
 if [ ${PIPESTATUS[0]} != 0 ]; then
     log "Error: Closing connection to MGMT - ${res}"
     handle_upgrade_failure 'stop agent connection' 'Failed to stop agent connection to management'
+    exit 1
+fi
+
+# Check if there's another process running this script
+res=$(pgrep -afc $SCRIPT_NAME)
+if [ $res -gt 1 ] ; then
+    log "Error: another $SCRIPT_NAME process is running"
+    handle_upgrade_failure 'check Host OS upgrade process' 'Failed to run Host OS upgrade due to another process running it'
     exit 1
 fi
 
