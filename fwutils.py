@@ -3020,10 +3020,15 @@ def is_non_dpdk_interface(dev_id):
         return True
     if fwlte.is_lte_interface_by_dev_id(dev_id):
         return True
-    if fwpppoe.is_pppoe_interface(dev_id=dev_id):
-        return True
     if fwutils.is_vlan_interface(dev_id=dev_id):
         return True
+
+    # PPPoE uses dpdk interface - we push PPPoE traffic sourced by/designated to Linux into/from VPP
+    # by traffic mirroring between Linux PPPoE interface and dpdk/tap interface with "dev_id".
+    # So, the "dev_id" interface that serves PPPoE is dpdk. That is why code below is commented out.
+    #
+    # if fwpppoe.is_pppoe_interface(dev_id=dev_id):
+    #     return True
 
     return False
 
