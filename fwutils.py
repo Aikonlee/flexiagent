@@ -1727,7 +1727,7 @@ def stop_vpp():
         ike.clean()
     fwpppoe.pppoe_reset()
 
-def reset_device_config(pppoe=False):
+def reset_device_config(pppoe=False, netplan_recovery=False):
     """Reset router config by cleaning DB and removing config files.
 
      :returns: None.
@@ -1738,6 +1738,9 @@ def reset_device_config(pppoe=False):
     reset_device_config_signature("empty_cfg")
     if pppoe:
         fwpppoe.pppoe_remove()
+    if netplan_recovery:
+        for f in glob.glob("/etc/netplan/*flexiwan*recovery*"):
+            os.remove(f)
 
 def reset_agent_cfg():
     if os.path.exists(fwglobals.g.CONN_FAILURE_FILE):

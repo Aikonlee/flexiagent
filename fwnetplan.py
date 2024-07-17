@@ -58,6 +58,11 @@ def backup_linux_netplan_files():
         if os.path.exists(fname):
             os.remove(fname)
 
+    # Take recovery yaml to be out of service to avoid collision with vRouter configuration
+    #
+    if os.path.exists(fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE):
+        shutil.move(fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE, fwglobals.g.NETPLAN_RECOVERY_FILE_SILENCED)
+
 def restore_linux_netplan_files_created_by_vpp():
     '''
     Restores netplan files modified by vpp.
@@ -80,6 +85,11 @@ def restore_linux_netplan_files_created_by_vpp():
         if os.path.exists(fname_backup):
             _copyfile(fname_backup, fname)
             os.remove(fname_backup)
+
+    # Get recovery yaml back to service if it was suppressed
+    #
+    if os.path.exists(fwglobals.g.NETPLAN_RECOVERY_FILE_SILENCED):
+        shutil.move(fwglobals.g.NETPLAN_RECOVERY_FILE_SILENCED, fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE)
 
     if files:
         fwutils.netplan_apply('restore_linux_netplan_files_created_by_vpp')
@@ -217,6 +227,14 @@ def load_netplan_filenames(read_from_disk=False, get_only=False):
         files = glob.glob("/etc/netplan/*.yaml") + \
                 glob.glob("/lib/netplan/*.yaml") + \
                 glob.glob("/run/netplan/*.yaml")
+
+    # Remove recovery yaml-s from processing - they should be invisible when VPP runs to avoid
+    # colliding with vRouter configuration provided by user.
+    # If recovery yaml uses unassigned interface to provide connectivity to internet, that might
+    # break connectivity when vRouter runs. We will live with this for now, as this case has low
+    # probability, but support for it complicates code a lot.
+    #
+    files = [f for f in files if not re.match(r'.*flexiwan.*recovery.*', f)]
 
     fwglobals.log.debug("load_netplan_filenames: %s" % files)
 
