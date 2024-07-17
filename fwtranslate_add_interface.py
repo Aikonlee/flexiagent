@@ -442,7 +442,7 @@ def add_interface(params):
         cmd['cmd'] = {}
         cmd['cmd']['func']      = "exec"
         cmd['cmd']['module']    = "fwutils"
-        cmd['cmd']['descr']     = "UP interface %s in Linux"
+        cmd['cmd']['descr']     = f"UP interface {iface_addr} in Linux"
         cmd['cmd']['params']    = {
                         'cmd':    "sudo ip link set dev DEV-STUB up",
                         'substs': [ {'replace':'DEV-STUB', 'key': 'cmd', 'val_by_func':'dev_id_to_tap', 'arg':dev_id} ],
@@ -450,7 +450,7 @@ def add_interface(params):
         cmd['revert'] = {}
         cmd['revert']['func']   = "exec"
         cmd['revert']['module'] = "fwutils"
-        cmd['revert']['descr']  = "DOWN interface %s in Linux"
+        cmd['revert']['descr']  = f"DOWN interface {iface_addr} in Linux"
         cmd['revert']['params'] = {
                         'cmd':    "sudo ip link set dev DEV-STUB down",
                         'substs': [ {'replace':'DEV-STUB', 'key': 'cmd', 'val_by_func':'dev_id_to_tap', 'arg':dev_id} ]
@@ -557,7 +557,7 @@ def add_interface(params):
         cmd['cmd'] = {}
         cmd['cmd']['func']    = "call_vpp_api"
         cmd['cmd']['object']  = "fwglobals.g.router_api.vpp_api"
-        cmd['cmd']['descr']   = "set mtu=%s to interface" % (mtu)
+        cmd['cmd']['descr']   = f"set mtu {mtu} to interface {dev_id}"
         cmd['cmd']['params']  = {
                         'api':  "sw_interface_set_mtu",
                         'args': {

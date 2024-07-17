@@ -884,7 +884,7 @@ def generate_recovery_netplan():
     os.system(f'rm -f {fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY}')
 
     via, dev, dev_id, _, _ = fwutils.get_default_route()
-    if fwutils.is_non_dpdk_interface(dev_id):
+    if fwutils.is_non_dpdk_interface(dev_id) or fwpppoe.is_pppoe_interface(dev_id=dev_id):
         fwglobals.log.error(f"generate_recovery_netplan: {dev_id} is not dpdk, not supported yet")
         return
     linux_dev = fwglobals.g.cache.dev_id_to_linux_name.get(dev_id)

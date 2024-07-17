@@ -563,8 +563,8 @@ class FwPppoeClient(FwObject):
         try:
             with open(filename, 'r') as resolvconf:
                 for line in resolvconf.readlines():
-                    line = line.split('#', 1)[0];
-                    line = line.rstrip();
+                    line = line.split('#', 1)[0]
+                    line = line.rstrip()
                     if 'nameserver' in line:
                         nameservers.append(line.split()[ 1 ])
         except IOError as error:
@@ -611,7 +611,13 @@ class FwPppoeClient(FwObject):
             else:
                 self.log.error(f'get_interface: both dev_id and if_name are missing')
                 return None
-        return self.interfaces.get(dev_id)
+
+        interface = self.interfaces.get(dev_id)
+        if not interface:
+            interface = self.interfaces.get(fwutils.dev_id_to_full(dev_id))
+        if not interface:
+            interface = self.interfaces.get(fwutils.dev_id_to_short(dev_id))
+        return interface
 
     def is_pppoe_interface(self, if_name = None, dev_id = None):
         """Check if interface is present in database.
@@ -847,6 +853,8 @@ class FwPppoeClient(FwObject):
         for dev_id, conn in self.connections.items():
             if conn.addr:
                 dev_id_vpp_if_name[dev_id] = conn.tun_vpp_if_name
+            else:
+                self.log.warning(f"build_dev_id_to_vpp_if_name_map: {dev_id} has no address, check PPPoE connection")
 
         return dev_id_vpp_if_name
 
