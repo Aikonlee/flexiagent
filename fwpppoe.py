@@ -22,6 +22,7 @@ import glob
 import os
 import psutil
 import subprocess
+import sys
 import time
 import threading
 
@@ -718,7 +719,11 @@ class FwPppoeClient(FwObject):
         interfaces_stats = []
 
         for dev_id, pppoe_iface in self.interfaces.items():
-            if_name = fwutils.dev_id_to_linux_if_name_safe(dev_id)
+            try:
+                if_name = fwutils.dev_id_to_linux_if_name_safe(dev_id)
+            except Exception as e:
+                self.log.error(f'get_interfaces_stats: failed to get interface name for {dev_id}: {str(e)}')
+                continue
             status = {
                 "devId": dev_id,
                 "is_connected": pppoe_iface.is_connected,
