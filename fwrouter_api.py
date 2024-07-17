@@ -501,7 +501,7 @@ class FWROUTER_API(FwCfgRequestHandler):
             # to deduce BACKUP state all VRRP groups should be BACKUP
             vrrp_state = 'BACKUP'
             for vrrp in vrrp_dump:
-                if not (vrrp.runtime.state & 1):
+                if not (vrrp.runtime.state == 1):
                     vrrp_state = 'MASTER'
                     break
         else:

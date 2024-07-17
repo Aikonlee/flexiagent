@@ -140,13 +140,13 @@ class FwStatistics(FwObject):
     def _get_vrrp_status(self):
 
         def _get_vrrp_state_str(enum):
-            if enum & 0:
+            if enum == 0:
                 return 'Initialize'
-            if enum & 1:
+            elif enum == 1:
                 return 'Backup'
-            if enum & 2:
+            elif enum == 2:
                 return 'Master'
-            if enum & 3:
+            elif enum == 3:
                 return 'Interface Down'
             return ''
 
