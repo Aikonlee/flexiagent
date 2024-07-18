@@ -33,7 +33,7 @@ from fwrouter_cfg import FwRouterCfg
 
 requests_db_path = "/etc/flexiwan/agent/.requests.sqlite"
 
-def migrate(prev_version=None, new_version=None, upgrade=True):
+def migrate(prev_version=None, new_version=None, upgrade=None):
     try:
         if not upgrade == 'downgrade' or not fwutils.version_less_than(new_version, '6.4.7'):
             return
