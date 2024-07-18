@@ -117,6 +117,10 @@ class FwRouterState(enum.Enum):
     STOPPED   = 4
     FAILED    = 666
 
+class FwRouterVppWatchdogState(enum.Enum):
+    IDLE        = 1
+    RESTORING   = 2
+
 class FWROUTER_API(FwCfgRequestHandler):
     """This is Router API class representation.
     The Router API class provides control over vpp.
@@ -142,6 +146,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         self.multilink       = FwMultilink(multilink_db_file)
         self.frr             = FwFrr(frr_db_file)
         self.router_state    = FwRouterState.STOPPED
+        self.vpp_watchdog_state  = FwRouterVppWatchdogState.IDLE
         self.thread_watchdog     = None
         self.thread_tunnel_stats = None
         self.thread_monitor_interfaces = None
@@ -173,7 +178,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         if not self.state_is_started():
             return
         if not fw_os_utils.vpp_does_run():      # This 'if' prevents debug print by router_api.initialize() every second
-            self.log.debug("watchdog: initiate restore")
+            self.vpp_watchdog_state_change(FwRouterVppWatchdogState.RESTORING)
 
             fwutils.fwdump(filename="vpp_watchdog")
 
@@ -186,11 +191,17 @@ class FWROUTER_API(FwCfgRequestHandler):
 
             self._restore_vpp()                         # Rerun VPP and apply configuration
 
-            self.log.debug("watchdog: restore finished")
+            self.vpp_watchdog_state_change(FwRouterVppWatchdogState.IDLE)
             # Process if any VPP coredump
             self.vpp_coredump_in_progress = fw_vpp_coredump_utils.vpp_coredump_process()
         elif self.vpp_coredump_in_progress:
             self.vpp_coredump_in_progress = fw_vpp_coredump_utils.vpp_coredump_process()
+
+    def vpp_watchdog_state_change(self, new_state):
+        if self.vpp_watchdog_state != new_state:
+            old_state = self.vpp_watchdog_state
+            self.vpp_watchdog_state = new_state
+            self.log.debug(f"vpp_watchdog_state_change: {old_state} -> {new_state}")
 
     def tunnel_stats_thread_func(self, ticks):
         """Tunnel statistics thread function.
@@ -968,9 +979,10 @@ class FWROUTER_API(FwCfgRequestHandler):
     def state_is_stopped(self):
         return (self.router_state == FwRouterState.STOPPED)
 
-    def state_is_starting_stopping(self):
-        return (self.router_state == FwRouterState.STARTING or \
-                self.router_state == FwRouterState.STOPPING)
+    def state_is_starting_stopping(self, check_watchdog=False):
+        return self.router_state == FwRouterState.STARTING or \
+               self.router_state == FwRouterState.STOPPING or \
+               self.vpp_watchdog_state == FwRouterVppWatchdogState.RESTORING
 
     def call(self, request, dont_revert_on_failure=False):
         """Executes router configuration request: 'add-X','remove-X' or 'modify-X'.
