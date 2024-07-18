@@ -35,25 +35,24 @@ requests_db_path = "/etc/flexiwan/agent/.requests.sqlite"
 
 def migrate(prev_version=None, new_version=None, upgrade=None):
     try:
-        if not (upgrade == 'downgrade' and fwutils.version_less_than(new_version, '6.4.7')):
-            return
-
         if not os.path.exists(requests_db_path):
             return
 
-        with FwRouterCfg(requests_db_path) as router_cfg:
+        if upgrade == 'downgrade' and fwutils.version_less_than(new_version, '6.4.7'):
 
-            router_cfg.set_translators(fwrouter_translators)
+            with FwRouterCfg(requests_db_path) as router_cfg:
 
-            loopback_interfaces = router_cfg.get_interfaces(device_type='loopback')
-            for interface in loopback_interfaces:
-                dev_id  = interface['dev_id']
-                loopback_request = {
-                    'message':   'add-interface',
-                    'params':    interface
-                }
-                router_cfg.remove(loopback_request)
-                print(f"* Migrating : loopback interface {dev_id} removed")
+                router_cfg.set_translators(fwrouter_translators)
+
+                loopback_interfaces = router_cfg.get_interfaces(device_type='loopback')
+                for interface in loopback_interfaces:
+                    dev_id  = interface['dev_id']
+                    loopback_request = {
+                        'message':   'add-interface',
+                        'params':    interface
+                    }
+                    router_cfg.remove(loopback_request)
+                    print(f"* Migrating : loopback interface {dev_id} removed")
 
     except Exception as e:
         print("Migration error: %s : %s" % (__file__, str(e)))
