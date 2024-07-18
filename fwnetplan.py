@@ -924,3 +924,18 @@ def activate_recovery_netplan():
         shutil.move(filepath, f"{filepath}{fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT}")
     shutil.copy(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY, fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE)
     fwutils.netplan_apply('activate_recovery_netplan')
+
+
+def deactivate_recovery_netplan():
+    netplan_apply_required = False
+    for filepath in glob.glob(f"/etc/netplan/*{fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT}"):
+        original = filepath.split(fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT)[0]
+        fwglobals.log.debug(f"deactivate_recovery_netplan: restore {filepath} into {original}")
+        shutil.move(filepath, original)
+        netplan_apply_required = True
+    for filepath in glob.glob("/etc/netplan/*flexiwan*recovery*.yaml"):
+        fwglobals.log.debug(f"deactivate_recovery_netplan: remove {filepath}")
+        os.remove(filepath)
+        netplan_apply_required = True
+    if netplan_apply_required:
+        fwutils.netplan_apply('deactivate_recovery_netplan')
