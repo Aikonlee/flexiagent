@@ -54,9 +54,9 @@ def kill_vpp_and_restore(agent, expected_vpp_cfg):
         return (False, "vpp was not re-started probably, same pid: %d" % vpp_pid_after)
 
     # Ensure that restore finished
-    restored = agent.wait_log_line("restore finished", timeout=90)
+    restored = agent.wait_log_line("restore vpp: finished", timeout=90)
     if not restored:
-        return (False, "'restore finished' line was not found in log")
+        return (False, "'restore vpp: finished' line was not found in log")
 
     # Ensure that configuration was restored
     configured = fwtests.wait_vpp_to_be_configured(expected_vpp_cfg, timeout=30)
