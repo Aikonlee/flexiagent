@@ -72,7 +72,7 @@
           "message": "add-tunnel",
           "params": {
             "src": "192.168.201.1",
-            "dev_id":"vlan.201.__INTERFACE_2__dev_id",
+            "dev_id":"vlan.201.__INTERFACE_1__dev_id",
             "dst": "70.0.0.7",
             "tunnel-id": 7,
             "ipsec": {
