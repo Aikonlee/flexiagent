@@ -5,9 +5,10 @@
   "params": {
     "interfaces": [
       {
-        "dev_id":"__INTERFACE_1__dev_id",
-        "addr":"__INTERFACE_1__addr",
-        "gateway": "__INTERFACE_1__gateway",
+        "dev_id":"__INTERFACE_3__dev_id",
+        "addr":"",
+        "dhcp": "yes",
+        "gateway": "",
         "type":"wan"
       },
       {
