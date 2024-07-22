@@ -403,7 +403,7 @@ def get_interface_address(if_name=None, dev_id=None, log=True, log_on_failure=No
     if log_on_failure == None:
         log_on_failure = log
 
-    if fwpppoe.is_pppoe_interface(if_name=if_name):
+    if fwpppoe.is_pppoe_interface(dev_id=dev_id, if_name=if_name):
         ppp_if_name = fwpppoe.pppoe_get_ppp_if_name(if_name)
         if ppp_if_name:
             if_name = ppp_if_name
