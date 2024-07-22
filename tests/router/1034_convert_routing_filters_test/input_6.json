@@ -26,18 +26,18 @@
         }
     ],
     "expected": [
-        "access-list rm_test_route_map_group_0 permit 8.8.8.8/24",
+        "ip prefix-list rm_test_route_map_group_0 permit 8.8.8.8/24",
         "route-map test_route_map permit 5",
         "  description test_route_map_description",
-        "  match ip address rm_test_route_map_group_0",
-        "access-list rm_test_route_map_group_1 permit 5.5.5.5/32",
+        "  match ip address prefix-list rm_test_route_map_group_0",
+        "ip prefix-list rm_test_route_map_group_1 permit 5.5.5.5/32",
         "route-map test_route_map deny 10",
         "  description test_route_map_description",
-        "  match ip address rm_test_route_map_group_1",
-        "access-list rm_test_route_map_group_2 permit 5.5.5.5/24",
+        "  match ip address prefix-list rm_test_route_map_group_1",
+        "ip prefix-list rm_test_route_map_group_2 permit 5.5.5.5/24",
         "route-map test_route_map permit 15",
         "  description test_route_map_description",
-        "  match ip address rm_test_route_map_group_2",
+        "  match ip address prefix-list rm_test_route_map_group_2",
         "route-map test_route_map deny 20",
         "  description test_route_map_description"
     ]
