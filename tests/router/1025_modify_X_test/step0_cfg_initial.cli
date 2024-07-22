@@ -133,8 +133,8 @@
             "multilink": {
                "labels": [ "green" ]
             },
-            "urls": [],
-            "ips": [],
+            "httpMonitor": null,
+            "icmpMonitor": null,
             "routing": "ospf"
         },
         "ikev2": {

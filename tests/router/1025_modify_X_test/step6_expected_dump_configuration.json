@@ -171,9 +171,7 @@
         },
         "peer": {
           "addr": "10.100.0.4/31",
-          "ips": [
-            "6.6.6.6"
-          ],
+          "icmpMonitor": "monitorId",
           "mtu": 1350,
           "multilink": {
             "labels": [
@@ -181,9 +179,7 @@
             ]
           },
           "routing": "ospf",
-          "urls": [
-            "666.com"
-          ]
+          "httpMonitor": "monitorId"
         },
         "src": "__INTERFACE_1__addr_no_mask",
         "tunnel-id": 3

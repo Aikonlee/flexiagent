@@ -59,8 +59,8 @@
             "multilink": {
                "labels": [ "green" ]
             },
-            "urls": ["666.com"],
-            "ips": ["6.6.6.6"]
+            "httpMonitor": "monitorId",
+            "icmpMonitor": "monitorId"
         }
     }
 }

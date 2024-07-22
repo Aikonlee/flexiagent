@@ -45,7 +45,7 @@
         "tunnel-id": 3,
         "peer": {
             "mtu": 6666,
-            "ips": ["7.7.7.7"]
+            "icmpMonitor": "monitorId2"
         }
     }
 }
