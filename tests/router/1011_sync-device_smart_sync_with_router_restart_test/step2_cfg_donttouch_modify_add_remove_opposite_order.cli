@@ -8,8 +8,8 @@
 		  "message": "add-dhcp-config",
 		  "params": {
 			"interface": "__INTERFACE_2__dev_id",
-		    "range_start": "20.20.20.150",
-		    "range_end": "20.20.20.200",
+		    "range_start": "192.168.56.150",
+		    "range_end": "192.168.56.200",
 		    "dns": [
 			"8.8.4.4"
 		    ],

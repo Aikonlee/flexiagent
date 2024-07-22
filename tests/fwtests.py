@@ -185,7 +185,7 @@ class TestFwagent:
             try:
                 self.run_as_daemon(debug_conf_file, standalone)
             except Exception as e:
-                return (False, "'%s' failed: %s" % (cmd, str(e)))
+                return (False, f"self.run_as_daemon() failed: {e}")
 
         # Invoke CLI.
         # If fwagent was started on background, the API command will be invoked on it.
@@ -339,13 +339,13 @@ def vpp_is_configured(config_entities, print_error=True):
         retcode = p.poll()
         if count_out_lines:
             return (retcode, len(out.splitlines()))
-        return (retcode, out.rstrip())
+        return (retcode, int(out.rstrip())) # the assumption later is thef function return type is integer!
 
-    def _check_command_output(cmd, expected_out, descr='', cmd_on_error=None, print_error=True, ignore_cmd_failure=False):
+    def _check_command_output(cmd, expected_out, descr='', cmd_on_error=None, print_error=True, ignore_cmd_failure=False, count_out_lines=True):
         # Can't use 'subprocess.check_output' as it raises exception on non-zero return code
         # due to 'clib_socket_init: connect (fd 3, '/run/vpp/cli.sock'): Connection refused' error.
         # Use Popen instead and collect output using communicate() method.
-        (retcode, out) = _run_command(cmd, count_out_lines=True)
+        (retcode, out) = _run_command(cmd, count_out_lines=count_out_lines)
         if out != int(expected_out):
             if print_error:
                 print("ERROR: number %s doesn't match: expected %s, found %s" % (descr, expected_out, out))
@@ -390,11 +390,9 @@ def vpp_is_configured(config_entities, print_error=True):
             if not _check_command_output(cmd, output, 'multilink-policies', cmd_on_error, print_error, ignore_cmd_failure=True):
                 return False
         if e == 'dhcp-servers':
-            # Count number of existing tunnel
-            # Firstly try ipsec gre tunnels. If not found, try the vxlan tunnels.
-            cmd          = "sudo grep -E '^subnet [0-9.]+ netmask' /etc/dhcp/dhcpd.conf"
-            cmd_on_error = "sudo cat /etc/dhcp/dhcpd.conf"
-            if not _check_command_output(cmd, output, 'dhcp-servers', cmd_on_error, print_error):
+            # Count number of DHCP servers
+            cmd = "cat /etc/kea/kea-dhcp4.conf | jq '.Dhcp4.subnet4 | length'"
+            if not _check_command_output(cmd, output, 'dhcp-servers', print_error, count_out_lines=False):
                 return False
     return True
 

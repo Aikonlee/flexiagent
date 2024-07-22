@@ -150,8 +150,8 @@
         ],
         "interface": "__INTERFACE_2__dev_id",
         "mac_assign": [],
-        "range_end": "192.168.56.200",
-        "range_start": "192.168.56.150"
+        "range_end": "10.10.10.200",
+        "range_start": "10.10.10.150"
       }
     }
   ],

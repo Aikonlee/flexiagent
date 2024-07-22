@@ -4,7 +4,7 @@
   "message": "add-interface",
   "params": {
       "dev_id":"vlan.101.__INTERFACE_1__dev_id",
-      "addr":"192.168.101.1/24",
+      "addr":"10.10.10.1/24",
       "routing":"ospf",
       "type":"LAN",
       "dhcp":"no"
@@ -16,8 +16,8 @@
   "message": "add-dhcp-config",
   "params": {
     "interface": "vlan.101.__INTERFACE_1__dev_id",
-    "range_start": "20.20.20.100",
-    "range_end": "20.20.20.150",
+    "range_start": "10.10.10.100",
+    "range_end": "10.10.10.150",
     "dns": [
       "8.8.8.8"
     ]

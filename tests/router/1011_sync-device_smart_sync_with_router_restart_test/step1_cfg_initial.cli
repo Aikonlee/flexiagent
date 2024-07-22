@@ -18,7 +18,7 @@
       },
       {
         "dev_id":"__INTERFACE_2__dev_id",
-        "addr":"192.168.56.101/24",
+        "addr":"__INTERFACE_2__addr",
         "routing":"ospf",
         "type":"lan"
       }
@@ -515,8 +515,8 @@
   "message": "add-dhcp-config",
   "params": {
 	"interface": "__INTERFACE_2__dev_id",
-    "range_start": "20.20.20.100",
-    "range_end": "20.20.20.150",
+    "range_start": "10.10.10.100",
+    "range_end": "10.10.10.150",
     "dns": [
 		"8.8.8.8"
     ]

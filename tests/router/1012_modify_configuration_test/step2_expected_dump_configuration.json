@@ -151,8 +151,8 @@
           "8.8.8.8"
         ],
         "interface": "__INTERFACE_2__dev_id",
-        "range_end": "40.40.40.40",
-        "range_start": "40.40.40.4"
+        "range_end": "10.10.10.40",
+        "range_start": "10.10.10.4"
       }
     }
   ],

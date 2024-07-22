@@ -8,8 +8,8 @@
 		  "message": "remove-dhcp-config",
 		  "params": {
 			"interface": "__INTERFACE_2__dev_id",
-		    "range_start": "40.40.40.4",
-		    "range_end": "40.40.40.40",
+		    "range_start": "10.10.10.4",
+		    "range_end": "10.10.10.40",
 		    "dns": [ "8.8.8.8" ]
 		  }
 		}
@@ -19,8 +19,8 @@
 		  "message": "add-dhcp-config",
 		  "params": {
 			"interface": "__INTERFACE_2__dev_id",
-		    "range_start": "20.20.20.200",
-		    "range_end": "20.20.20.250",
+		    "range_start": "10.10.10.200",
+		    "range_end": "10.10.10.250",
 		    "dns": [
 			"8.8.4.4",
 			"8.8.8.8"
