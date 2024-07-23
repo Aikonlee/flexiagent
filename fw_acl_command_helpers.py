@@ -63,7 +63,9 @@ def build_vpp_acl_params(source_match, dest_match, permit,  is_ingress, acl_user
         convert_match_to_acl_param(source_match)
     dst_ip_with_prefix, dest_port_from, dest_port_to, dst_proto =\
         convert_match_to_acl_param(dest_match)
-    if dst_proto is None:
+    if dst_proto is None and src_proto is not None:
+        dst_proto = src_proto
+    elif dst_proto is None:
         dst_proto = [0]
 
     # Protocol is not expected to be present in a valid source match
@@ -298,10 +300,7 @@ def generate_iptables_rules(if_address, acl_rules):
 
         proto = f"-p {protocol_map[acl_rule['proto']]}" if acl_rule['proto'] != 0 else ""
 
-        if acl_rule['dst_prefix'] != '0.0.0.0/0':
-            dst = f"-d {if_address},{acl_rule['dst_prefix']}"
-        else:
-            dst = f"-d {if_address}"
+        dst = f"-d {if_address}"
 
         if acl_rule['dstport_or_icmpcode_first'] > 0 or acl_rule['dstport_or_icmpcode_last'] < 0xffff:
             dport = f"--dport {acl_rule['dstport_or_icmpcode_first']}:{acl_rule['dstport_or_icmpcode_last']}"
@@ -335,10 +334,7 @@ def generate_iptables_rules(if_address, acl_rules):
 
         proto = f"-p {protocol_map[acl_rule['proto']]}" if acl_rule['proto'] != 0 else ""
 
-        if acl_rule['dst_prefix'] != '0.0.0.0/0':
-            src = f"-s {if_address},{acl_rule['dst_prefix']}"
-        else:
-            src = f"-s {if_address}"
+        src = f"-s {if_address}"
 
         if acl_rule['dstport_or_icmpcode_first'] > 0 or acl_rule['dstport_or_icmpcode_last'] < 0xffff:
             sport = f"--sport {acl_rule['dstport_or_icmpcode_first']}:{acl_rule['dstport_or_icmpcode_last']}"
@@ -387,7 +383,7 @@ def add_iptables_rule(if_address, source, destination, permit):
     cmd = []
 
     acl_rules, tags_based = generate_acl_params\
-                            (source, destination, permit, True, None)
+                            (source, destination, permit, False, None)
 
     if not acl_rules:
         fwglobals.log.warning('Generated iptables rule is empty. ' +
