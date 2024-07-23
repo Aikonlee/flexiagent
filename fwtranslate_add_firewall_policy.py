@@ -297,11 +297,15 @@ def add_firewall_policy(params):
 
             for dev_id in dev_ids:
                 if fwutils.is_loopback_interface(dev_id=dev_id):
-                    if_address = fwutils.get_interface_address(dev_id=dev_id)
+                    try:
+                        if_address = fwutils.get_interface_address(dev_id=dev_id)
+                    except:
+                        if_address = None
+
                     if if_address:
                         cmd_list.extend(fw_acl_command_helpers.add_iptables_rule(if_address, source, destination, permit))
                     else:
-                        fwglobals.log.warning(f'Outbound firewall: Cannot get ip address for interface {dev_id}')
+                        fwglobals.log.error(f'Outbound firewall: Cannot get ip address for interface {dev_id}')
 
 
         return cmd_list
