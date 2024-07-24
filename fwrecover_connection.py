@@ -157,11 +157,12 @@ class _RecoverNetplan(_RecoverAbstract):
     into recovery yaml.
     '''
     def start(self):
-        if not os.path.exists(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY):
-            self.log.debug(f"recovery yaml was not found: {fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY}")
-            return
         if fwglobals.g.router_api.state_is_started():
             self.log.debug("VPP runs, can't recover")
+            return
+        err_str = fwnetplan.validate_recovery_netplan()
+        if err_str:
+            self.log.debug(f"recovery yaml can be applied: {err_str}")
             return
         if fwglobals.g.wan_monitor.check_internet():  # if internet is reachable, there is nothing to recover
             self.log.debug("network is OK, flexiManage either down or not reachable due to routes")

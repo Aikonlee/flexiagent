@@ -917,6 +917,24 @@ def generate_recovery_netplan():
     with open(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY, 'w', encoding="utf-8") as fd:
         yaml.dump(recover_yaml, fd)
 
+def validate_recovery_netplan():
+    '''Checks if the recovery netplan yaml can be applied.
+       For example, ensures that the interface used by the netplan is plugged.
+
+    :returns: None if the netplan is OK, error string otherwise.
+    '''
+    try:
+        with open(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY, 'r', encoding="utf-8") as stream:
+            recover_yaml = yaml.load(stream, Loader=yaml.BaseLoader)
+    except Exception as e:
+        return f"failed to load {fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY}: {e}"
+
+    interfaces = recover_yaml.get('network', {}).get('ethernets',{}).keys()
+    for iface_name in interfaces:
+        if fwutils.get_interface_linux_carrier_value(iface_name) == '1':
+            return None  # we are OK - at least one available interface is enough
+    return f"no plugged interfaces was found in {fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY} (found interfaces: {interfaces})"
+
 
 def activate_recovery_netplan():
     fwglobals.log.debug("activate_recovery_netplan: replace all yaml-s with recovery one")
@@ -924,3 +942,18 @@ def activate_recovery_netplan():
         shutil.move(filepath, f"{filepath}{fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT}")
     shutil.copy(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY, fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE)
     fwutils.netplan_apply('activate_recovery_netplan')
+
+
+def deactivate_recovery_netplan():
+    netplan_apply_required = False
+    for filepath in glob.glob(f"/etc/netplan/*{fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT}"):
+        original = filepath.split(fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT)[0]
+        fwglobals.log.debug(f"deactivate_recovery_netplan: restore {filepath} into {original}")
+        shutil.move(filepath, original)
+        netplan_apply_required = True
+    for filepath in glob.glob("/etc/netplan/*flexiwan*recovery*.yaml"):
+        fwglobals.log.debug(f"deactivate_recovery_netplan: remove {filepath}")
+        os.remove(filepath)
+        netplan_apply_required = True
+    if netplan_apply_required:
+        fwutils.netplan_apply('deactivate_recovery_netplan')
