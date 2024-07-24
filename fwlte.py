@@ -1119,7 +1119,8 @@ class FwModem(FwLinuxModem):
         # If switchover is enabled and the primary slot has changed, update it.
         # Ignoring None value after agent restart.
         if old_primary_slot and old_primary_slot != primary_slot:
-            self.set_slot(primary_slot)
+            self.log.debug(f'apply_configuration(): Primary SIM changed: {old_primary_slot} -> {primary_slot}')
+            self.set_slot(primary_slot, next_switchover_time=fwglobals.g.cfg.LTE_SWITCHOVER_INTERVAL)
 
 
     def _get_active_conf(self):
@@ -1163,7 +1164,7 @@ class FwModem(FwLinuxModem):
 
             self.add_del_traffic_control(is_add=True)
 
-    def connect(self):
+    def connect(self, do_not_fail_on_exception=False):
         conf = self._get_active_conf()
         apn = conf.get('apn')
         user = conf.get('user')
@@ -1183,14 +1184,17 @@ class FwModem(FwLinuxModem):
             os.system(f'ip link set dev {self.linux_if} up')
             FwLinuxModem.connect(self, apn, user, password, auth)
         except Exception as e:
-            self.log.debug(f'connect: failed to connect lte. {e}')
+            self.log.debug(f'connect(): failed to connect lte. {e}')
             self.state = None
             self.disconnect()
+            if do_not_fail_on_exception:
+                self.log.debug('connect(): skipping the exception')
+                return
             return (False, str(e))
         finally:
             self.state = MODEM_STATES.IDLE
 
-    def configure_interface(self, metric=None):
+    def configure_interface(self, metric=None, allow_not_connected=False):
         '''
         To get LTE connectivity, two steps are required:
         1. Creating a connection between the modem and cellular provider.
@@ -1199,6 +1203,10 @@ class FwModem(FwLinuxModem):
         If the vpp is running, we have special logic to configure LTE. This logic handled by the add_interface translator.
         '''
         try:
+            if allow_not_connected and not self.is_connected():
+                self.log.debug('configure_interface(): Modem is not connected. Skipping')
+                return
+
             # If VPP is running, add-interface translation configures the relevant data.
             # Hence, just ensure that interface is up
             if fw_os_utils.vpp_does_run() and fwutils.is_interface_assigned_to_vpp(self.dev_id):
@@ -1697,6 +1705,9 @@ class FwModem(FwLinuxModem):
         if self.is_connecting_or_resetting():
             return
 
+        if not fwglobals.g.agent_initialized: # wait for all agent threads
+            return
+
         is_switchover_enabled = add_lte_params.get('automaticSwitchover')
         if not is_switchover_enabled:
             return
@@ -1706,7 +1717,11 @@ class FwModem(FwLinuxModem):
 
         has_internet = fwglobals.g.wan_monitor.check_internet(device_id=self.dev_id, check_dns=False)
         if has_internet is None:
-            return
+            # WAN Monitor returns `None` if uninitialized or LTE has no route.
+            # If LTE is connected, avoid switchover as WAN Monitor may still be initializing.
+            # If LTE is disconnected, proceed with switchover due to confirmed connection failure.
+            if self.is_connected():
+                return
 
         current_slot_is_primary = str(self.active_slot) == primary_slot
 
@@ -1882,7 +1897,8 @@ class FwModem(FwLinuxModem):
 
         # check if sim exists
         if pin_state == 'sim-missing' or self._get_active_slot_sim_status() != "present":
-            return (False, "SIM not present")
+            self.log.debug('validate_sim(): SIM is not detected')
+            return # do not fail request if SIM is missing
 
         if pin_state == 'disabled':
             self._set_db_entry('wrong_pin', None)
