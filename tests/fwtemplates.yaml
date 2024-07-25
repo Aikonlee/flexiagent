@@ -2,6 +2,12 @@
 # IMPORTANT!
 # The list of dev_ids must be ordered like: (pci:0000:00:08.0, pci:0000:00:09.0, 0000:00:03.0)
 # The last dev_id (__INTERFACE_3__dev_id) must be the first alphabetic.
+#
+# IMPORTANT!!!!!!!!!!!!!!!!!!!!
+# Some tests uses internet. The assumption is that:
+# __INTERFACE_1__ should be able to access internet using DHCP
+# __INTERFACE_2__ should not be able to access internet using DHCP
+# __INTERFACE_3__ should be able to access internet using DHCP
 devices:
   globals:
     __INTERFACE_1__:
@@ -9,13 +15,13 @@ devices:
       addr_no_mask: 10.0.0.4
       gateway:      10.0.0.10
       type:         wan
-      deviceType:   pppoe     
+      deviceType:   pppoe
     __INTERFACE_2__:
       addr:         10.10.10.254/24
       addr_no_mask: 10.10.10.254
       type:         lan
       routing:      ospf
-      client:       10.10.10.10
+      # client:       10.10.10.10
     __INTERFACE_3__:
       addr:         10.72.100.1/24
       addr_no_mask: 10.72.100.1
