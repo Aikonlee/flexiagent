@@ -58,6 +58,7 @@ import requests
 from html.parser import HTMLParser
 from urllib.parse import urlparse, quote_plus, unquote
 import base64
+import zlib
 
 # Propagate the response headers into the backend response
 def _get_resp_headers(resp):
@@ -92,6 +93,7 @@ def do_Proxy(url, server, type, headers, body):
     url = unquote(url)
     # TBD: Set headers
     # Get response
+    print (f"Type: {type}, URL: {url}")
 
     if (type=='GET'):      resp = requests.get(url)
     elif (type=='POST'):   resp = requests.post(url, json=body)
@@ -113,8 +115,11 @@ def do_Proxy(url, server, type, headers, body):
     # Otherwise, None is returned, just return the resp content
     else:
         response = resp.content
+    # TBD: Compress response
+    compressed_response = zlib.compress(response)
+
     # Encode the response to Base64
-    response = base64.b64encode(response).decode('ascii')
+    response = base64.b64encode(compressed_response).decode('ascii')
     return ({
         'response':response,
         'headers':_get_resp_headers(resp),
