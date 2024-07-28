@@ -71,6 +71,9 @@ from fwsystem_cfg import FwSystemCfg
 from fwwan_monitor import get_wan_failover_metric
 from tools.common.fw_vpp_startupconf import FwStartupConf
 
+system_checker_path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "tools/system_checker/")
+sys.path.append(system_checker_path)
+import fwsystem_checker_common
 
 fwutils_dir = os.path.dirname(os.path.realpath(__file__))
 
@@ -4686,3 +4689,12 @@ def url_extract_fqdn(url_string):
     except ValueError as e:
         fwglobals.log.debug(f'url_extract_fqdn({url_string}) failed. {e}')
     return None
+
+def validate_system_cpu_config():
+    cpu_info = fwsystem_checker_common.Checker().get_cpu_info()
+    if cpu_info['hwCores'] <=  cpu_info['vppCores']:
+        err_msg = 'Invalid Core count configuration. Device CPU core count ' + \
+            '(%d) has to be greater than cores allocated to Router (%d)' % \
+            (cpu_info['hwCores'], cpu_info['vppCores'])
+        return False, err_msg
+    return True, None
