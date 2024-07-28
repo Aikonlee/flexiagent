@@ -3846,19 +3846,29 @@ def replace_file_variables(template_fname, replace_fname):
                 input[key] = replace(value)
 
         elif type(input) == str:
-            match = re.search('(__.*__)(.*)', str(input))
-            if match:
-                interface, field = match.groups()
-                if field:
-                    new_input = re.sub('__.*__.*', data[interface][field], input)
-                    return new_input
+            path = input.split('__')
+            if len(path) == 1:      # no '__' was found
+                return input
 
+            prefix    = path[0]
+            interface = path[1]
+            path = [el for el in path if el != '']
+            if len(path) == 1:      # "__INTERFACE_3__" was found
                 # replace with the template, but remove unused keys, They break the expected JSON files
                 template = copy.deepcopy(data[interface])
                 del template['addr_no_mask']
                 if 'name' in template:
                     del template['name']
+                if 'tamper' in template:
+                    del template['tamper']
                 return template
+
+            # '"dev_id": "__INTERFACE_3__dev_id",' was found
+            replacement = data
+            for step in path:
+                replacement = replacement[step]
+            return prefix + replacement
+
         return input
 
     # loop on the requests and replace the variables
