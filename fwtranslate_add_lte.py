@@ -75,6 +75,7 @@ def add_lte(params):
     cmd['cmd']['params'] = {
                             'dev_id': dev_id,
                             'func': 'connect',
+                            'args': { 'do_not_fail_on_exception': True }
     }
     cmd['cmd']['descr'] = "Connect LTE to the cellular provider"
     cmd['revert'] = {}
@@ -92,7 +93,7 @@ def add_lte(params):
     cmd['cmd']['params'] = {
                             'dev_id': dev_id,
                             'func': 'configure_interface',
-                            'args': { 'metric': metric }
+                            'args': { 'metric': metric, 'allow_not_connected': True }
     }
     cmd['cmd']['descr'] = "Configure LTE IP and gateway on linux interface if vpp is not run"
     cmd_list.append(cmd)

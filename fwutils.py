@@ -71,6 +71,9 @@ from fwsystem_cfg import FwSystemCfg
 from fwwan_monitor import get_wan_failover_metric
 from tools.common.fw_vpp_startupconf import FwStartupConf
 
+system_checker_path = os.path.join(os.path.dirname(os.path.realpath(__file__)), "tools/system_checker/")
+sys.path.append(system_checker_path)
+import fwsystem_checker_common
 
 fwutils_dir = os.path.dirname(os.path.realpath(__file__))
 
@@ -1727,7 +1730,7 @@ def stop_vpp():
         ike.clean()
     fwpppoe.pppoe_reset()
 
-def reset_device_config(pppoe=False, netplan_recovery=False):
+def reset_device_config(pppoe=False, recovery_netplan=False):
     """Reset router config by cleaning DB and removing config files.
 
      :returns: None.
@@ -1738,9 +1741,8 @@ def reset_device_config(pppoe=False, netplan_recovery=False):
     reset_device_config_signature("empty_cfg")
     if pppoe:
         fwpppoe.pppoe_remove()
-    if netplan_recovery:
-        for f in glob.glob("/etc/netplan/*flexiwan*recovery*"):
-            os.remove(f)
+    if recovery_netplan:
+        fwnetplan.deactivate_recovery_netplan()
 
 def reset_agent_cfg():
     if os.path.exists(fwglobals.g.CONN_FAILURE_FILE):
@@ -3844,19 +3846,29 @@ def replace_file_variables(template_fname, replace_fname):
                 input[key] = replace(value)
 
         elif type(input) == str:
-            match = re.search('(__.*__)(.*)', str(input))
-            if match:
-                interface, field = match.groups()
-                if field:
-                    new_input = re.sub('__.*__.*', data[interface][field], input)
-                    return new_input
+            path = input.split('__')
+            if len(path) == 1:      # no '__' was found
+                return input
 
+            prefix    = path[0]
+            interface = path[1]
+            path = [el for el in path if el != '']
+            if len(path) == 1:      # "__INTERFACE_3__" was found
                 # replace with the template, but remove unused keys, They break the expected JSON files
                 template = copy.deepcopy(data[interface])
                 del template['addr_no_mask']
                 if 'name' in template:
                     del template['name']
+                if 'tamper' in template:
+                    del template['tamper']
                 return template
+
+            # '"dev_id": "__INTERFACE_3__dev_id",' was found
+            replacement = data
+            for step in path:
+                replacement = replacement[step]
+            return prefix + replacement
+
         return input
 
     # loop on the requests and replace the variables
@@ -4687,3 +4699,12 @@ def url_extract_fqdn(url_string):
     except ValueError as e:
         fwglobals.log.debug(f'url_extract_fqdn({url_string}) failed. {e}')
     return None
+
+def validate_system_cpu_config():
+    cpu_info = fwsystem_checker_common.Checker().get_cpu_info()
+    if cpu_info['hwCores'] <=  cpu_info['vppCores']:
+        err_msg = 'Invalid Core count configuration. Device CPU core count ' + \
+            '(%d) has to be greater than cores allocated to Router (%d)' % \
+            (cpu_info['hwCores'], cpu_info['vppCores'])
+        return False, err_msg
+    return True, None

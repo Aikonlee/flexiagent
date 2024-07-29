@@ -934,7 +934,7 @@ class FWROUTER_API(FwCfgRequestHandler):
             fwglobals.g.inject_request({'message':'stop-router'}, activity)
         self.log.info("stop_router: stopped")
 
-    def state_change(self, new_state, reason='', extended=''):
+    def state_change(self, new_state, reason='', extended='', vpp_runs=True):
         if self.router_state != new_state:
             old_state = self.router_state
             self.router_state = new_state
@@ -968,7 +968,8 @@ class FWROUTER_API(FwCfgRequestHandler):
                                 })
                 with open(fwglobals.g.ROUTER_STATE_FILE, 'w') as f:
                     fwutils.file_write_and_flush(f, reason + '\n')
-            fwutils.stop_vpp()
+            if vpp_runs:
+                fwutils.stop_vpp()
         elif old_state == FwRouterState.FAILED:
             if os.path.exists(fwglobals.g.ROUTER_STATE_FILE):
                 os.remove(fwglobals.g.ROUTER_STATE_FILE)
@@ -1805,6 +1806,11 @@ class FWROUTER_API(FwCfgRequestHandler):
         """
         self.state_change(FwRouterState.STARTING)
 
+        cpu_config_valid, err_msg = fwutils.validate_system_cpu_config()
+        if not cpu_config_valid:
+            self.log.excep(err_msg)
+            self.state_change(FwRouterState.FAILED, 'Invalid router config', err_msg, False)
+            raise Exception (err_msg)
         # Clean VPP API trace from previous invocation (if exists)
         #
         os.system('sudo rm -rf /tmp/*%s' % fwglobals.g.VPP_TRACE_FILE_EXT)

@@ -770,7 +770,7 @@ def reset(soft=False, quiet=False, pppoe=False):
         with FWAPPLICATIONS_API() as applications_api:
             applications_api.reset()
 
-        fwutils.reset_device_config(pppoe, netplan_recovery=True)
+        fwutils.reset_device_config(pppoe, recovery_netplan=True)
 
         if os.path.exists(fwglobals.g.DEVICE_TOKEN_FILE):
             os.remove(fwglobals.g.DEVICE_TOKEN_FILE)

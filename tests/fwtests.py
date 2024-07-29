@@ -256,7 +256,7 @@ class TestFwagent:
 
         :returns: parameter value, e.g. "10.0.0.10"
         '''
-        m = re.search('(__.*__)(.*)', name)
+        m = re.search('__(.*?)__(.*)', name)    # '?' at this position brings shortest possible match
         interface, parameter = m.group(1), m.group(2)
         return self.template[interface][parameter]
 

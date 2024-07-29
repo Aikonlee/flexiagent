@@ -576,6 +576,7 @@ class Fwglobals(FwObject):
         self.message_handler  = FwMessageHandler()
         self.firewall         = fwfirewall.FwFirewall()
         self.watchdog         = FwWatchdog()
+        self.agent_initialized = False
 
         fwutils.set_default_linux_reverse_path_filter(2)  # RPF set to Loose mode
         fwutils.disable_ipv6()
@@ -648,6 +649,7 @@ class Fwglobals(FwObject):
 
         self.watchdog.start()
 
+        self.agent_initialized = True
         self.log.debug('initialize_agent: completed')
 
     def finalize_agent(self):
@@ -683,6 +685,7 @@ class Fwglobals(FwObject):
                 self.router_cfg.finalize() # IMPORTANT! Finalize database at the last place!
         except Exception as e:
             self.log.excep(f"finalize_agent: {str(e)}: {traceback.format_exc()}")
+        self.agent_initialized = False
         self.log.debug('finalize_agent: completed')
 
     def __str__(self):

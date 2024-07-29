@@ -382,15 +382,16 @@ class FwWanMonitor(FwObject):
         if self.disabled:
             return True     # user thinks that the internet is available always :)
 
-        if not self.routes:
-            self.log.debug("check_internet: no WAN routes are available")
-            return None # None to differentiate between "no internet" and "unknown".
-
         if device_id:
             monitor_route = self.routes.get(device_id)
             routes = [monitor_route] if monitor_route else []
         else:
             routes = list(self.routes.values())  # get a snapshot to work on it without locks
+
+        if not routes:
+            self.log.debug("check_internet: no WAN routes are available")
+            return None # None to differentiate between "no internet" and "unknown".
+
         if not [r for r in routes if r.ok]:
             self.log.debug("check_internet: no WAN routes at the moment")
             return False
