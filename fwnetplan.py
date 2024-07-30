@@ -893,13 +893,25 @@ def generate_recovery_netplan():
     else:
         dev_id_to_kernel_name = fwglobals.g.db['dev_id_to_kernel_name']
 
+    # If VPP runs, we have to use WAN interfaces only and skip tunnels, etc.
+    # So, fetch dev-id-s of WAN interfaces.
+    #
+    if fwglobals.g.router_api.state_is_stopped():
+        router_wan_interfaces = None
+    else:
+        interfaces = fwglobals.g.router_cfg.get_interfaces(type="WAN")
+        router_wan_interfaces = [i['dev_id'] for i in interfaces]
+
     devices          = {}
     linux_routes     = fwroutes.FwLinuxRoutes(prefix='0.0.0.0/0')
     linux_interfaces = fwutils.get_linux_interfaces()
     for route in linux_routes.values():
         try:
             if fwutils.is_non_dpdk_interface(route.dev_id) or fwpppoe.is_pppoe_interface(dev_id=route.dev_id):
-                fwglobals.log.debug(f"non-dpdk devices are not supported")
+                fwglobals.log.debug(f"generate_recovery_netplan: skip {route}: non-dpdk devices are not supported")
+                continue
+            if router_wan_interfaces and not route.dev_id in router_wan_interfaces:
+                fwglobals.log.debug(f"generate_recovery_netplan: skip {route}: non-WAN interface")
                 continue
             linux_dev = dev_id_to_kernel_name.get(route.dev_id)
             if not linux_dev:
