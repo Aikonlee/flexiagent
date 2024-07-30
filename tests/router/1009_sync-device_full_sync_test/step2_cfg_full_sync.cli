@@ -9,7 +9,7 @@
 		  "message": "add-interface",
 		  "params": {
 			  "dev_id":"__INTERFACE_1__dev_id",
-			  "addr":"__INTERFACE_1__addr",
+			  "addr": "__INTERFACE_1__addr",
 			  "gateway": "__INTERFACE_1__gateway",
 			  "type":"wan",
 			  "multilink": {
@@ -52,7 +52,7 @@
 		  "entity":  "agent",
 		  "message": "add-tunnel",
 		  "params": {
-			"src": "__INTERFACE_1__addr_no_mask",
+			"src": "__INTERFACE_1__tamper__addr_no_mask",
             "dev_id":"__INTERFACE_1__dev_id",
 			"dst": "20.0.0.4",
 			"tunnel-id": 1,
@@ -88,7 +88,7 @@
 		  "entity":  "agent",
 		  "message": "add-tunnel",
 		  "params": {
-			"src": "__INTERFACE_1__addr_no_mask",
+			"src": "__INTERFACE_1__tamper__addr_no_mask",
             "dev_id":"__INTERFACE_1__dev_id",
 			"dst": "30.0.0.4",
 			"tunnel-id": 2,
@@ -124,7 +124,7 @@
 		  "entity":  "agent",
 		  "message": "add-tunnel",
 		  "params": {
-			"src": "__INTERFACE_1__addr_no_mask",
+			"src": "__INTERFACE_1__tamper__addr_no_mask",
             "dev_id":"__INTERFACE_1__dev_id",
 			"dst": "90.0.0.9",
 			"tunnel-id": 9,
@@ -469,8 +469,8 @@
 		  "message": "add-dhcp-config",
 		  "params": {
 			"interface": "__INTERFACE_2__dev_id",
-		    "range_start": "10.10.10.200",
-		    "range_end": "10.10.10.250",
+		    "range_start": "__INTERFACE_2__tamper__range_start",
+		    "range_end": "__INTERFACE_2__tamper__range_end",
 		    "dns": [
 				"8.8.4.4",
 				"8.8.8.8"

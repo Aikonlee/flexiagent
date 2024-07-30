@@ -6,7 +6,7 @@
     "interfaces": [
       {
         "dev_id":"__INTERFACE_1__dev_id",
-        "addr":"__INTERFACE_1__addr",
+        "addr": "__INTERFACE_1__addr",
         "gateway": "__INTERFACE_1__gateway",
         "type":"wan",
         "multilink": {
@@ -25,7 +25,7 @@
   "entity":  "agent",
   "message": "add-tunnel",
   "params": {
-    "src": "__INTERFACE_1__addr_no_mask",
+    "src": "__INTERFACE_1__tamper__addr_no_mask",
     "dev_id":"__INTERFACE_1__dev_id",
     "dst": "20.0.0.4",
     "dstPort": "1068",
@@ -435,7 +435,7 @@
   "entity":  "agent",
   "message": "add-tunnel",
   "params": {
-    "src": "__INTERFACE_1__addr_no_mask",
+    "src": "__INTERFACE_1__tamper__addr_no_mask",
     "dev_id":"__INTERFACE_1__dev_id",
     "dst": "30.0.0.4",
     "dstPort": "54320",

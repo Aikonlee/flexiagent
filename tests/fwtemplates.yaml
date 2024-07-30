@@ -1,37 +1,42 @@
 # device type: lshw -c system
 # IMPORTANT!
 # The list of dev_ids must be ordered like: (pci:0000:00:08.0, pci:0000:00:09.0, 0000:00:03.0)
-# The last dev_id (__INTERFACE_3__dev_id) must be the first alphabetic.
+# The last dev_id (INTERFACE_3dev_id) must be the first alphabetic.
 #
 # IMPORTANT!!!!!!!!!!!!!!!!!!!!
 # Some tests uses internet. The assumption is that:
-# __INTERFACE_1__ should be able to access internet using DHCP
-# __INTERFACE_2__ should not be able to access internet using DHCP
-# __INTERFACE_3__ should be able to access internet using DHCP
+# INTERFACE_1 should be able to access internet using DHCP
+# INTERFACE_2 should not be able to access internet using DHCP
+# INTERFACE_3 should be able to access internet using DHCP
 devices:
   globals:
     INTERFACE_1:
       addr:         10.0.0.4/24
-      addr_no_mask: 10.0.0.4
       gateway:      10.0.0.10
       type:         wan
-      deviceType:   pppoe
+      deviceType:   dpdk
+      tamper:
+        addr_no_mask: 10.0.0.4
     INTERFACE_2:
       addr:         20.20.20.254/24
-      addr_no_mask: 20.20.20.254
       type:         lan
       routing:      ospf
       tamper:       # tampered field do not present in final yaml, just their values
-        client:     20.20.20.20
+        client:       20.20.20.20
+        addr_no_mask: 20.20.20.254
+        range_start:  20.20.20.50
+        range_end:    20.20.20.100
     INTERFACE_3:
       addr:         10.72.100.1/24
-      addr_no_mask: 10.72.100.1
       gateway:      10.72.100.254
       type:         wan
+      tamper:
+        addr_no_mask: 10.72.100.1
     WIFI_1:
       addr:         192.168.60.1/24
-      range_start:  192.168.60.77
-      range_end:    192.168.60.100
+      tamper:
+        range_start:  192.168.60.77
+        range_end:    192.168.60.100
     PPPoE:
       if_name:      enp0s9
       dev_id:       pci:0000:00:09.00

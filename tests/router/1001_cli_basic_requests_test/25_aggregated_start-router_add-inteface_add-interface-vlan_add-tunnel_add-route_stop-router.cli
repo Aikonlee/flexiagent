@@ -33,7 +33,7 @@
           "message": "add-interface",
           "params": {
               "dev_id":"__INTERFACE_1__dev_id",
-              "addr":"__INTERFACE_1__addr",
+              "addr": "__INTERFACE_1__addr",
               "gateway": "__INTERFACE_1__gateway",
               "type":"wan",
               "dhcp":"no"
@@ -133,7 +133,7 @@
           "message": "remove-interface",
           "params": {
               "dev_id":"__INTERFACE_1__dev_id",
-              "addr":"__INTERFACE_1__addr",
+              "addr": "__INTERFACE_1__addr",
               "gateway": "__INTERFACE_1__gateway",
               "type":"wan",
               "dhcp":"no"
@@ -178,7 +178,7 @@
           "entity":  "agent",
           "message": "remove-tunnel",
           "params": {
-            "src": "vlan.201.__INTERFACE_1__addr_no_mask",
+            "src": "__INTERFACE_1__tamper__addr_no_mask",
             "dst": "70.0.0.7",
             "tunnel-id": 7,
             "ipsec": {

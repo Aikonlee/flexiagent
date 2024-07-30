@@ -8,7 +8,7 @@
       "__INTERFACE_2__",
       {
         "dev_id":"0000:00:88.00",
-        "addr":"__INTERFACE_1__addr",
+        "addr": "__INTERFACE_1__addr",
         "gateway": "__INTERFACE_1__gateway"
       }
     ]
@@ -21,7 +21,7 @@
   "params": [
     {
       "dev_id":"__INTERFACE_1__dev_id",
-      "addr":"__INTERFACE_1__addr"
+      "addr": "__INTERFACE_1__addr"
     },
     {
       "dev_id":"__INTERFACE_2__dev_id",

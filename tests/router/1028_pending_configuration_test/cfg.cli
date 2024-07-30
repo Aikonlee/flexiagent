@@ -3,7 +3,7 @@
   "entity":  "agent",
   "message": "add-tunnel",
   "params": {
-    "src": "__INTERFACE_2__addr_no_mask",
+    "src": "__INTERFACE_2__tamper__addr_no_mask",
     "dev_id":"__INTERFACE_2__dev_id",
     "dst": "20.0.0.2",
     "tunnel-id": 2,
@@ -39,7 +39,7 @@
   "entity":  "agent",
   "message": "add-tunnel",
   "params": {
-    "src": "__INTERFACE_3__addr_no_mask",
+    "src": "__INTERFACE_3__tamper__addr_no_mask",
     "dev_id":"__INTERFACE_3__dev_id",
     "dst": "30.0.0.3",
     "tunnel-id": 3,

@@ -3847,23 +3847,30 @@ def replace_file_variables(template_fname, replace_fname):
 
         elif type(input) == str:
             path = input.split('__')
-            if len(path) == 1:      # no '__' was found
+            if len(path) == 1: # no variable (__) was found
                 return input
 
-            prefix    = path[0]
-            interface = path[1]
-            path = [el for el in path if el != '']
-            if len(path) == 1:      # "__INTERFACE_3__" was found
+            prefix    = path[0] # -> "vlan.101." out of "vlan.101.__INTERFACE_1__dev_id"
+            interface = path[1] # -> "INTERFACE_1" out of "vlan.101.__INTERFACE_1__dev_id"
+
+            # prefix should not be part of the "path" as it is not a key in the dict.
+            #
+            path = [el for el in path if el != '' and el != prefix]
+
+            # "__INTERFACE_3__" was found
+            #
+            if len(path) == 1:
                 # replace with the template, but remove unused keys, They break the expected JSON files
+                #
                 template = copy.deepcopy(data[interface])
-                del template['addr_no_mask']
                 if 'name' in template:
                     del template['name']
                 if 'tamper' in template:
                     del template['tamper']
                 return template
 
-            # '"dev_id": "__INTERFACE_3__dev_id",' was found
+            # "__INTERFACE_3__dev_id",' was found
+            #
             replacement = data
             for step in path:
                 replacement = replacement[step]

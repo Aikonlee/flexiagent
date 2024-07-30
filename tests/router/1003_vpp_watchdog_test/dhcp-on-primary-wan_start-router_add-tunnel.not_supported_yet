@@ -51,7 +51,7 @@
   "entity":  "agent",
   "message": "add-tunnel",
   "params": {
-    "src": "__INTERFACE_1__addr_no_mask",
+    "src": "__INTERFACE_1__tamper__addr_no_mask",
     "dst": "30.0.0.4",
     "tunnel-id": 2,
     "ipsec": {
