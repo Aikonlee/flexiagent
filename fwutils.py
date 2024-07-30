@@ -1001,6 +1001,27 @@ def vpp_if_name_to_dev_id(vpp_if_name):
 #
 def _build_dev_id_to_vpp_if_name_maps(dev_id, vpp_if_name):
 
+    # For loopback interfaces we have direct mapping dev_id -> vpp_if_name:
+    #                                                loopback:0 -> loop16290
+    #                                                loopback:1 -> loop16291, ..., etc
+    # range is defined by LOOPBACK_ID_LOGICAL_INTERFACE (min, max)
+    if is_loopback_interface(dev_id=dev_id, if_name=vpp_if_name):
+        if dev_id:
+            loopback_id = get_loopback_interface_id(dev_id)
+            if loopback_id:
+                vpp_if_name = f'loop{loopback_id}'
+                fwglobals.g.cache.dev_id_to_vpp_if_name[dev_id] = vpp_if_name
+                fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_if_name] = dev_id
+                return vpp_if_name
+        elif vpp_if_name:
+            dev_id = get_loopback_interface_dev_id(vpp_if_name)
+            if dev_id:
+                fwglobals.g.cache.dev_id_to_vpp_if_name[dev_id] = vpp_if_name
+                fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_if_name] = dev_id
+                return dev_id
+        fwglobals.log.debug(f"_build_dev_id_to_vpp_if_name_maps({dev_id}, {vpp_if_name}): failed to map loopback interface")
+        return None
+
     # For tap interfaces we don't use 'vpp_if_name', but fetch Linux name of interface from vpp.
     # Tap interfaces are created as follows:
     # The commands "create tap host-if-name tap_wwan0" and "enable tap-inject" create three interfaces:
@@ -1821,11 +1842,6 @@ def reset_router_api_db(enforce=False):
         min_id, max_id = fwglobals.g.LOOPBACK_ID_SWITCHES
         router_api_db['switch_bridges'] = {
             'vacant_ids': list(range(min_id, max_id, 2))
-        }
-    if not 'loopback_interfaces' in fwglobals.g.db['router_api'] or enforce:
-        min_id, max_id = fwglobals.g.LOOPBACK_ID_LOGICAL_INTERFACE
-        router_api_db['loopback_interfaces'] = {
-            'vacant_ids': list(range(min_id, max_id, 1))
         }
     if not 'tunnel_bridges' in fwglobals.g.db['router_api'] or enforce:
         min_id, max_id = fwglobals.g.LOOPBACK_ID_TUNNELS
@@ -4406,13 +4422,36 @@ def deserialize(obj, obj_str):
 def is_loopback_interface(dev_id=None, if_name=None):
     '''Check if dev_id/if_name stands for Edge Loopback interface.
     '''
+    min_id, max_id = fwglobals.g.LOOPBACK_ID_LOGICAL_INTERFACE
     if dev_id:
         return dev_id.startswith('loopback:')
     elif if_name:
         if_id = if_name.replace('loop', '')
         if if_id.isdigit():
-            return int(if_id) in fwglobals.g.LOOPBACK_ID_LOGICAL_INTERFACE
+            return min_id <= int(if_id) <= max_id
     return False
+
+def get_loopback_interface_id(dev_id):
+    '''Get loopback ID.
+    '''
+    min_id, max_id = fwglobals.g.LOOPBACK_ID_LOGICAL_INTERFACE
+    if dev_id and dev_id.startswith('loopback:'):
+        if_id = dev_id.replace('loopback:', '')
+        if if_id.isdigit():
+            loopback_id = min_id + int(if_id)
+            if loopback_id <= max_id:
+                return loopback_id
+    return None
+
+def get_loopback_interface_dev_id(if_name):
+    '''Get loopback interface dev_id.
+    '''
+    min_id, max_id = fwglobals.g.LOOPBACK_ID_LOGICAL_INTERFACE
+    if if_name and if_name.startswith('loop'):
+        if_id = if_name.replace('loop', '')
+        if if_id.isdigit() and min_id <= int(if_id) <= max_id:
+            return f'loopback:{int(if_id) - min_id}'
+    return None
 
 def is_vlan_interface(dev_id=None, if_name=None):
     '''Check if dev_id/if_name stands for VLAN interface.
@@ -4566,58 +4605,6 @@ def allocate_bridge_id(object_id, type, result_cache=None):
         result_cache['cache']['bridge_id_1'] = bridge_id+1
 
     return bridge_id
-
-def release_loopback_id(object_id):
-    router_api_db = fwglobals.g.db['router_api']
-    loopbacks_db = router_api_db['loopback_interfaces']
-
-    loopback_id = get_loopback_id(object_id)
-    if not loopback_id:
-        return (True, None)
-    del loopbacks_db[object_id]
-    loopbacks_db['vacant_ids'].append(loopback_id)
-    loopbacks_db['vacant_ids'].sort()
-
-    # SqlDict can't handle in-memory modifications, so we have to replace whole top level dict
-    fwglobals.g.db['router_api'] = router_api_db
-
-def get_loopback_id(object_id):
-    router_api_db = fwglobals.g.db['router_api']
-    loopbacks_db = router_api_db['loopback_interfaces']
-    return loopbacks_db.get(object_id)
-
-def allocate_loopback_id(object_id, result_cache):
-    """Get a loopback identifier.
-
-    :returns: A loopback identifier.
-    """
-    router_api_db = fwglobals.g.db['router_api']
-    loopbacks_db = router_api_db['loopback_interfaces']
-
-    # Check if loopback id already created for this address
-    loopback_id = get_loopback_id(object_id)
-
-    # Allocate a new id
-    if not loopback_id:
-        if loopbacks_db['vacant_ids']:
-            loopback_id = loopbacks_db['vacant_ids'].pop(0)
-        else:
-            raise Exception(f'Failed to allocate loopback_id, vacant_ids is empty')
-
-    # SqlDict can't handle in-memory modifications, so we have to replace whole top level dict
-    router_api_db['loopback_interfaces'][object_id] = loopback_id
-    fwglobals.g.db['router_api'] = router_api_db
-
-    vpp_if_name = f'loop{loopback_id}'
-    fwglobals.g.cache.dev_id_to_vpp_if_name[object_id] = vpp_if_name
-    fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_if_name] = object_id
-
-    # Store 'loopback_id' in cache if provided by caller
-    #
-    if result_cache and result_cache['result_attr'] == 'loopback_id':
-        result_cache['cache']['loopback_id'] = loopback_id
-
-    return loopback_id
 
 def get_kernel_interfaces():
     '''Retrieves device names and PCI-s from kernel.
