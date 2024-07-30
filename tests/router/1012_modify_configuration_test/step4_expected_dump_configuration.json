@@ -57,7 +57,7 @@
           },
           "routing": "ospf"
         },
-        "src": "__INTERFACE_1__addr_no_mask",
+        "src": "__INTERFACE_1__tamper__addr_no_mask",
         "tunnel-id": 1
       }
     },
@@ -94,7 +94,7 @@
           },
           "routing": "ospf"
         },
-        "src": "__INTERFACE_1__addr_no_mask",
+        "src": "__INTERFACE_1__tamper__addr_no_mask",
         "tunnel-id": 2
       }
     },
@@ -130,7 +130,7 @@
           },
           "routing": "ospf"
         },
-        "src": "__INTERFACE_1__addr_no_mask",
+        "src": "__INTERFACE_1__tamper__addr_no_mask",
         "tunnel-id": 7
       }
     }

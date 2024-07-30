@@ -4,7 +4,7 @@
   "message": "modify-tunnel",
   "params": {
     "encryption-mode": "ikev2",
-    "src": "__INTERFACE_1__addr_no_mask",
+    "src": "__INTERFACE_1__tamper__addr_no_mask",
     "dev_id":"__INTERFACE_1__dev_id",
     "tunnel-id": 2,
     "ikev2": {
@@ -59,8 +59,8 @@
             "multilink": {
                "labels": [ "green" ]
             },
-            "urls": ["666.com"],
-            "ips": ["6.6.6.6"]
+            "httpMonitor": "monitorId",
+            "icmpMonitor": "monitorId"
         }
     }
 }

@@ -6,7 +6,7 @@
     "interfaces": [
       {
         "dev_id":"__INTERFACE_1__dev_id",
-        "addr":"__INTERFACE_1__addr",
+        "addr": "__INTERFACE_1__addr",
         "gateway": "__INTERFACE_1__gateway",
         "type":"wan",
         "multilink": {
@@ -18,7 +18,7 @@
       },
       {
         "dev_id":"__INTERFACE_2__dev_id",
-        "addr":"192.168.56.101/24",
+        "addr":"__INTERFACE_2__addr",
         "routing":"ospf",
         "type":"lan"
       }
@@ -30,7 +30,7 @@
   "entity":  "agent",
   "message": "add-tunnel",
   "params": {
-    "src": "__INTERFACE_1__addr_no_mask",
+    "src": "__INTERFACE_1__tamper__addr_no_mask",
     "dev_id":"__INTERFACE_1__dev_id",
     "dst": "20.0.0.4",
     "tunnel-id": 1,
@@ -66,7 +66,7 @@
   "entity":  "agent",
   "message": "add-tunnel",
   "params": {
-    "src": "__INTERFACE_1__addr_no_mask",
+    "src": "__INTERFACE_1__tamper__addr_no_mask",
     "dev_id":"__INTERFACE_1__dev_id",
     "dst": "30.0.0.4",
     "tunnel-id": 2,

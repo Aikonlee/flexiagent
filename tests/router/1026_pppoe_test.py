@@ -30,34 +30,38 @@ code_root = os.path.realpath(__file__).replace('\\','/').split('/tests/')[0]
 test_root = code_root + '/tests/'
 sys.path.append(test_root)
 import fwtests
+import fwagent_cli
 
 def test(fixture_globals):
-    fwglobals.initialize()
-    client = FwPppoeClient()
-    client.clean()
+    # the code below requires initialized agent to access router_api, router_cfg, etc.
+    # hence as workaround (: we use the FwagentCli that takes care on create/destroy agent.
+    #
+    with fwagent_cli.FwagentCli() as cli:
+        client = FwPppoeClient()
+        client.clean()
 
-    # if the test fails, ensure that if_name and dev_id are correct and exists in your setup. Fill in fwtemplates.yaml if needed
-    if_name, dev_id = fwtests.get_pppoe_info()
+        # if the test fails, ensure that if_name and dev_id are correct and exists in your setup. Fill in fwtemplates.yaml if needed
+        if_name, dev_id = fwtests.get_pppoe_info()
 
-    nameservers = ['1.1.1.1', '9.9.9.9']
+        nameservers = ['1.1.1.1', '9.9.9.9']
 
-    client.remove_interface(if_name=if_name, dev_id=dev_id)
-    client.add_interface('denis-2', 'password', 1412, 1412, False, 20, False, nameservers, if_name=if_name, dev_id=dev_id)
+        client.remove_interface(if_name=if_name, dev_id=dev_id)
+        client.add_interface('denis-2', 'password', 1412, 1412, False, 20, False, nameservers, if_name=if_name, dev_id=dev_id)
 
-    fwglobals.log.debug("PPPoE: %s" % str(client.get_interface(if_name=if_name, dev_id=dev_id)))
+        fwglobals.log.debug("PPPoE: %s" % str(client.get_interface(if_name=if_name, dev_id=dev_id)))
 
-    time.sleep(10)
-    client.scan()
-    fwglobals.log.debug("PPPoE: %s" % str(client.get_interface(if_name=if_name, dev_id=dev_id)))
+        time.sleep(10)
+        client.scan()
+        fwglobals.log.debug("PPPoE: %s" % str(client.get_interface(if_name=if_name, dev_id=dev_id)))
 
-    client.remove_interface(if_name=if_name, dev_id=dev_id)
-    client.add_interface('denis-2', 'password', 1412, 1412, False, 30, True, nameservers, if_name=if_name, dev_id=dev_id)
+        client.remove_interface(if_name=if_name, dev_id=dev_id)
+        client.add_interface('denis-2', 'password', 1412, 1412, False, 30, True, nameservers, if_name=if_name, dev_id=dev_id)
 
-    time.sleep(10)
-    client.scan()
-    fwglobals.log.debug("PPPoE: %s" % str(client.get_interface(if_name=if_name, dev_id=dev_id)))
+        time.sleep(10)
+        client.scan()
+        fwglobals.log.debug("PPPoE: %s" % str(client.get_interface(if_name=if_name, dev_id=dev_id)))
 
-    client.remove_interface(if_name=if_name, dev_id=dev_id)
+        client.remove_interface(if_name=if_name, dev_id=dev_id)
 
 if __name__ == '__main__':
     test()

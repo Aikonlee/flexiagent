@@ -102,7 +102,7 @@
           },
           "routing": "ospf"
         },
-        "src": "__INTERFACE_1__addr_no_mask",
+        "src": "__INTERFACE_1__tamper__addr_no_mask",
         "tunnel-id": 2
       }
     },
@@ -138,7 +138,7 @@
           },
           "routing": "ospf"
         },
-        "src": "__INTERFACE_1__addr_no_mask",
+        "src": "__INTERFACE_1__tamper__addr_no_mask",
         "tunnel-id": 7
       }
     }
@@ -151,8 +151,8 @@
           "8.8.8.8"
         ],
         "interface": "__INTERFACE_2__dev_id",
-        "range_end": "40.40.40.40",
-        "range_start": "40.40.40.4"
+        "range_end": "__INTERFACE_2__tamper__range_end",
+        "range_start": "__INTERFACE_2__tamper__range_start"
       }
     }
   ],

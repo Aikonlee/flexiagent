@@ -8,7 +8,7 @@
 		  "message": "add-interface",
 		  "params": {
 			  "dev_id":"__INTERFACE_1__dev_id",
-			  "addr":"__INTERFACE_1__addr",
+			  "addr": "__INTERFACE_1__addr",
 			  "gateway": "__INTERFACE_1__gateway",
 			  "type":"wan",
               "multilink": { "labels": [ "green" ] }
@@ -339,8 +339,8 @@
 		  "message": "add-dhcp-config",
 		  "params": {
 			"interface": "__INTERFACE_2__dev_id",
-		    "range_start": "20.20.20.200",
-		    "range_end": "20.20.20.250",
+		    "range_start": "__INTERFACE_2__tamper__range_start",
+		    "range_end": "__INTERFACE_2__tamper__range_end",
 		    "dns": [
 				"8.8.4.4",
 				"8.8.8.8"

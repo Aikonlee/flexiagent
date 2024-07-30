@@ -81,7 +81,7 @@
           },
           "routing": "ospf"
         },
-        "src": "__INTERFACE_1__addr_no_mask",
+        "src": "__INTERFACE_1__tamper__addr_no_mask",
         "tunnel-id": 1
       }
     },
@@ -117,7 +117,7 @@
           },
           "routing": "ospf"
         },
-        "src": "__INTERFACE_1__addr_no_mask",
+        "src": "__INTERFACE_1__tamper__addr_no_mask",
         "tunnel-id": 2
       }
     },
@@ -153,7 +153,7 @@
           },
           "routing": "ospf"
         },
-        "src": "__INTERFACE_1__addr_no_mask",
+        "src": "__INTERFACE_1__tamper__addr_no_mask",
         "tunnel-id": 9
       }
     }
@@ -168,8 +168,8 @@
         ],
         "interface": "__INTERFACE_2__dev_id",
         "mac_assign": [],
-        "range_end": "20.20.20.250",
-        "range_start": "20.20.20.200"
+        "range_end": "__INTERFACE_2__tamper__range_end",
+        "range_start": "__INTERFACE_2__tamper__range_start"
       }
     }
   ],

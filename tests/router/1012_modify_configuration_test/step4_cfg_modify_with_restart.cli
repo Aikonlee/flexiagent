@@ -70,8 +70,8 @@
 		  "message": "remove-dhcp-config",
 		  "params": {
 			"interface": "__INTERFACE_2__dev_id",
-		    "range_start": "40.40.40.4",
-		    "range_end": "40.40.40.40",
+		    "range_start": "__INTERFACE_2__tamper__range_start",
+		    "range_end": "__INTERFACE_2__tamper__range_end",
 		    "dns": [ "8.8.8.8" ]
 		  }
 		}

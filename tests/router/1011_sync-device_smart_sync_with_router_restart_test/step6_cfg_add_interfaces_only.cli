@@ -8,7 +8,7 @@
 		  "message": "add-interface",
 		  "params": {
 			  "dev_id":"__INTERFACE_1__dev_id",
-			  "addr":"__INTERFACE_1__addr",
+			  "addr": "__INTERFACE_1__addr",
 			  "gateway": "__INTERFACE_1__gateway",
 			  "type":"wan",
 			  "multilink": {
