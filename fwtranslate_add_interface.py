@@ -339,25 +339,8 @@ def add_interface(params):
         add_to_netplan = False
         dhcp = 'no'
         addr = params['addr']
-        loopback_id_ret_attr = 'loopback_id'
-        loopback_id_cache_key = 'loopback_id'
-        loopback_ret_attr = 'sw_if_index'
         loopback_cache_key = 'loop_edge_%s' % dev_id
-
-        cmd = {}
-        cmd['cmd'] = {}
-        cmd['cmd']['descr']     = "Get loopback interface id for address %s" % dev_id
-        cmd['cmd']['func']      = "allocate_loopback_id"
-        cmd['cmd']['module']    = "fwutils"
-        cmd['cmd']['cache_ret_val'] = (loopback_id_ret_attr, loopback_id_cache_key)
-        cmd['cmd']['params']    = { 'object_id': dev_id }
-
-        cmd['revert'] = {}
-        cmd['revert']['func']   = "release_loopback_id"
-        cmd['revert']['module'] = "fwutils"
-        cmd['revert']['descr']  = "remove loopback interface id for address %s" % dev_id
-        cmd['revert']['params'] = { 'object_id': dev_id }
-        cmd_list.append(cmd)
+        loopback_id = fwutils.get_loopback_interface_id(dev_id=dev_id)
 
         cmd = {}
         cmd['cmd'] = {}
@@ -368,11 +351,11 @@ def add_interface(params):
             'api':  "create_loopback_instance",
             'args': {
                 'is_specified'  : 1,
-                'substs': [ { 'add_param':'user_instance', 'val_by_key':loopback_id_cache_key} ]
+                'user_instance' : loopback_id,
             },
             'ignore_retval': False,
         }
-        cmd['cmd']['cache_ret_val'] = (loopback_ret_attr, loopback_cache_key)
+        cmd['cmd']['cache_ret_val'] = ('sw_if_index', loopback_cache_key)
 
         cmd['revert'] = {}
         cmd['revert']['descr']  = "Delete logical device interface"
@@ -383,7 +366,7 @@ def add_interface(params):
             'args': {
                 'substs': [
                     {
-                        'add_param': loopback_ret_attr,
+                        'add_param': 'sw_if_index',
                         'val_by_key': loopback_cache_key
                     }
                 ]
