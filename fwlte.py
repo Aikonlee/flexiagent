@@ -1685,15 +1685,17 @@ class FwModem(FwLinuxModem):
 
         return False
 
-    def _do_switchover(self, slot, reason):
+    def _do_switchover(self, slot, reason, check_other_operators=True):
         # before switchover, let's try another network on the current sim (roaming)
-        if self._try_other_networks():
-            self.set_next_switchover_time(fwglobals.g.cfg.LTE_SWITCHOVER_OPERATOR_INTERVAL)
-            return
+        if check_other_operators:
+            self.log.debug(f'_do_switchover({self.dev_id}): Trying other network before switching. {reason}')
+            if self._try_other_networks():
+                self.set_next_switchover_time(fwglobals.g.cfg.LTE_SWITCHOVER_OPERATOR_INTERVAL)
+                return
 
-        # if no networks are available to try and we are about to switch to another SIM,
-        # reset the "tried" networks so the next SIM will try from scratch with its own networks.
-        self.tried_networks.clear()
+            # if no networks are available to try and we are about to switch to another SIM,
+            # reset the "tried" networks so the next SIM will try from scratch with its own networks.
+            self.tried_networks.clear()
 
         self.log.debug(f'_do_switchover({self.dev_id}): Switching to slot {slot}. {reason}')
         self.set_slot(slot=slot, next_switchover_time=fwglobals.g.cfg.LTE_SWITCHOVER_INTERVAL)
@@ -1759,14 +1761,14 @@ class FwModem(FwLinuxModem):
             # If we don't know the last time (might have happened due to agent restart), do the switch now.
             #
             if not self.next_switchover_time:
-                self._do_switchover(primary_slot, 'No next switch time. Trying the primary')
+                self._do_switchover(primary_slot, 'No next switch time. Trying the primary', check_other_operators=False)
                 return
 
             # User prefers the primary slot. Trying to go back to it after designated time.
             #
             elapsed_time = current_time - self.last_switchover_time
             if elapsed_time >= int(try_primary_after):
-                self._do_switchover(primary_slot, 'Trying primary again')
+                self._do_switchover(primary_slot, 'Trying primary again', check_other_operators=False)
                 return
 
         if not has_internet:
