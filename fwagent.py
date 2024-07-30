@@ -38,6 +38,7 @@ import ssl
 import socket
 import sys
 import random
+import time
 try:
     import psutil
 except Exception as e:
@@ -531,11 +532,10 @@ class FwAgent(FwObject):
                 if msg['seq'] == self.start_stop_router_seq:
                     self.ws.pop_logger()
                     self.start_stop_router_seq = None
-                msg_str = json.dumps(msg, cls=fwutils.FwJsonEncoder)
-                sent = self.ws.send(msg_str)
+                sent = self.package_and_send(msg)
                 if not sent:
                     self.log.info(f"probably not connected -> queue reply {msg['seq']}")
-                    fwglobals.g.db.list_insert('agent/pending_replies',msg_str, at_head=False)
+                    fwglobals.g.db.list_insert('agent/pending_replies',msg, at_head=False)
         except Exception as _e:
             if not self.start_stop_router_seq:
                 self.log.warning(f"failed to receive/handle/send message: {str(_e)}")
@@ -545,6 +545,49 @@ class FwAgent(FwObject):
                 self.ws.pop_logger()
         return received
 
+    def package_and_send(self, msg):
+        """
+        In some cases on slow connections, sending a big data chunk causes
+        TCP stuck and break the SSL connection.
+        To overcome this issue, check the size of the message. If it's too big,
+        divide it into smaller chunks. from release 6.4.X flexiManage knows to
+        address multiple chunks and combine the messages together.
+        All responses are now also compressed and b64 encoded to reduce the size
+        and network bandwidth.
+
+        :param msg:      message object to send, including seq and msg
+
+        """
+        SPLIT_SIZE = 8192
+        seq = msg['seq']
+        msg_str = json.dumps(msg['msg'], cls=fwutils.FwJsonEncoder)
+        data = fwutils.compress_encode_string(msg_str)
+        data_len = len(data)
+        if (data_len > SPLIT_SIZE): # Message too big, send in chunks
+            # last chunk shuld be > 0
+            last_chunk = data_len // SPLIT_SIZE -(1 if data_len > 0 and data_len % SPLIT_SIZE == 0 else 0)
+            curr_chunk = 0
+            for chunk in (data[0+i:SPLIT_SIZE+i] for i in range(0, data_len, SPLIT_SIZE)):
+                chunk_msg = (f'{{'
+                             f'"seq": "{seq}", '
+                             f'"msg": "{chunk}", '
+                             f'"chunk": {curr_chunk}, '
+                             f'"lastChunk": {last_chunk}, '
+                             f'"compressed": 1'
+                             f'}}')
+                sent = self.ws.send(chunk_msg)
+                if not sent:
+                    break # if one chunk not sent, break, flexiManage will timeout this message
+                time.sleep(0.01)
+                curr_chunk += 1
+        else: # Small size message, send as is
+            full_msg = (f'{{'
+                        f'"seq": "{seq}", '
+                        f'"msg": "{data}", '
+                        f'"compressed": 1'
+                        f'}}')
+            return self.ws.send(full_msg)
+        return sent
 
     def connection_thread_func(self, ticks):
         """Implementation of the main connection loop.
@@ -633,15 +676,15 @@ class FwAgent(FwObject):
         # These are replies to messages that might have cause the connection
         # to the flexiManage to disconnect, and thus have to be sent on the new connection.
         #
-        msg_str = fwglobals.g.db.list_pop('agent/pending_replies')
-        while msg_str:
-            self.log.debug(f"_on_open: sending reply: {msg_str}")
-            sent = self.ws.send(msg_str)
+        msg = fwglobals.g.db.list_pop('agent/pending_replies')
+        while msg:
+            self.log.debug(f"_on_open: sending reply: {msg['seq']}")
+            sent = self.package_and_send(msg)
             if not sent:
-                self.log.debug(f"_on_open: failed to send pending reply, queue it back: {msg_str}")
-                fwglobals.g.db.list_insert('agent/pending_replies',msg_str)
+                # Print error but don't send again to prevent loop of errored message
+                self.log.debug(f"_on_open: failed to send pending reply: {msg['seq']}")
                 break
-            msg_str = fwglobals.g.db.list_pop('agent/pending_replies')
+            msg = fwglobals.g.db.list_pop('agent/pending_replies')
 
         if not fw_os_utils.vpp_does_run():
             self.log.info("connect: router is not running, start it in flexiManage")
