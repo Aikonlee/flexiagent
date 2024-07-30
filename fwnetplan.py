@@ -883,6 +883,16 @@ def generate_recovery_netplan():
     # ensure no stale file in system if this function fails for any reason
     os.system(f'rm -f {fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY}')
 
+    # Fetch names of interfaces in kernel.
+    # If VPP does not run at the moment, we take them from Linux,
+    # if VPP does run - from persistent cache (DB file on disk).
+    #
+    if fwglobals.g.router_api.state_is_stopped():
+        dev_id_to_kernel_name = fwutils.get_kernel_interfaces()
+        fwglobals.g.db['dev_id_to_kernel_name'] = dev_id_to_kernel_name
+    else:
+        dev_id_to_kernel_name = fwglobals.g.db['dev_id_to_kernel_name']
+
     devices          = {}
     linux_routes     = fwroutes.FwLinuxRoutes(prefix='0.0.0.0/0')
     linux_interfaces = fwutils.get_linux_interfaces()
@@ -891,7 +901,7 @@ def generate_recovery_netplan():
             if fwutils.is_non_dpdk_interface(route.dev_id) or fwpppoe.is_pppoe_interface(dev_id=route.dev_id):
                 fwglobals.log.debug(f"non-dpdk devices are not supported")
                 continue
-            linux_dev = fwglobals.g.cache.dev_id_to_linux_name.get(route.dev_id)
+            linux_dev = dev_id_to_kernel_name.get(route.dev_id)
             if not linux_dev:
                 raise Exception(f"no linux name for {route.dev_id}")
             if linux_dev in devices:

@@ -286,7 +286,6 @@ class Fwglobals(FwObject):
                 'LINUX_INTERFACES': {},
                 'DEV_ID_TO_VPP_IF_NAME': {},
                 'DEV_ID_TO_VPP_TAP_NAME': {},
-                'DEV_ID_TO_LINUX_NAME': {},
                 'STUN': {},
                 'SYMMETRIC_NAT': {},
                 'SYMMETRIC_NAT_TUNNELS': {},
@@ -306,7 +305,6 @@ class Fwglobals(FwObject):
             self.linux_interfaces           = self.db['LINUX_INTERFACES']
             self.dev_id_to_vpp_if_name      = self.db['DEV_ID_TO_VPP_IF_NAME']
             self.dev_id_to_vpp_tap_name     = self.db['DEV_ID_TO_VPP_TAP_NAME']
-            self.dev_id_to_linux_name       = self.db['DEV_ID_TO_LINUX_NAME']
             self.stun_cache                 = self.db['STUN']
             self.sym_nat_cache              = self.db['SYMMETRIC_NAT']
             self.sym_nat_tunnels_cache      = self.db['SYMMETRIC_NAT_TUNNELS']

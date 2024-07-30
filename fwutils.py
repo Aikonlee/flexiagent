@@ -1855,11 +1855,13 @@ def reset_router_cfg():
 
     reset_device_config_signature("empty_router_cfg")
 
-def reset_system_cfg(reset_lte_db=True):
+def reset_system_cfg(reset_linux_config=True):
     with FwSystemCfg(fwglobals.g.SYSTEM_CFG_FILE) as system_cfg:
         system_cfg.clean()
-    if 'lte' in fwglobals.g.db and reset_lte_db:
-        fwglobals.g.db['lte'] = {}
+    if reset_linux_config:
+        fwglobals.g.db['dev_id_to_kernel_name'] = {}
+        if 'lte' in fwglobals.g.db:
+            fwglobals.g.db['lte'] = {}
     reset_device_config_signature("empty_system_cfg")
 
 def reset_router_api_db_sa_id():
