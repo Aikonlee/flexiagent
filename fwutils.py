@@ -601,6 +601,8 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
         interfaces.clear()
 
         linux_inf = psutil.net_if_addrs()
+        linux_dns = get_linux_dns()
+
         for (if_name, addrs) in list(linux_inf.items()):
 
             if if_name.startswith('ppp'):
@@ -622,6 +624,7 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
                 'dhcp':             '',
                 'gateway':          '',
                 'metric':           '',
+                'dns_servers':      [],
                 'internetAccess':   '',
                 'public_ip':        '',
                 'public_port':      '',
@@ -679,6 +682,8 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
 
 
             interface['gateway'], interface['metric'] = get_interface_gateway(if_name)
+
+            interface['dns_servers'] = [linux_dns.get(if_name, {}).get('Current DNS Server')]
 
             for addr in addrs:
                 addr_af_name = af_to_name(addr.family)
@@ -754,6 +759,49 @@ def update_linux_interfaces(dev_id, gw):
         if interface:
             interface.update({'gateway': gw})
             fwglobals.log.debug(f"update_linux_interfaces({dev_id}): gw={gw}")
+
+def get_linux_dns():
+    '''Retrieves DNS information for provided interfaces, using "systemd-resolve --status" command.
+
+    :param if_names: list of interface names available currently in Linux
+
+    :return: dict that maps interface name into DNS configuration.
+    '''
+    dns = {}
+
+    # The "systemd-resolve --status" provides info in following format:
+    #   ...
+    #   Link 2 (enp0s3)
+    #           Current Scopes: DNS
+    #     DefaultRoute setting: yes
+    #            LLMNR setting: yes
+    #     MulticastDNS setting: no
+    #       DNSOverTLS setting: no
+    #           DNSSEC setting: no
+    #         DNSSEC supported: no
+    #       Current DNS Server: 192.168.1.1
+    #              DNS Servers: 192.168.1.1
+    #                           fe80::1
+    #               DNS Domain: home
+    #   ...
+    #
+    if_name = None
+    out     = subprocess.check_output("systemd-resolve --status", shell=True).decode().splitlines()
+    for line in out:
+        # Find start of interface section
+        m = re.match(r'Link [0-9]+ \(([^ ]+)\)', line.lstrip())
+        if m:
+            if_name = m.group(1)
+            continue
+        if not if_name:
+            continue     # no need to parse lines out of interface section
+        name_val = line.split(':')
+        if len(name_val) == 2:
+            name, value = name_val[0].strip(), name_val[1].strip()
+            if name == "Current DNS Server":
+                dns.update({if_name: {name: value}})
+    return dns
+
 
 def get_interface_dev_id(if_name):
     """Convert  interface name into bus address.

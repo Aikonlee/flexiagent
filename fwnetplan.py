@@ -215,8 +215,8 @@ def load_netplan_filenames(read_from_disk=False, get_only=False):
             return fwglobals.g.NETPLAN_FILES
 
     devices = {}
-    routes_linux = fwroutes.FwLinuxRoutes(prefix='0.0.0.0/0')
-    for route in routes_linux.values():
+    linux_routes = fwroutes.FwLinuxRoutes(prefix='0.0.0.0/0')
+    for route in linux_routes.values():
         devices[route.dev] = route.via
 
     files = glob.glob("/etc/netplan/*.fw_run_orig") + \
@@ -883,39 +883,60 @@ def generate_recovery_netplan():
     # ensure no stale file in system if this function fails for any reason
     os.system(f'rm -f {fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY}')
 
-    via, dev, dev_id, _, _ = fwutils.get_default_route()
-    if fwutils.is_non_dpdk_interface(dev_id) or fwpppoe.is_pppoe_interface(dev_id=dev_id):
-        fwglobals.log.error(f"generate_recovery_netplan: {dev_id} is not dpdk, not supported yet")
-        return
-    linux_dev = fwglobals.g.cache.dev_id_to_linux_name.get(dev_id)
-    if not linux_dev:
-        fwglobals.log.error(f"generate_recovery_netplan: no linux name for {dev_id}")
+    devices          = {}
+    linux_routes     = fwroutes.FwLinuxRoutes(prefix='0.0.0.0/0')
+    linux_interfaces = fwutils.get_linux_interfaces()
+    for route in linux_routes.values():
+        try:
+            if fwutils.is_non_dpdk_interface(route.dev_id) or fwpppoe.is_pppoe_interface(dev_id=route.dev_id):
+                fwglobals.log.debug(f"non-dpdk devices are not supported")
+                continue
+            linux_dev = fwglobals.g.cache.dev_id_to_linux_name.get(route.dev_id)
+            if not linux_dev:
+                raise Exception(f"no linux name for {route.dev_id}")
+            if linux_dev in devices:
+                fwglobals.log.warning(f"multi-hop routes are not supported")
+                continue
+            interface = linux_interfaces.get(route.dev_id)
+            if not interface:
+                raise Exception(f"interface {route.dev_id} is not in cache")
+            address = interface.get('IPv4')
+            if not address:
+                raise Exception(f"generate_recovery_netplan: skip {route}: no address for interface {route.dev_id} in cache")
+
+            devices.update({
+                linux_dev: {
+                    'dhcp4': False,
+                    'addresses': address,
+                    'nameservers': {
+                        'addresses': interface.get('dns_servers', fwglobals.g.DEFAULT_DNS_SERVERS)
+                    },
+                    'routes': [
+                        { 'to': 'default', 'via': route.via, 'metric': route.metric }
+                    ]
+                }
+            })
+        except Exception as _e:
+            fwglobals.log.error(f"generate_recovery_netplan: skip {route}: {_e}")
+
+    if not devices:
+        fwglobals.log.error(f"generate_recovery_netplan: no suitable WAN devices were found")
         return
 
-    address = fwutils.get_interface_address(dev, log_on_failure=True)
     recover_yaml = {
         'network': {
             'renderer': 'networkd',
-            'ethernets': {
-                linux_dev: {
-                    'dhcp4': False,
-                    'addresses': [ address ],
-                    'nameservers': {
-                        'addresses': fwglobals.g.DEFAULT_DNS_SERVERS
-                    },
-                    'routes': [
-                        { 'to': 'default', 'via': via, 'metric': 0 }
-                    ]
-                }
-            }
+            'ethernets': devices
         }
     }
 
     # Add network interface that might be used for debugging (or management)
     debug_devices = fwglobals.g.cfg.debug['interfaces']['debugger_interface']['ethernets']
     recover_yaml['network']['ethernets'].update(debug_devices)
+
     with open(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY, 'w', encoding="utf-8") as fd:
         yaml.dump(recover_yaml, fd)
+
 
 def validate_recovery_netplan():
     '''Checks if the recovery netplan yaml can be applied.
