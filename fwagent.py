@@ -564,8 +564,12 @@ class FwAgent(FwObject):
         data = fwutils.compress_encode_string(msg_str)
         data_len = len(data)
         if (data_len > SPLIT_SIZE): # Message too big, send in chunks
-            # last chunk shuld be > 0
-            last_chunk = data_len // SPLIT_SIZE -(1 if data_len > 0 and data_len % SPLIT_SIZE == 0 else 0)
+            # For the last chunk we divide data_len by SPLIT_SIZE
+            # A special case is where it's exactly divided where we need to decrease 1
+            # For example, if data_len is exactly 8192, the division is 1
+            # so we need to reduce 1 because it's only one chunk (last_chunk = 0)
+            # Here, data_len > SPLIT_SIZE so last chunk should be > 0
+            last_chunk = data_len // SPLIT_SIZE -(1 if data_len % SPLIT_SIZE == 0 else 0)
             curr_chunk = 0
             for chunk in (data[0+i:SPLIT_SIZE+i] for i in range(0, data_len, SPLIT_SIZE)):
                 chunk_msg = (f'{{'
