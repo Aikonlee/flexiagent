@@ -37,6 +37,13 @@ from fwobject import FwObject
 
 class FwWatchdogDeadlock(FwObject):
 
+    def is_thread_took_lock(self, thd_ident):
+        locks = list(fwglobals.g.locks.__dict__.values())
+        for lock in locks:
+            if lock.owner == thd_ident:
+                return True
+        return False
+
     def watch(self, seconds):
         if seconds % fwglobals.g.DEADLOCK_PROBE_INTERVAL:
             return
@@ -55,7 +62,10 @@ class FwWatchdogDeadlock(FwObject):
                 if counter < fwglobals.g.DEADLOCK_THRESHOLD_PROBES:
 
                     prev_frame = snapshot.get(thd.name, {}).get('frame')
-                    counter = 0 if curr_frame != prev_frame else counter + 1
+                    if curr_frame == prev_frame and self.is_thread_took_lock(thd.ident):
+                        counter = counter + 1
+                    else:
+                        counter = 0
 
                     # If thread is blocked because there is undergoing configuration modification,
                     # e.g. start-router initiated by VPP watchdog, reset probe counter to prevent
@@ -93,12 +103,14 @@ class FwWatchdogDeadlock(FwObject):
             elif re.search(r'ssl|time\.sleep|sock\.sendto', curr_frame[-1]):
                 # ignore waiting on sockets, timers and queues
                 snapshot[thd.name]['deadlock_probes'] = 0
-            else:
+            elif self.is_thread_took_lock(thd.ident):
                 snapshot[thd.name]['deadlock_probes'] += 1
 
             if snapshot[thd.name]['deadlock_probes'] > fwglobals.g.DEADLOCK_THRESHOLD_PROBES:
+
                 self.log.excep(f"suspect for deadlock: {thd.name}: {snapshot[thd.name]['frame']}")
                 deadlock_detected = True
+                break
 
         if deadlock_detected:
             snapshot_str = json.dumps(fwglobals.g.cache.snapshots['threads'], indent=2, sort_keys=True, default=lambda x: x.__dict__)

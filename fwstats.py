@@ -426,7 +426,7 @@ class FwStatistics(FwObject):
             # The device info parts below might be impacted by configuration requests,
             # so we take a lock to avoid re-configuration under our legs.
             #
-            with fwglobals.g.handle_request_lock:
+            with fwglobals.g.locks.handle_request:
                 info['network'] = {}
                 info['network']['interfaces'] = list(fwutils.get_linux_interfaces(cached=False).values())
                 previous_reconfig             = self.device_info.get('reconfig')

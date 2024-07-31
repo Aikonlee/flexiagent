@@ -74,7 +74,7 @@ def api_interface_create(type, addr, host_if_name, dev_id, no_vppsb, ospf=True, 
         return
 
     ret = {}
-    with FwCfgMultiOpsWithRevert(lock=fwglobals.g.handle_request_lock) as handler:
+    with FwCfgMultiOpsWithRevert(lock=fwglobals.g.locks.handle_request) as handler:
         try:
             # create tun
             tun_vpp_if_name = handler.exec(
@@ -125,7 +125,7 @@ def api_interface_delete(vpp_if_name, type, addr, ospf=True, bgp=True, ignore_er
     if not fw_os_utils.vpp_does_run():
         return
 
-    with FwCfgMultiOpsWithRevert(lock=fwglobals.g.handle_request_lock) as handler:
+    with FwCfgMultiOpsWithRevert(lock=fwglobals.g.locks.handle_request) as handler:
         try:
             if ospf:
                 ret, err_str = handler.exec(

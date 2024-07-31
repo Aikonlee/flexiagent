@@ -29,8 +29,9 @@ import threading
 import fwglobals
 import fwutils
 
+from fwthread_lock import FwRLock
+
 tunnel_stats_global = {}
-tunnel_stats_global_lock = threading.RLock()
 fping_processes = {}
 
 TIMEOUT = 15
@@ -137,11 +138,11 @@ def tunnel_stats_clear():
 
     :returns: None.
     """
-    with tunnel_stats_global_lock:
+    with fwglobals.g.locks.tunnel_stats:
         tunnel_stats_global.clear()
 
 def tunnel_stats_remove(tunnel_id):
-    with tunnel_stats_global_lock:
+    with fwglobals.g.locks.tunnel_stats:
         if tunnel_id in tunnel_stats_global:
             del tunnel_stats_global[tunnel_id]
 
@@ -154,7 +155,7 @@ def tunnel_stats_test():
         return
 
     tunnel_stats_global_copy = {}
-    with tunnel_stats_global_lock:
+    with fwglobals.g.locks.tunnel_stats:
         tunnel_stats_global_copy = copy.deepcopy(tunnel_stats_global)
 
     peers = []
@@ -223,7 +224,7 @@ def tunnel_stats_test():
             vppctl_cmd = 'fwabf quality %s loss %s delay %s jitter %s' % (ifname, loss, delay, 0)
             fwutils.vpp_cli_execute([vppctl_cmd])
 
-    with tunnel_stats_global_lock:
+    with fwglobals.g.locks.tunnel_stats:
         for tunnel_id in list(tunnel_stats_global.keys()):
             if tunnel_id in tunnel_stats_global_copy:
                 tunnel_stats_global[tunnel_id] = tunnel_stats_global_copy[tunnel_id]
@@ -238,7 +239,7 @@ def tunnel_stats_get():
     cur_time = time.time()
     tunnel_stats_global_copy = {}
 
-    with tunnel_stats_global_lock:
+    with fwglobals.g.locks.tunnel_stats:
         tunnel_stats_global_copy = copy.deepcopy(tunnel_stats_global)
 
     for tunnel_id, stats in tunnel_stats_global_copy.items():
@@ -358,7 +359,7 @@ def tunnel_stats_add(params):
         hosts_to_ping = [fwutils.build_tunnel_remote_loopback_ip(params['loopback-iface']['addr'])]
         stats_entry['hosts_to_ping'] = hosts_to_ping
 
-    with tunnel_stats_global_lock:
+    with fwglobals.g.locks.tunnel_stats:
         tunnel_stats_global[params['tunnel-id']] = stats_entry
 
 def fill_tunnel_stats_dict():

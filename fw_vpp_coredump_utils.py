@@ -36,7 +36,6 @@ FW_VPP_COREDUMP_START_STR_LIST = ["core-vpp", "core-lcore"]
 FW_VPP_COREDUMP_COMPRESSED_START_STR = "fw_coredump-"
 FW_VPP_COREDUMP_END_STR = "-dump"
 FW_MAX_CORE_RETAIN_LIMIT = 3
-FW_VPP_COREDUMP_LOCK = threading.Lock()
 FW_APT_REPO_FILE = "/etc/apt/sources.list.d/flexiwan*source.list"
 
 FW_VPP_GDB_SO_INFO_START = "=============== Shared library info START =============="
@@ -204,7 +203,7 @@ class FwVppCoredumpProcess(threading.Thread):
         retained
         """
         fwglobals.log.info("VPP coredump process: Thread start")
-        FW_VPP_COREDUMP_LOCK.acquire()
+        fwglobals.g.locks.vpp_coredump.acquire()
         try:
             for corefile in self.corefiles:
                 self.__vpp_coredump_compress(corefile)
@@ -213,7 +212,7 @@ class FwVppCoredumpProcess(threading.Thread):
             fwglobals.log.error("vpp coredump process Thread : Exception: : - %s Traceback: %s" %
                     (str(e), str(traceback.format_exc())))
         finally:
-            FW_VPP_COREDUMP_LOCK.release()
+             fwglobals.g.locks.vpp_coredump.release()
         fwglobals.log.info("VPP coredump process: Thread end")
 
 
@@ -266,7 +265,7 @@ def vpp_coredump_process():
     returned with True as a signal to try again
     """
 
-    if FW_VPP_COREDUMP_LOCK.locked():
+    if fwglobals.g.locks.vpp_coredump.in_process:
         fwglobals.log.trace("vpp_coredump_process: FW VPP Coredump process thread is in progress ")
         return True
 

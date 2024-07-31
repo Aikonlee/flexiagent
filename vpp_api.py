@@ -28,7 +28,9 @@ import fnmatch
 import threading
 import time
 
+import fwglobals
 from fwobject import FwObject
+from fwthread_lock import FwRLock
 import fw_os_utils
 import fwutils
 
@@ -56,7 +58,7 @@ class VPP_API_CLIENT(VPPApiClient):
             raise Exception("VPP_API_CLIENT: no vpp *.api.json files were found")
         VPPApiClient.__init__(self, apifiles=self.jsonfiles, use_socket=False, read_timeout=30, loglevel='WARNING')
         self.logger.addHandler(SysLogHandler(address='/dev/log'))
-        self.lock = threading.RLock()
+        self.lock = fwglobals.g.locks.vpp_api
         self.log = log
 
 #        vpp_methods = []

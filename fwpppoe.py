@@ -35,6 +35,7 @@ import fwthread
 import fw_os_utils
 
 from fwobject import FwObject
+from fwthread_lock import FwRLock
 
 class FwPppoeConnection():
     """The object that represents PPPoE connection.
@@ -430,7 +431,7 @@ class FwPppoeClient(FwObject):
         self.chap_config = FwPppoeSecretsConfig(path, 'chap-secrets')
         self.pap_config = FwPppoeSecretsConfig(path, 'pap-secrets')
         self._populate_users()
-        self.lock = threading.RLock()
+        self.lock = fwglobals.g.locks.pppoe
 
     def initialize(self):
         """Start all PPPoE connections and PPPoE thread.

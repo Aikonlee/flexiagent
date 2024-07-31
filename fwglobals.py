@@ -63,6 +63,7 @@ from fwjobs import FwJobs
 from fwstun import FwStun
 from fwpppoe import FwPppoeClient
 from fwthread import FwRouterThreading
+from fwthread_lock import FwRLock
 from fwwan_monitor import FwWanMonitor
 from fwwatchdog import FwWatchdog
 from fwikev2 import FwIKEv2
@@ -281,7 +282,7 @@ class Fwglobals(FwObject):
     class FwCache:
         """Storage for data that is valid during one FwAgent lifecycle only.
         """
-        def __init__(self):
+        def __init__(self, lock):
             self.db = {
                 'LINUX_INTERFACES': {},
                 'DEV_ID_TO_VPP_IF_NAME': {},
@@ -302,7 +303,7 @@ class Fwglobals(FwObject):
                     'threads': {}
                 },
             }
-            self.lock                       = threading.RLock()
+            self.lock                       = lock
             self.linux_interfaces           = self.db['LINUX_INTERFACES']
             self.dev_id_to_vpp_if_name      = self.db['DEV_ID_TO_VPP_IF_NAME']
             self.dev_id_to_vpp_tap_name     = self.db['DEV_ID_TO_VPP_TAP_NAME']
@@ -317,6 +318,17 @@ class Fwglobals(FwObject):
             self.blacklist_interfaces       = self.db['BLACKLIST_INTERFACES']
             self.snapshots                  = self.db['SNAPSHOTS']
 
+    class FwLocks:
+        """Holds all the locks in the system
+        """
+        def __init__(self):
+            self.vpp_coredump   = FwRLock()
+            self.cache          = FwRLock()
+            self.handle_request = FwRLock()
+            self.pppoe          = FwRLock()
+            self.tunnel_stats   = FwRLock()
+            self.websocket      = FwRLock()
+            self.vpp_api        = FwRLock()
 
     def __init__(self, log=None, debug_conf_file=None):
         """Constructor method
@@ -401,7 +413,8 @@ class Fwglobals(FwObject):
         self.routes = None
         self.router_api = None
         self.statistics = None
-        self.cache   = self.FwCache()
+        self.locks   = self.FwLocks()
+        self.cache   = self.FwCache(lock=self.locks.cache)
         self.WAN_FAILOVER_WND_SIZE         = 20         # 20 pings, every ping waits a second for response
         self.WAN_FAILOVER_THRESHOLD        = 12         # 60% of pings lost - enter the bad state, 60% of pings are OK - restore to good state
         self.WAN_FAILOVER_METRIC_WATERMARK = 2000000000 # Bad routes will have metric above 2000000000
@@ -413,7 +426,6 @@ class Fwglobals(FwObject):
         self.DUMP_FOLDER                   = '/var/log/flexiwan/fwdump'
         self.DEFAULT_DNS_SERVERS           = ['8.8.8.8', '8.8.4.4']
         self.router_threads                = FwRouterThreading() # Primitives used for synchronization of router configuration and monitoring threads
-        self.handle_request_lock           = threading.RLock()
         self.is_gcp_vm                     = fwutils.detect_gcp_vm()
         self.default_vxlan_port            = 4789
         self.DEADLOCK_PROBE_INTERVAL       = 5   # seconds, between snapshot-ing thread frames
@@ -750,7 +762,7 @@ class Fwglobals(FwObject):
         """
         try:
             if lock_system:
-                self.handle_request_lock.acquire()
+                self.locks.handle_request.acquire()
 
             req    = request['message']
             params = request.get('params')
@@ -788,7 +800,7 @@ class Fwglobals(FwObject):
 
         finally:
             if lock_system:
-                self.handle_request_lock.release()
+                self.locks.handle_request.release()
             return reply
 
     def _get_api_object_attr(self, api_type, attr):
