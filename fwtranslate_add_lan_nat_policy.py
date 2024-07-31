@@ -741,17 +741,17 @@ def add_lan_nat_policy(params):
         nat_actions, src_nat_prefixes, nat_interfaces = get_lan_nat_match_acl_setup_commands(
             nat44_1to1_params, cmd_list)
 
-        # Setup SNAT route to process return packets
-        get_lan_nat_route_setup_commands (src_nat_prefixes, cmd_list)
-
         # Setup LAN-NAT actions to be applied on ACL match
         get_lan_nat_1to1_action_setup_commands (nat_actions, cmd_list)
+
+        # Setup Match ACL attachments on the LAN and loopback interfaces
+        get_lan_nat_interface_setup_commands (nat_interfaces, cmd_list)
 
         # Setup FRR for SNAT prefix route propagation - To get return packets
         get_lan_nat_frr_setup_commands (src_nat_prefixes, cmd_list)
 
-        # Setup Match ACL attachments on the LAN and loopback interfaces
-        get_lan_nat_interface_setup_commands (nat_interfaces, cmd_list)
+        # Setup SNAT route to process return packets
+        get_lan_nat_route_setup_commands (src_nat_prefixes, cmd_list)
 
     if nat44_napt_params:
         # build contexts of NAT addresses and interfaces used in NAPT
@@ -766,14 +766,14 @@ def add_lan_nat_policy(params):
                                                False if nat44_1to1_params else True,
                                                cmd_list)
 
-        # Setup SNAT route to process return packets
-        get_lan_nat_route_setup_commands(napt_addresses, cmd_list)
-
         # Setup FRR for SNAT prefix route propagation - To get return packets
         get_lan_nat_frr_setup_commands (napt_addresses, cmd_list)
 
         # Add LAN NAPT addresses to the NAT module
         get_lan_napt_address_setup_commands (nat44_napt_params, cmd_list)
+
+        # Setup SNAT route to process return packets
+        get_lan_nat_route_setup_commands(napt_addresses, cmd_list)
 
     return cmd_list
 
