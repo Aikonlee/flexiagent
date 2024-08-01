@@ -22,15 +22,14 @@
 
 from logging.handlers import SysLogHandler
 
-import copy
 import os
 import fnmatch
-import threading
 import time
 
 from fwobject import FwObject
+from fwwatchdog import FwRlock
+
 import fw_os_utils
-import fwutils
 
 
 try:
@@ -56,7 +55,7 @@ class VPP_API_CLIENT(VPPApiClient):
             raise Exception("VPP_API_CLIENT: no vpp *.api.json files were found")
         VPPApiClient.__init__(self, apifiles=self.jsonfiles, use_socket=False, read_timeout=30, loglevel='WARNING')
         self.logger.addHandler(SysLogHandler(address='/dev/log'))
-        self.lock = threading.RLock()
+        self.lock = FwRlock()
         self.log = log
 
 #        vpp_methods = []

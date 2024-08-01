@@ -65,6 +65,7 @@ from fwpppoe import FwPppoeClient
 from fwthread import FwRouterThreading
 from fwwan_monitor import FwWanMonitor
 from fwwatchdog import FwWatchdog
+from fwwatchdog import FwRlock
 from fwikev2 import FwIKEv2
 from fw_traffic_identification import FwTrafficIdentifications
 from fwnotifications import FwNotifications
@@ -298,11 +299,12 @@ class Fwglobals(FwObject):
                 },
                 'LTE': {},
                 'BLACKLIST_INTERFACES': {},
-                'SNAPSHOTS': {
-                    'threads': {}
+                'THREADS': {
+                    'snapshots': {},
+                    'locks':     {},
                 },
             }
-            self.lock                       = threading.RLock()
+            self.lock                       = FwRlock()
             self.linux_interfaces           = self.db['LINUX_INTERFACES']
             self.dev_id_to_vpp_if_name      = self.db['DEV_ID_TO_VPP_IF_NAME']
             self.dev_id_to_vpp_tap_name     = self.db['DEV_ID_TO_VPP_TAP_NAME']
@@ -315,7 +317,9 @@ class Fwglobals(FwObject):
             self.wan_monitor                = self.db['WAN_MONITOR']
             self.lte                        = self.db['LTE']
             self.blacklist_interfaces       = self.db['BLACKLIST_INTERFACES']
-            self.snapshots                  = self.db['SNAPSHOTS']
+            self.thread_snapshots           = self.db['THREADS']['snapshots']
+            self.thread_locks               = self.db['THREADS']['locks']
+            self.thread_lock                = threading.Lock()
 
 
     def __init__(self, log=None, debug_conf_file=None):
@@ -413,7 +417,7 @@ class Fwglobals(FwObject):
         self.DUMP_FOLDER                   = '/var/log/flexiwan/fwdump'
         self.DEFAULT_DNS_SERVERS           = ['8.8.8.8', '8.8.4.4']
         self.router_threads                = FwRouterThreading() # Primitives used for synchronization of router configuration and monitoring threads
-        self.handle_request_lock           = threading.RLock()
+        self.handle_request_lock           = FwRlock()
         self.is_gcp_vm                     = fwutils.detect_gcp_vm()
         self.default_vxlan_port            = 4789
         self.DEADLOCK_PROBE_INTERVAL       = 5   # seconds, between snapshot-ing thread frames
