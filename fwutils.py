@@ -2853,6 +2853,18 @@ def decompress_params(params):
     """
     return json.loads(zlib.decompress(base64.b64decode(params)))
 
+def compress_encode_string(data):
+    """ Compress data string and encode it as base64
+
+    :param data: data string
+
+    :return: compressed data encoded as base64
+
+    """
+    compressed = zlib.compress(data.encode('utf-8'))
+    # Encode the response to Base64
+    return base64.b64encode(compressed).decode('ascii')
+
 def wifi_get_available_networks(dev_id):
     """Get WIFI available access points.
 
@@ -3445,7 +3457,7 @@ def disable_ipv6():
     ret_disable_default = os.system('sysctl -wq net.ipv6.conf.default.disable_ipv6=1')
 
     if ret_disable_all or ret_disable_default:
-        fwglobals.log.error(f"Failed to disable IPv6: all={ret_disable_all} default={ret_disable_default} apply={ret_apply}")
+        fwglobals.log.error(f"Failed to disable IPv6: all={ret_disable_all} default={ret_disable_default}")
     else:
         fwglobals.log.debug("IPv6 was disabled")
 
