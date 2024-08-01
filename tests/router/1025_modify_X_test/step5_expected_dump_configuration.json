@@ -70,7 +70,7 @@
           },
           "routing": "ospf"
         },
-        "src": "__INTERFACE_1__addr_no_mask",
+        "src": "__INTERFACE_1__tamper__addr_no_mask",
         "tunnel-id": 1
       }
     },
@@ -124,7 +124,7 @@
           "mtu": 1420,
           "routing": "ospf"
         },
-        "src": "__INTERFACE_1__addr_no_mask",
+        "src": "__INTERFACE_1__tamper__addr_no_mask",
         "tunnel-id": 2
       }
     },
@@ -171,7 +171,7 @@
         },
         "peer": {
           "addr": "10.100.0.4/31",
-          "ips": [],
+          "icmpMonitor": null,
           "mtu": 1350,
           "multilink": {
             "labels": [
@@ -179,9 +179,9 @@
             ]
           },
           "routing": "ospf",
-          "urls": []
+          "httpMonitor": null
         },
-        "src": "__INTERFACE_1__addr_no_mask",
+        "src": "__INTERFACE_1__tamper__addr_no_mask",
         "tunnel-id": 3
       }
     }

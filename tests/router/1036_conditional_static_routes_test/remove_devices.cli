@@ -19,7 +19,7 @@
             "entity":  "agent",
             "message": "remove-tunnel",
             "params": {
-              "src":    "__INTERFACE_1__addr_no_mask",
+              "src":    "__INTERFACE_1__tamper__addr_no_mask",
               "dev_id": "__INTERFACE_1__dev_id",
               "dst":    "20.0.0.4",
               "tunnel-id": "1",

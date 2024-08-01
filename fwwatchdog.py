@@ -20,13 +20,13 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 ################################################################################
 
+import copy
 import json
 import os
 import re
 import threading
 import time
 import traceback
-import sys
 
 import fwglobals
 import fwnetplan
@@ -35,11 +35,54 @@ import fwutils
 
 from fwobject import FwObject
 
+class FwRlock():
+    def __init__(self):
+        self.lock    = threading.RLock()
+        self.owner   = None
+        self.counter = 0
+
+    def locked(self):
+        return bool(self.owner)
+
+    def acquire(self):
+        ret = self.lock.acquire()
+        self.counter += 1
+        if self.counter == 1:
+            self.owner = threading.get_ident()
+            with fwglobals.g.cache.thread_lock:
+                num_taken_locks  = fwglobals.g.cache.thread_locks.get(self.owner, 0)
+                num_taken_locks += 1
+                fwglobals.g.cache.thread_locks.update({self.owner: num_taken_locks})
+        return ret
+
+    def release(self):
+        self.counter -= 1
+        if self.counter == 0:
+            with fwglobals.g.cache.thread_lock:
+                num_taken_locks  = fwglobals.g.cache.thread_locks[self.owner]
+                num_taken_locks -= 1
+                if num_taken_locks:
+                    fwglobals.g.cache.thread_locks.update({self.owner: num_taken_locks})
+                else:
+                    del fwglobals.g.cache.thread_locks[self.owner]
+            self.owner = None
+        self.lock.release()
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.release()
+
 class FwWatchdogDeadlock(FwObject):
 
     def watch(self, seconds):
         if seconds % fwglobals.g.DEADLOCK_PROBE_INTERVAL:
             return
+
+        # Work on copy to avoid locking
+        thread_locks = copy.deepcopy(fwglobals.g.cache.thread_locks)
 
         # If Message Handler thread handles received request,
         # which means there is undergoing router configuration, other threads might be blocked.
@@ -50,24 +93,29 @@ class FwWatchdogDeadlock(FwObject):
         if thd:
             curr_frame, line_found = fwutils.get_backtrace(thd.ident, "self._handle_received_request")
             if line_found:
-                snapshot = fwglobals.g.cache.snapshots['threads']
-                counter  = snapshot.get(thd.name,{}).get('deadlock_probes', 0)
+                snapshots = fwglobals.g.cache.thread_snapshots
+                counter  = snapshots.get(thd.name,{}).get('deadlock_probes', 0)
                 if counter < fwglobals.g.DEADLOCK_THRESHOLD_PROBES:
 
-                    prev_frame = snapshot.get(thd.name, {}).get('frame')
+                    prev_frame = snapshots.get(thd.name, {}).get('frame')
                     counter = 0 if curr_frame != prev_frame else counter + 1
 
-                    # If thread is blocked because there is undergoing configuration modification,
-                    # e.g. start-router initiated by VPP watchdog, reset probe counter to prevent
-                    # false alarm. The latest might happen if undergoing configuration is so heavy,
-                    # that it takes more time then the deadlock detection threshold.
-                    # In this case the message handling thread should wait on "request_cond_var".
-                    #
-                    if [s for s in curr_frame if re.search(r'rt\.request_cond_var.wait_for',s)]:
+                    if thd.ident not in thread_locks:
+                        # If thread didn't take any lock yet, it is not deadlocked.
+                        # It probably waits for lock taken by other thread.
+                        #
+                        counter = 0
+                    elif [s for s in curr_frame if re.search(r'rt\.request_cond_var.wait_for',s)]:
+                        # If thread is blocked because there is undergoing configuration modification,
+                        # e.g. start-router initiated by VPP watchdog, reset probe counter to prevent
+                        # false alarm. The latest might happen if undergoing configuration is so heavy,
+                        # that it takes more time then the deadlock detection threshold.
+                        # In this case the message handling thread should wait on "request_cond_var".
+                        #
                         counter = 0
 
-                    fwglobals.g.cache.snapshots['threads'] = {}
-                    fwglobals.g.cache.snapshots['threads'].update({
+                    fwglobals.g.cache.db['THREADS']['snapshots'] = {}
+                    fwglobals.g.cache.db['THREADS']['snapshots'].update({
                         thd.name: {
                             'frame':            curr_frame,
                             'deadlock_probes':  counter
@@ -83,21 +131,26 @@ class FwWatchdogDeadlock(FwObject):
             if not thd.name.startswith('FwThread'):
                 continue
 
-            snapshot   = fwglobals.g.cache.snapshots['threads']
+            snapshots = fwglobals.g.cache.thread_snapshots
             curr_frame, _ = fwutils.get_backtrace(thd.ident)
             if not curr_frame:
                 continue
-            prev_frame = snapshot.get(thd.name, {}).get('frame')
+            prev_frame = snapshots.get(thd.name, {}).get('frame')
             if curr_frame != prev_frame:
-                snapshot.update({thd.name: {'frame': curr_frame, 'deadlock_probes': 0}})
+                snapshots.update({thd.name: {'frame': curr_frame, 'deadlock_probes': 0}})
             elif re.search(r'ssl|time\.sleep|sock\.sendto', curr_frame[-1]):
                 # ignore waiting on sockets, timers and queues
-                snapshot[thd.name]['deadlock_probes'] = 0
+                snapshots[thd.name]['deadlock_probes'] = 0
+            elif thd.ident not in thread_locks:
+                # If thread didn't take any lock yet, it is not deadlocked.
+                # It probably waits for lock taken by other thread.
+                #
+                snapshots[thd.name]['deadlock_probes'] = 0
             else:
-                snapshot[thd.name]['deadlock_probes'] += 1
+                snapshots[thd.name]['deadlock_probes'] += 1
 
-            if snapshot[thd.name]['deadlock_probes'] > fwglobals.g.DEADLOCK_THRESHOLD_PROBES:
-                self.log.excep(f"suspect for deadlock: {thd.name}: {snapshot[thd.name]['frame']}")
+            if snapshots[thd.name]['deadlock_probes'] > fwglobals.g.DEADLOCK_THRESHOLD_PROBES:
+                self.log.excep(f"suspect for deadlock: {thd.name}: {snapshots[thd.name]['frame']}")
                 deadlock_detected = True
 
         if deadlock_detected:

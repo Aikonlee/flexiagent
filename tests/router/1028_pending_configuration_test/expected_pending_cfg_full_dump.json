@@ -60,7 +60,7 @@
           },
           "routing": "ospf"
         },
-        "src": "__INTERFACE_2__addr_no_mask", 
+        "src": "__INTERFACE_2__tamper__addr_no_mask", 
         "tunnel-id": 2
       }
     }

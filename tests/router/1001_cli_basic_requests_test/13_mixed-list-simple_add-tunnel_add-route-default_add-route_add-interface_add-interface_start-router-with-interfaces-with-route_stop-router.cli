@@ -3,7 +3,7 @@
   "entity":  "agent",
   "message": "add-tunnel",
   "params": {
-      "src": "__INTERFACE_1__addr_no_mask",
+      "src": "__INTERFACE_1__tamper__addr_no_mask",
       "dev_id":"__INTERFACE_1__dev_id",
       "dst": "20.0.0.4",
       "dstPort": "1068",
@@ -88,7 +88,7 @@
   "message": "remove-interface",
   "params": {
       "dev_id":"__INTERFACE_1__dev_id",
-      "addr":"__INTERFACE_1__addr"
+      "addr": "__INTERFACE_1__addr"
   }
 }
 ,

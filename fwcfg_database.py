@@ -71,6 +71,8 @@ class FwCfgDatabase(FwSqliteDict):
         # start-router & stop-router break add-/remove-/modify- convention.
         if req=='start-router' or req=='stop-router':
             src_req = 'start-router'
+        elif req=='set-cpu-info':
+            src_req = 'set-cpu-info'
         else:
             src_req = re.sub(r'^\w+', 'add', req)
 
@@ -97,7 +99,7 @@ class FwCfgDatabase(FwSqliteDict):
         req_key = self._get_request_key(request)
 
         try:
-            if re.match('add-', req):
+            if re.match('add-', req) or re.match('set-', req):
                 self[req_key] = { 'request' : req , 'params' : params , 'cmd_list' : cmd_list , 'executed' : executed }
             elif re.match('modify-', req):
                     entry = self[req_key]

@@ -19,18 +19,16 @@
 ################################################################################
 
 import copy
-import os
-import re
 import time
 from netaddr import *
-import shlex
 from subprocess import Popen, PIPE, STDOUT
-import threading
 import fwglobals
 import fwutils
 
+from fwwatchdog import FwRlock
+
 tunnel_stats_global = {}
-tunnel_stats_global_lock = threading.RLock()
+tunnel_stats_global_lock = FwRlock()
 fping_processes = {}
 
 TIMEOUT = 15

@@ -40,8 +40,8 @@
         ],
         "interface": "__INTERFACE_2__dev_id",
         "mac_assign": [],
-        "range_end": "20.20.20.250",
-        "range_start": "20.20.20.200"
+        "range_end": "__INTERFACE_2__tamper__range_end",
+        "range_start": "__INTERFACE_2__tamper__range_start"
       }
     }
   ],

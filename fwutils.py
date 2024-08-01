@@ -323,11 +323,10 @@ def is_interface_assigned_to_vpp(dev_id):
     : return : Boolean
     """
     is_assigned = False
-    if getattr(fwglobals.g, 'router_cfg', False):
-        is_assigned = len(fwglobals.g.router_cfg.get_interfaces(dev_id=dev_id)) > 0
+    router_cfg  = FwRouterCfg(fwglobals.g.ROUTER_CFG_FILE) if not getattr(fwglobals.g, 'router_cfg') \
+        else fwglobals.g.router_cfg
 
-    with FwRouterCfg(fwglobals.g.ROUTER_CFG_FILE) as router_cfg:
-        is_assigned = len(router_cfg.get_interfaces(dev_id=dev_id)) > 0
+    is_assigned = len(router_cfg.get_interfaces(dev_id=dev_id)) > 0
 
     # Checking in "router_cfg" DB is not enough to deduce whether the interface is unassigned.
     # in the modify-interface process, once the remove-interface part is done,
@@ -602,13 +601,15 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
 
         linux_inf = psutil.net_if_addrs()
         linux_dns = get_linux_dns()
+        vpp_does_run = fw_os_utils.vpp_does_run()
+        vpp_if_name_by_tap = vpp_get_tap_inject_mapping() if vpp_does_run else {}
 
         for (if_name, addrs) in list(linux_inf.items()):
 
             if if_name.startswith('ppp'):
                 continue
 
-            dev_id = get_interface_dev_id(if_name)
+            dev_id = get_interface_dev_id(if_name, vpp_if_name=vpp_if_name_by_tap.get(if_name))
             if not dev_id:
                 continue
 
@@ -662,7 +663,7 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
 
             # Some interfaces need special logic to get their ip
             # For LTE/WiFi/Bridged interfaces - we need to take it from the tap
-            if fw_os_utils.vpp_does_run():
+            if vpp_does_run:
                 tap_name = None
 
                 if is_lte or is_wifi:
@@ -802,8 +803,7 @@ def get_linux_dns():
                 dns.update({if_name: {name: value}})
     return dns
 
-
-def get_interface_dev_id(if_name):
+def get_interface_dev_id(if_name, vpp_if_name=None):
     """Convert  interface name into bus address.
 
     :param if_name:      Linux interface name.
@@ -837,7 +837,8 @@ def get_interface_dev_id(if_name):
             return ''
 
         # If not found and vpp is running, try to fetch dev id if interface was created by vppsb, e.g. vpp1
-        vpp_if_name = tap_to_vpp_if_name(if_name)
+        if not vpp_if_name:
+            vpp_if_name = tap_to_vpp_if_name(if_name)
         if not vpp_if_name:
             # If dev-id was not found, but interface exists in Linux and is not controlled by VPP,
             # it is probably virtual device created by user. Blacklist it to avoid periodical resolutions
@@ -1429,20 +1430,7 @@ def vpp_enable_tap_inject():
 
     return (True, None)
 
-# 'vpp_get_tap_info' returns mappings between TAPs and VPP interfaces.
-# To do that it greps output of 'vppctl sh tap-inject' by the tap interface name:
-#   root@ubuntu-server-1:/# vppctl sh tap-inject
-#       GigabitEthernet0/8/0 -> vpp0
-#       GigabitEthernet0/9/0 -> vpp1
-def vpp_get_tap_info(vpp_if_name=None, vpp_sw_if_index=None, tap_if_name=None):
-    """Get tap information
-
-     :returns: tap info in list
-     """
-    if not fw_os_utils.vpp_does_run():
-        fwglobals.log.debug("vpp_get_tap_info: VPP is not running")
-        return (None, None)
-
+def vpp_get_tap_inject_mapping(vpp_if_name=None, vpp_sw_if_index=None, tap_if_name=None):
     if vpp_if_name:
         vppctl_cmd = f"show tap-inject {vpp_if_name}"
     elif vpp_sw_if_index:
@@ -1450,23 +1438,23 @@ def vpp_get_tap_info(vpp_if_name=None, vpp_sw_if_index=None, tap_if_name=None):
     elif tap_if_name:
         vppctl_cmd = f"show tap-inject tap_name {tap_if_name}"
     else:
-        fwglobals.log.debug("vpp_get_tap_info: no arguments provided")
-        return (None, None)
+        vppctl_cmd = "show tap-inject"
 
     taps = _vppctl_read(vppctl_cmd)
     if not taps:
-        fwglobals.log.debug(f"vpp_get_tap_info: '{vppctl_cmd}' returned nothing")
-        return (None, None)
+        fwglobals.log.debug(f"vpp_get_tap_inject(): '{vppctl_cmd}' returned nothing")
+        return {}
 
     taps = taps.strip()
 
     # check if tap-inject is configured and enabled
     if 'not enabled' in taps:
-        fwglobals.log.debug("vpp_get_tap_info: tap-inject disabled")
-        return (None, None)
+        fwglobals.log.debug("vpp_get_tap_inject(): tap-inject disabled")
+        return {}
+
+    output = {}
 
     tap_lines = taps.splitlines()
-
     # the output of "show tap-inject" might be messy,
     # Here are some examples we dealt with during the time:
     # [
@@ -1487,11 +1475,40 @@ def vpp_get_tap_info(vpp_if_name=None, vpp_sw_if_index=None, tap_if_name=None):
         if tap_info:
             vpp_if_name = tap_info.group(1)
             tap = tap_info.group(2)
-            return (vpp_if_name, tap)
+            output[tap] = vpp_if_name
 
-    fwglobals.log.debug("vpp_get_tap_info(vpp_if_name=%s, vpp_sw_if_index=%s, tap_if_name=%s): interface not found: %s" % \
-        (str(vpp_if_name), str(vpp_sw_if_index), str(tap_if_name), str(taps)))
-    return (None, None)
+    return output
+
+def vpp_get_tap_info(vpp_if_name=None, vpp_sw_if_index=None, tap_if_name=None):
+    """Get tap information
+
+    The function returns mappings between TAPs and VPP interfaces.
+    To do that it greps output of 'vppctl sh tap-inject' by the tap interface name:
+      root@ubuntu-server-1:/# vppctl sh tap-inject
+          GigabitEthernet0/8/0 -> vpp0
+          GigabitEthernet0/9/0 -> vpp1
+
+     :returns: tap info in list
+     """
+    if not fw_os_utils.vpp_does_run():
+        fwglobals.log.debug("vpp_get_tap_info: VPP is not running")
+        return (None, None)
+
+    # this function expect running tap-inject with a parameter in order to return
+    # only one result from VPP
+    if not vpp_if_name and not vpp_sw_if_index and not tap_if_name:
+        fwglobals.log.error("vpp_get_tap_info: no arguments provided")
+        return (None, None)
+
+    taps = vpp_get_tap_inject_mapping(vpp_if_name, vpp_sw_if_index, tap_if_name)
+    if not taps:
+        fwglobals.log.debug(f"vpp_get_tap_info({vpp_if_name}, {vpp_sw_if_index}, {tap_if_name}): interface not found")
+        return (None, None)
+
+    # again, this function expect only one result, hence, return the first
+    for tap, vpp_if_name in taps.items():
+        return (vpp_if_name, tap)
+
 
 def vpp_get_tap_mapping():
     """Get tap mapping
@@ -2903,6 +2920,18 @@ def decompress_params(params):
     """
     return json.loads(zlib.decompress(base64.b64decode(params)))
 
+def compress_encode_string(data):
+    """ Compress data string and encode it as base64
+
+    :param data: data string
+
+    :return: compressed data encoded as base64
+
+    """
+    compressed = zlib.compress(data.encode('utf-8'))
+    # Encode the response to Base64
+    return base64.b64encode(compressed).decode('ascii')
+
 def wifi_get_available_networks(dev_id):
     """Get WIFI available access points.
 
@@ -3495,7 +3524,7 @@ def disable_ipv6():
     ret_disable_default = os.system('sysctl -wq net.ipv6.conf.default.disable_ipv6=1')
 
     if ret_disable_all or ret_disable_default:
-        fwglobals.log.error(f"Failed to disable IPv6: all={ret_disable_all} default={ret_disable_default} apply={ret_apply}")
+        fwglobals.log.error(f"Failed to disable IPv6: all={ret_disable_all} default={ret_disable_default}")
     else:
         fwglobals.log.debug("IPv6 was disabled")
 
@@ -3912,19 +3941,36 @@ def replace_file_variables(template_fname, replace_fname):
                 input[key] = replace(value)
 
         elif type(input) == str:
-            match = re.search('(__.*__)(.*)', str(input))
-            if match:
-                interface, field = match.groups()
-                if field:
-                    new_input = re.sub('__.*__.*', data[interface][field], input)
-                    return new_input
+            path = input.split('__')
+            if len(path) == 1: # no variable (__) was found
+                return input
 
+            prefix    = path[0] # -> "vlan.101." out of "vlan.101.__INTERFACE_1__dev_id"
+            interface = path[1] # -> "INTERFACE_1" out of "vlan.101.__INTERFACE_1__dev_id"
+
+            # prefix should not be part of the "path" as it is not a key in the dict.
+            #
+            path = [el for el in path if el != '' and el != prefix]
+
+            # "__INTERFACE_3__" was found
+            #
+            if len(path) == 1:
                 # replace with the template, but remove unused keys, They break the expected JSON files
+                #
                 template = copy.deepcopy(data[interface])
-                del template['addr_no_mask']
                 if 'name' in template:
                     del template['name']
+                if 'tamper' in template:
+                    del template['tamper']
                 return template
+
+            # "__INTERFACE_3__dev_id",' was found
+            #
+            replacement = data
+            for step in path:
+                replacement = replacement[step]
+            return prefix + replacement
+
         return input
 
     # loop on the requests and replace the variables
@@ -4735,3 +4781,25 @@ def validate_system_cpu_config():
             (cpu_info['hwCores'], cpu_info['vppCores'])
         return False, err_msg
     return True, None
+
+def set_cpu_info(vpp_cores, power_saving):
+    """Set CPU info.
+
+    :param params: Parameters from flexiManage.
+
+    :returns: (True, None) tuple on success, (False, <error string>) on failure.
+    """
+    try:
+        with fwsystem_checker_common.Checker() as checker:
+            update_vpp, update_grub = checker.set_cpu_info(vpp_cores, power_saving)
+            reply = (True, None)
+            if update_grub:
+                fwglobals.log.info("set_cpu_info: Rebooting the system for changes to take effect.")
+                os.system('sudo reboot')
+            elif update_vpp and fwglobals.g.router_api.state_is_started():
+                fwglobals.log.info("set_cpu_info: Restart the router to apply changes in VPP configuration.")
+                fwglobals.g.inject_request({'message':'stop-router'}, "Set CPU info")
+                fwglobals.g.inject_request({'message': 'start-router'}, "Set CPU info")
+    except Exception as e:
+        reply = (False, str(e))
+    return reply

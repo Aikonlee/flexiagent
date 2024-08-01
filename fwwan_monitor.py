@@ -450,10 +450,6 @@ class FwWanMonitor(FwObject):
             threshold   = conf.get('threshold', fwglobals.g.cfg.WAN_MONITORING_THRESHOLD)
 
             monitor_route = FwWanMonitorRoute(route, servers, timeout, probe_count, threshold)
-            if monitor_route.device_id in self.routes:
-                monitor_route = self.routes[monitor_route.device_id]
-                monitor_route.set_monitoring_config(servers, timeout, probe_count, threshold)
-                monitor_route.dev = route.dev
 
             # Filter out routes on interfaces where flexiManage disabled monitoring.
             # Note the 'monitorInternet' flag might not exist (in case of device
@@ -481,7 +477,21 @@ class FwWanMonitor(FwObject):
                 self.log.debug(f"enabled on unassigned {monitor_route.dev}({monitor_route.device_id})")
                 del self.disabled_routes[monitor_route.device_id]
 
-            if not monitor_route.device_id in self.routes:
+            # if this route is known to us, update statistics from cache
+            #
+            if monitor_route.device_id in self.routes:
+                cached = self.routes[monitor_route.device_id]
+
+                # Before using the "probes" from the cache,
+                # check if the server list has been changed by the user.
+                # If it has, reset the probes and don't use the cached values.
+                cached.set_monitoring_config(servers, timeout, probe_count, threshold)
+
+                monitor_route.probes    = cached.probes
+                monitor_route.ok        = cached.ok
+                monitor_route.stats     = cached.stats
+                monitor_route.stale     = 0
+            else:
                 self.log.debug(f"Start WAN Monitoring on '{route}'")
 
             # Finally store the route into cache.

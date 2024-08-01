@@ -23,7 +23,6 @@
 import enum
 import socket
 import ssl
-import threading
 import traceback
 import urllib.parse
 import websocket
@@ -32,6 +31,7 @@ import fwglobals
 
 
 from fwobject import FwObject
+from fwwatchdog import FwRlock
 
 class FwWebSocketClient(FwObject):
     """This class wraps the 3rd party WebSocket object, while enabling to fetch
@@ -62,7 +62,7 @@ class FwWebSocketClient(FwObject):
         self.on_close     = on_close
         self.ssl_context  = ssl.create_default_context()
         self.state        = self.FwWebSocketState.IDLE
-        self.lock         = threading.RLock()
+        self.lock         = FwRlock()
 
     def finalize(self):
         self.disconnect()

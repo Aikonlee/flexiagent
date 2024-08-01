@@ -63,9 +63,9 @@ class FwThread(threading.Thread):
         except Exception as e:
             self.log_error(f"{e} ({traceback.format_exc()})")
 
-        snapshot = fwglobals.g.cache.snapshots['threads']
-        if self.name in snapshot:
-            snapshot[self.name]['deadlock_probes'] = 0
+        snapshots = fwglobals.g.cache.thread_snapshots
+        if self.name in snapshots:
+            snapshots[self.name]['deadlock_probes'] = 0
 
     def _thread_func(self, args, kwargs):
         ticks = 0

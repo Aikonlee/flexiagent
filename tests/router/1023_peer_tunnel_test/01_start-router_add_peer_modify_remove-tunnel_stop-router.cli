@@ -21,7 +21,7 @@
     "message": "add-tunnel",
     "params": {
         "encryption-mode": "ikev2",
-        "src": "__INTERFACE_1__addr_no_mask",
+        "src": "__INTERFACE_1__tamper__addr_no_mask",
         "dev_id":"__INTERFACE_1__dev_id",
         "dst": "104.193.146.116",
         "tunnel-id": 1,

@@ -6,8 +6,9 @@
     "interfaces": [
       {
         "dev_id":"__INTERFACE_1__dev_id",
-        "addr":"__INTERFACE_1__addr",
-        "gateway": "__INTERFACE_1__gateway",
+        "addr":"",
+        "dhcp": "yes",
+        "gateway": "",
         "type":"wan"
       },
       {

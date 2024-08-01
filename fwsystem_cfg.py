@@ -47,6 +47,7 @@ class FwSystemCfg(FwCfgDatabase):
                 'add-lte',
                 'add-notifications-config',
                 'add-link-monitor',
+                'set-cpu-info',
             ]
 
         return FwCfgDatabase.dump(self, types, escape, full, keys)
