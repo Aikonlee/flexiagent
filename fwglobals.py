@@ -114,7 +114,6 @@ request_handlers = {
     'modify-lte-pin':                    {'name': '_call_agent_api', 'processing': {'synchronous': True, 'exclusive': False}},
     'activate-sim-slot':                 {'name': '_call_agent_api', 'processing': {'synchronous': True, 'exclusive': False}},
     'get-device-certificate':            {'name': '_call_agent_api'},
-    'set-cpu-info':                      {'name': '_call_agent_api'},
     'get-bgp-status':                    {'name': '_call_agent_api', 'processing': {'synchronous': True, 'exclusive': False}},
 
     # Aggregated API
@@ -170,6 +169,7 @@ request_handlers = {
     'add-link-monitor':             {'name': '_call_system_api', 'sign': True},
     'modify-link-monitor':          {'name': '_call_system_api', 'sign': True},
     'remove-link-monitor':          {'name': '_call_system_api', 'sign': True},
+    'set-cpu-info':                 {'name': '_call_system_api', 'sign': True},
 
     # Applications api
     'add-app-install':             {'name': '_call_applications_api', 'sign': True},
