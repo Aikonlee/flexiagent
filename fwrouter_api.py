@@ -850,11 +850,6 @@ class FWROUTER_API(FwCfgRequestHandler):
             self.state_change(FwRouterState.FAILED, 'recorded failure was restored')
 
         vpp_runs = fw_os_utils.vpp_does_run()
-        if not vpp_runs:
-            fwglobals.g.cache.dev_id_to_linux_name = fwutils.get_kernel_interfaces()
-
-        # If vpp runs already, or if management didn't request to start it, return.
-        #
         vpp_should_be_started = self.cfg_db.exists({'message': 'start-router'})
         if vpp_runs or not vpp_should_be_started:
             self.log.debug("initialize: no need to restore(vpp_runs=%s, vpp_should_be_started=%s)" %
@@ -978,7 +973,8 @@ class FWROUTER_API(FwCfgRequestHandler):
         return (self.router_state == FwRouterState.STARTED)
 
     def state_is_stopped(self):
-        return (self.router_state == FwRouterState.STOPPED)
+        return self.router_state == FwRouterState.STOPPED or \
+               self.router_state == FwRouterState.FAILED
 
     def state_is_starting_stopping(self, check_watchdog=False):
         return self.router_state == FwRouterState.STARTING or \
