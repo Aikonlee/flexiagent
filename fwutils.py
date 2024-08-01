@@ -4702,3 +4702,25 @@ def validate_system_cpu_config():
             (cpu_info['hwCores'], cpu_info['vppCores'])
         return False, err_msg
     return True, None
+
+def set_cpu_info(vpp_cores, power_saving):
+    """Set CPU info.
+
+    :param params: Parameters from flexiManage.
+
+    :returns: (True, None) tuple on success, (False, <error string>) on failure.
+    """
+    try:
+        with fwsystem_checker_common.Checker() as checker:
+            update_vpp, update_grub = checker.set_cpu_info(vpp_cores, power_saving)
+            reply = (True, None)
+            if update_grub:
+                self.log.info("set_cpu_info: Rebooting the system for changes to take effect.")
+                os.system('sudo reboot')
+            elif update_vpp and fwglobals.g.router_api.state_is_started():
+                self.log.info("set_cpu_info: Restart the router to apply changes in VPP configuration.")
+                fwglobals.g.inject_request({'message':'stop-router'}, "Set CPU info")
+                fwglobals.g.inject_request({'message': 'start-router'}, "Set CPU info")
+    except Exception as e:
+        reply = (False, str(e))
+    return reply
