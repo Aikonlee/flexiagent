@@ -29,8 +29,6 @@ import datetime
 import subprocess
 import traceback
 
-from fwwatchdog import FwRlock
-
 FW_VPP_COREDUMP_FOLDER = "/var/crash"
 FW_VPP_COREDUMP_PERMISSIONS = 0o775
 FW_VPP_COREDUMP_LOCATION = FW_VPP_COREDUMP_FOLDER + "/"
@@ -38,7 +36,7 @@ FW_VPP_COREDUMP_START_STR_LIST = ["core-vpp", "core-lcore"]
 FW_VPP_COREDUMP_COMPRESSED_START_STR = "fw_coredump-"
 FW_VPP_COREDUMP_END_STR = "-dump"
 FW_MAX_CORE_RETAIN_LIMIT = 3
-FW_VPP_COREDUMP_LOCK = FwRlock()
+FW_VPP_COREDUMP_LOCK = None
 FW_APT_REPO_FILE = "/etc/apt/sources.list.d/flexiwan*source.list"
 
 FW_VPP_GDB_SO_INFO_START = "=============== Shared library info START =============="
@@ -267,6 +265,10 @@ def vpp_coredump_process():
     one is in progress or if no coredump is seen. If VPP coredump is in progress, pending flag is
     returned with True as a signal to try again
     """
+    global FW_VPP_COREDUMP_LOCK
+    if FW_VPP_COREDUMP_LOCK is None:
+        from fwwatchdog import FwRlock      # Solve circular dependencies in this ugly way
+        FW_VPP_COREDUMP_LOCK = FwRlock()
 
     if FW_VPP_COREDUMP_LOCK.locked():
         fwglobals.log.trace("vpp_coredump_process: FW VPP Coredump process thread is in progress ")
