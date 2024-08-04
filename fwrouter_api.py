@@ -1954,6 +1954,8 @@ class FWROUTER_API(FwCfgRequestHandler):
                     )
                 # Attach Firewall NAT
                 if if_type == 'wan':
+                    if not dev_id:
+                        dev_id = fwutils.vpp_if_name_to_dev_id (vpp_if_name)
                     handler.exec(
                         func=fwglobals.g.firewall.process_wan_global_identity_nat,
                         params={ 'is_add': add, 'dev_id': dev_id },
