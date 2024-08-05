@@ -180,12 +180,12 @@ class FwFrr(FwObject):
         self.db['ospf'] = ospf    # SqlDict can't handle in-memory modifications, so we have to replace whole top level dict
         self.log.debug(f"ospf_network_update({dev_id}): '{old_address}' -> '{new_address}'")
 
-    def translate_bgp_neighbor_to_frr_commands(self, neighbor):
+    def translate_bgp_neighbor_to_frr_commands(self, neighbor,  global_keepalive_timer=None, global_hold_timer=None):
         ip = neighbor.get('ip')
         remote_asn = neighbor.get('remoteAsn')
         password = neighbor.get('password')
-        keepalive_interval = neighbor.get('keepaliveInterval')
-        hold_interval = neighbor.get('holdInterval')
+        keepalive_interval = neighbor.get('keepaliveInterval', global_keepalive_timer)
+        hold_interval = neighbor.get('holdInterval', global_hold_timer)
         ebgp_multihop = neighbor.get('multiHop', 1) # 1 is the BGP default
 
         commands = [

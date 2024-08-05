@@ -152,8 +152,10 @@ def add_routing_bgp(params):
         neighbor = fwutils.build_tunnel_bgp_neighbor(tunnel)
         neighbors.append(neighbor)
 
+    global_keepalive_timer = params.get('keepaliveInterval')
+    global_hold_timer      = params.get('holdInterval')
     for neighbor in neighbors:
-        vtysh_commands += fwglobals.g.router_api.frr.translate_bgp_neighbor_to_frr_commands(neighbor)
+        vtysh_commands += fwglobals.g.router_api.frr.translate_bgp_neighbor_to_frr_commands(neighbor, global_keepalive_timer, global_hold_timer)
 
     vtysh_commands += [
         'address-family ipv4 unicast',
@@ -321,9 +323,13 @@ def _modify_neighbors(cmd_list, new_params, old_params):
         return [cmd]
 
     def _add_cmd_func(neighbor):
+        # timers are not part of modify params, hence take it from "old_params"
+        global_keepalive_timer = old_params.get('keepaliveInterval')
+        global_hold_timer      = old_params.get('holdInterval')
+        
         ip = neighbor.get('ip')
         vtysh_commands = [f'router bgp {local_asn}']
-        vtysh_commands += fwglobals.g.router_api.frr.translate_bgp_neighbor_to_frr_commands(neighbor)
+        vtysh_commands += fwglobals.g.router_api.frr.translate_bgp_neighbor_to_frr_commands(neighbor, global_keepalive_timer, global_hold_timer)
 
         vtysh_commands.append(f'address-family ipv4 unicast')
 
