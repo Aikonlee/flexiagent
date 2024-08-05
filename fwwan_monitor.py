@@ -487,10 +487,11 @@ class FwWanMonitor(FwObject):
                 # If it has, reset the probes and don't use the cached values.
                 cached.set_monitoring_config(servers, timeout, probe_count, threshold)
 
-                monitor_route.probes    = cached.probes
-                monitor_route.ok        = cached.ok
-                monitor_route.stats     = cached.stats
-                monitor_route.stale     = 0
+                monitor_route.probes         = cached.probes
+                monitor_route.current_server = cached.current_server
+                monitor_route.ok             = cached.ok
+                monitor_route.stats          = cached.stats
+                monitor_route.stale          = 0
             else:
                 self.log.debug(f"Start WAN Monitoring on '{route}'")
 
