@@ -250,7 +250,7 @@ def get_default_route(if_name=None, resolve_dev_id=True):
             dev_id = get_interface_dev_id(dev) if resolve_dev_id else None
             return (via, dev, dev_id, proto, metric)
 
-        if not metric or _metric < metric:  # The default route among default routes is the one with the lowest metric :)
+        if metric is None or _metric < metric:  # The default route among default routes is the one with the lowest metric :)
             dev    = _dev
             via    = _via
             metric = _metric

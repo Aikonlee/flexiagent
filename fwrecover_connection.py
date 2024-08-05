@@ -162,7 +162,7 @@ class _RecoverNetplan(_RecoverAbstract):
             return
         err_str = fwnetplan.validate_recovery_netplan()
         if err_str:
-            self.log.debug(f"recovery yaml can be applied: {err_str}")
+            self.log.debug(f"recovery yaml can't be applied: {err_str}")
             return
         if fwglobals.g.wan_monitor.check_internet():  # if internet is reachable, there is nothing to recover
             self.log.debug("network is OK, flexiManage either down or not reachable due to routes")
