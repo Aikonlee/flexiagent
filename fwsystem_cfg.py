@@ -65,6 +65,7 @@ class FwSystemCfg(FwCfgDatabase):
             'add-lte':                          "======= LTE =======",
             'add-notifications-config':         "======= NOTIFICATIONS CONFIG =======",
             'add-link-monitor':                 "======= LINK MONITORS =======",
+            'set-cpu-info':                     "======= CPU INFO =======",
         }
 
         cfg = self.dump(types=types, escape=escape, full=full, keys=True)
