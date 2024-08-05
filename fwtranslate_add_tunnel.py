@@ -1962,14 +1962,18 @@ def add_tunnel(params):
     # --------------------------------------------------------------------------
     if routing == 'bgp' and not 'peer' in params:
         bgp_remote_asn = params['loopback-iface'].get('bgp-remote-asn')
+        bgp_config = fwglobals.g.router_cfg.get_bgp() or {}
         if bgp_remote_asn:
+            global_keepalive_timer = bgp_config.get('keepaliveInterval')
+            global_hold_timer      = bgp_config.get('holdInterval')
+            
             neighbor = {
                 'ip': remote_loop0_ip,
                 'remoteAsn': bgp_remote_asn
             }
-            add_frr_cmds = fwglobals.g.router_api.frr.translate_bgp_neighbor_to_frr_commands(neighbor)
+            add_frr_cmds = fwglobals.g.router_api.frr.translate_bgp_neighbor_to_frr_commands(neighbor, global_keepalive_timer, global_hold_timer)
 
-            local_asn = fwglobals.g.router_cfg.get_bgp().get('localAsn')
+            local_asn = bgp_config.get('localAsn')
             revert_cmds = [f'router bgp {local_asn}', f'no neighbor {remote_loop0_ip}']
             cmd = {}
             cmd['cmd'] = {}
