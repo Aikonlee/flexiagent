@@ -301,14 +301,8 @@ if [ "$TARGET_VERSION" != "$curr_ver" ] ; then
 fi
 log "Installed device version matches the requested one"
 
-# Reopen the connection loop in case it is closed
-res=$(fwagent start)
-if [ ${PIPESTATUS[0]} != 0 ]; then
-    log $res
-    log "Failed to to reconnect to management"
-fi
-
-# Wait to see if service is up and connected to the MGMT
+# Wait to see if service is up and connected to the MGMT.
+# apt is responsible for restarting the service after the upgrade
 log "Finished installing new software. waiting for agent check (${AGENT_CHECK_TIMEOUT} sec)"
 while ((${AGENT_CHECK_TIMEOUT})); do
     upgrade_status=$(cat ${UPGRADE_STATUS_FILE} 2>&1)
