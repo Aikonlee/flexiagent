@@ -20,6 +20,7 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 ################################################################################
 
+import copy
 import fwutils
 import fwglobals
 from fwobject import FwObject
@@ -258,10 +259,18 @@ class FwFirewall(FwObject):
             # With dev_id input, if_type and sw_if_index are required input parameters
             if if_type == 'lan' or if_type == 'switch-lan':
                 if dev_id.startswith('app_'):
-                    dev_id = get_firewall_interface_key_for_app(dev_id, sw_if_index)
-                self.set_interface_acls (dev_id, self.lan_global_acls.get('ingress'),
-                                        self.lan_global_acls.get('egress'), sw_if_index)
-                self.__exec_vpp_set_interface_acls (dev_id,  self.interfaces[dev_id]['sw_if_index'])
+                    app_if_dev_id = get_firewall_interface_key_for_app(dev_id, sw_if_index)
+                if (self.interfaces.get(dev_id)):
+                    # Interface specific rule exists for app interface
+                    self.set_interface_acls (app_if_dev_id,
+                                             copy.deepcopy(self.interfaces[dev_id]['ingress']),
+                                             copy.deepcopy(self.interfaces[dev_id]['egress']),
+                                             sw_if_index)
+                    self.__exec_vpp_set_interface_acls (app_if_dev_id, sw_if_index)
+                else:
+                    self.set_interface_acls (dev_id, self.lan_global_acls.get('ingress'),
+                                            self.lan_global_acls.get('egress'), sw_if_index)
+                    self.__exec_vpp_set_interface_acls (dev_id,  self.interfaces[dev_id]['sw_if_index'])
             elif if_type == 'wan':
                 self.set_interface_acls (dev_id, self.wan_global_acls.get('ingress'),
                                          self.wan_global_acls.get('egress'), sw_if_index)
@@ -271,7 +280,10 @@ class FwFirewall(FwObject):
 
         else:
             for dev_id in self.interfaces.keys():
-                self.__exec_vpp_set_interface_acls (dev_id, self.interfaces[dev_id]['sw_if_index'])
+                if self.interfaces[dev_id]['sw_if_index']:
+                    # Exclude app interfaces that are yet to be setup and they shall be
+                    # setup as part of dynamic interface flow
+                    self.__exec_vpp_set_interface_acls (dev_id, self.interfaces[dev_id]['sw_if_index'])
             lan_interfaces = fwglobals.g.router_cfg.get_interfaces(type='lan')
             # Attach global outbound rules on all LAN interfaces
             for lan_interface in lan_interfaces:
@@ -331,7 +343,9 @@ class FwFirewall(FwObject):
                 del self.interfaces[dev_id]
         else:
             for dev_id in self.interfaces.keys():
-                self.__exec_vpp_clear_interface_acls (self.interfaces[dev_id]['sw_if_index'])
+                if self.interfaces[dev_id]['sw_if_index']:
+                    # Exclude app_ interface id that is not set with sw_if_index
+                    self.__exec_vpp_clear_interface_acls (self.interfaces[dev_id]['sw_if_index'])
             self.interfaces = {}
             self.lan_global_acls = {}
             self.wan_global_acls = {}

@@ -255,6 +255,20 @@ def add_firewall_policy(params):
                     (dev_id, intf_attachments[dev_id]['ingress'],
                      intf_attachments[dev_id]['egress'], fwutils.dev_id_to_vpp_sw_if_index(dev_id))
             else:
+                #
+                # If the app-interface is yet to be configured, then the sw_if_index shall be None
+                # till it is configured and rules are stored in the context. In the dynamic
+                # interface path, when the app_interface comes up, the sw_if_index shall be set and
+                # firewall rules shall applied.
+                #
+                # In case if the app-interface is already configured then further down, the
+                # sw_if_index shall be updated in the following code section and the rules shall be
+                # applied as part of firewall processing
+                #
+                fwglobals.g.firewall.set_interface_acls\
+                    (dev_id, intf_attachments[dev_id]['ingress'],
+                     intf_attachments[dev_id]['egress'], None)
+
                 sw_if_index_list, app_id_list = fwfirewall.get_app_sw_if_index_list(dev_id)
                 for idx, sw_if_index in enumerate(sw_if_index_list):
                     app_dev_id = fwfirewall.get_firewall_interface_key_for_app\
