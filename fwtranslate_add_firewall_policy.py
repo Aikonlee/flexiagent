@@ -211,9 +211,19 @@ def add_firewall_policy(params):
 
             action = rule['action']
             permit = action['permit']
+            ingress_id = 'fw_lan_ingress_rule_%d' % rule_index
+
             # interfaces ['Array of LAN device ids] received from flexiManage
             dev_ids = action.get('interfaces', [])
-            ingress_id = 'fw_lan_ingress_rule_%d' % rule_index
+
+            # skip rules for loopback interfaces we handle them in process_iptables_rules(outbound_rules)
+            loopback_interface = False
+            if dev_ids:
+                for dev_id in dev_ids:
+                    if fwutils.is_loopback_interface(dev_id=dev_id):
+                        loopback_interface = True
+            if loopback_interface:
+                continue
 
             cmd1 = fw_acl_command_helpers.add_acl_rule(ingress_id, source, destination,
                     permit, True, False)

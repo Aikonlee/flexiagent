@@ -392,7 +392,7 @@ def add_iptables_rule(if_address, source, destination, permit):
         if tags_based:
             # It may not be fatal if traffic tags based classification does not exist
             # Allow the caller to make the decision
-            return None
+            return []
         else:
             raise Exception ('Generated iptables rule is empty')
 
