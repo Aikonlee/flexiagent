@@ -919,14 +919,14 @@ def generate_recovery_netplan():
             interface = linux_interfaces.get(route.dev_id)
             if not interface:
                 raise Exception(f"interface {route.dev_id} is not in cache")
-            address = interface.get('IPv4')
-            if not address:
-                raise Exception(f"generate_recovery_netplan: skip {route}: no address for interface {route.dev_id} in cache")
+            if not interface.get('IPv4') or not interface.get('IPv4Mask'):
+                raise Exception(f"generate_recovery_netplan: skip {route}: no address/len for interface {route.dev_id} in cache")
+            address = f"{interface['IPv4']}/{interface['IPv4Mask']}"
 
             devices.update({
                 linux_dev: {
                     'dhcp4': False,
-                    'addresses': address,
+                    'addresses':  [ address ],
                     'nameservers': {
                         'addresses': interface.get('dns_servers') if interface.get('dns_servers') else fwglobals.g.DEFAULT_DNS_SERVERS
                     },
