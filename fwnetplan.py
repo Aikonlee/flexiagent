@@ -928,7 +928,7 @@ def generate_recovery_netplan():
                     'dhcp4': False,
                     'addresses': address,
                     'nameservers': {
-                        'addresses': interface.get('dns_servers', fwglobals.g.DEFAULT_DNS_SERVERS)
+                        'addresses': interface.get('dns_servers') if interface.get('dns_servers') else fwglobals.g.DEFAULT_DNS_SERVERS
                     },
                     'routes': [
                         { 'to': 'default', 'via': route.via, 'metric': route.metric }

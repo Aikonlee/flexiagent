@@ -95,6 +95,43 @@ class Checker(fwsystem_checker_common.Checker):
                         else:
                             return False
 
+    def soft_check_systemd_resolved(self, fix=False, silently=False, prompt=None):
+        """Check if systemd-resolved.service is enabled and running.
+
+        :param fix:             Run networkd.
+        :param silently:        Run silently.
+        :param prompt:          Ask user for prompt.
+
+        :returns: 'True' if it networkd is running, 'False' otherwise.
+        """
+        running = False
+        try:
+            running = self._is_service_active("systemd-resolved")
+            if running == False:
+                raise Exception(prompt + 'systemd-resolved is not running')
+            else:
+                running = True
+            return True
+        except Exception as e:
+            self.log.error(prompt + str(e))
+            if not fix:
+                return False
+            else:
+                if silently:
+                    # Run the daemon if not running
+                    if not running:
+                        self._start_service("systemd-resolved")
+                    return True
+                else:
+                    # Run the daemon if not running
+                    if not running:
+                        choice = input(prompt + "start systemd-resolved? [Y/n]: ")
+                        if choice == 'y' or choice == 'Y' or choice == '':
+                            self._start_service("systemd-resolved")
+                            return True
+                        else:
+                            return False
+
     def soft_check_network_manager(self, fix=False, silently=False, prompt=None):
             """Check if NetworkManager is not running.
 

@@ -684,7 +684,8 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
 
             interface['gateway'], interface['metric'] = get_interface_gateway(if_name)
 
-            interface['dns_servers'] = [linux_dns.get(if_name, {}).get('Current DNS Server')]
+            dns_servers = linux_dns.get(if_name, {}).get('Current DNS Server')
+            interface['dns_servers'] = [dns_servers] if dns_servers is not None else []
 
             for addr in addrs:
                 addr_af_name = af_to_name(addr.family)
@@ -787,20 +788,23 @@ def get_linux_dns():
     #   ...
     #
     if_name = None
-    out     = subprocess.check_output("systemd-resolve --status", shell=True).decode().splitlines()
-    for line in out:
-        # Find start of interface section
-        m = re.match(r'Link [0-9]+ \(([^ ]+)\)', line.lstrip())
-        if m:
-            if_name = m.group(1)
-            continue
-        if not if_name:
-            continue     # no need to parse lines out of interface section
-        name_val = line.split(':')
-        if len(name_val) == 2:
-            name, value = name_val[0].strip(), name_val[1].strip()
-            if name == "Current DNS Server":
-                dns.update({if_name: {name: value}})
+    try:
+        out     = subprocess.check_output("systemd-resolve --status", shell=True).decode().splitlines()
+        for line in out:
+            # Find start of interface section
+            m = re.match(r'Link [0-9]+ \(([^ ]+)\)', line.lstrip())
+            if m:
+                if_name = m.group(1)
+                continue
+            if not if_name:
+                continue     # no need to parse lines out of interface section
+            name_val = line.split(':')
+            if len(name_val) == 2:
+                name, value = name_val[0].strip(), name_val[1].strip()
+                if name == "Current DNS Server":
+                    dns.update({if_name: {name: value}})
+    except Exception as e:
+        fwglobals.log.error("get_linux_dns: %s" % str(e))
     return dns
 
 def get_interface_dev_id(if_name, vpp_if_name=None):

@@ -78,6 +78,7 @@ soft_checkers = [
     { 'soft_check_multiple_interface_definitions': { 'severity': 'critical' }},
     { 'soft_check_networkd'                      : { 'severity': 'critical' }},
     { 'soft_check_networkd_configuration'        : { 'severity': 'critical' }},
+    { 'soft_check_systemd_resolved'              : { 'severity': 'critical' }},
     { 'soft_check_network_manager'               : { 'severity': 'critical' }},
     { 'soft_check_lte_mbim_mode'                 : { 'severity': 'critical' }},
     { 'soft_check_utc_timezone'                  : { 'severity': 'critical' }},
