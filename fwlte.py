@@ -1636,6 +1636,7 @@ class FwModem(FwLinuxModem):
         if is_currently_enabled != enable:
             self._handle_change_pin_status(current_pin, enable)
             need_to_verify = False
+            is_currently_enabled = enable
 
         # check if need to change PIN
         if new_pin and new_pin != current_pin:
