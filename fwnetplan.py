@@ -869,6 +869,18 @@ def add_remove_netplan_vlan(is_add, dev_id, ip, gw, metric, dhcp, type):
 
     return (True, None)
 
+def save_dev_id_to_kernel_mapping():
+    dev_id_to_kernel_name = fwutils.get_kernel_interfaces()
+    # remove interfaces that were renamed by 'set-name' directive in yaml, we don't support them
+    files = load_netplan_filenames(get_only=True)
+    for devices in files.values():
+        for dev in devices:
+            if dev['set-name'] and dev['dev_id'] in dev_id_to_kernel_name:
+                fwglobals.log.debug(f"save_dev_id_to_kernel_mapping(): skip {dev}: set-name is not supported")
+                del dev_id_to_kernel_name[dev['dev_id']]
+    # store built mapping onto disk to handle flow where agent daemon is restarted while VPP is on air
+    fwglobals.g.db['dev_id_to_kernel_name'] = dev_id_to_kernel_name
+
 def generate_recovery_netplan():
     '''Generates flexiwan.recovery.yaml file - the minimal possible network
     configuration that should ensure internet connectivity.
@@ -888,18 +900,8 @@ def generate_recovery_netplan():
     # if VPP does run - from persistent cache (DB file on disk).
     #
     if fwglobals.g.router_api.state_is_stopped():
-        dev_id_to_kernel_name = fwutils.get_kernel_interfaces()
-        # remove interfaces that were renamed by 'set-name' directive in yaml, we don't support them
-        files = load_netplan_filenames(get_only=True)
-        for devices in files.values():
-            for dev in devices:
-                if dev['set-name'] and dev['dev_id'] in dev_id_to_kernel_name:
-                    fwglobals.log.debug(f"generate_recovery_netplan: skip {dev}: set-name is not supported")
-                    del dev_id_to_kernel_name[dev['dev_id']]
-        # store built mapping onto disk to handle flow where agent daemon is restarted while VPP is on air
-        fwglobals.g.db['dev_id_to_kernel_name'] = dev_id_to_kernel_name
-    else:
-        dev_id_to_kernel_name = fwglobals.g.db['dev_id_to_kernel_name']
+        save_dev_id_to_kernel_mapping()
+    dev_id_to_kernel_name = fwglobals.g.db['dev_id_to_kernel_name']
 
     devices          = {}
     linux_routes     = fwroutes.FwLinuxRoutes(prefix='0.0.0.0/0')
