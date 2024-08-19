@@ -558,6 +558,11 @@ class FwAgent(FwObject):
         :param msg:      message object to send, including seq and msg
 
         """
+        if isinstance(msg, str):
+            # Replying old structure message (could be when queueing reply on previous release)
+            return self.ws.send(msg)
+
+        # New structure message
         SPLIT_SIZE = 8192
         seq = msg['seq']
         msg_str = json.dumps(msg['msg'], cls=fwutils.FwJsonEncoder)
@@ -590,7 +595,7 @@ class FwAgent(FwObject):
                         f'"msg": "{data}", '
                         f'"compressed": 1'
                         f'}}')
-            return self.ws.send(full_msg)
+            sent = self.ws.send(full_msg)
         return sent
 
     def connection_thread_func(self, ticks):
@@ -682,11 +687,12 @@ class FwAgent(FwObject):
         #
         msg = fwglobals.g.db.list_pop('agent/pending_replies')
         while msg:
-            self.log.debug(f"_on_open: sending reply: {msg['seq']}")
+            log_msg = msg if isinstance(msg, str) else msg['seq']
+            self.log.debug(f"_on_open: sending reply: {log_msg}")
             sent = self.package_and_send(msg)
             if not sent:
                 # Print error but don't send again to prevent loop of errored message
-                self.log.debug(f"_on_open: failed to send pending reply: {msg['seq']}")
+                self.log.debug(f"_on_open: failed to send pending reply: {log_msg}")
                 break
             msg = fwglobals.g.db.list_pop('agent/pending_replies')
 
