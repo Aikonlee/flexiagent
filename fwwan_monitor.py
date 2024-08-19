@@ -61,8 +61,7 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
     def _get_tunnel_id(self):
         tunnels = fwglobals.g.router_cfg.get_tunnels(loopback_ip=self.via)
         if not tunnels:
-            self.log.error(f"cannot find tunnel number for {str(self)}")
-            raise Exception('Failed to monitor route')
+            return
         return tunnels[0].get('tunnel-id')
 
     def set_monitoring_config(self, servers, probe_timeout, probe_count, threshold):
@@ -450,6 +449,9 @@ class FwWanMonitor(FwObject):
             threshold   = conf.get('threshold', fwglobals.g.cfg.WAN_MONITORING_THRESHOLD)
 
             monitor_route = FwWanMonitorRoute(route, servers, timeout, probe_count, threshold)
+            if not monitor_route.dev_id and not monitor_route.tunnel_id:
+                self.log.debug(f"_get_routes(): Skipping route due to unknown dev_id/tunnel_id. {monitor_route}")
+                continue
 
             # Filter out routes on interfaces where flexiManage disabled monitoring.
             # Note the 'monitorInternet' flag might not exist (in case of device
