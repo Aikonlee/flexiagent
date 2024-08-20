@@ -24,6 +24,7 @@ import copy
 import fwutils
 import fwglobals
 from fwobject import FwObject
+import fw_acl_command_helpers
 
 class FwFirewall(FwObject):
     """
@@ -457,3 +458,45 @@ def get_app_sw_if_index_list (app_id=None, type='lan'):
                 fwglobals.g.log.error('Failed to get sw_if_index from vpp_if_name : %s(app_id: %s)'\
                                       % (vpp_if_names, app_identifier))
     return sw_if_index_list, app_id_list
+
+def setup_firewall_iptables_rules (is_add, dev_id):
+    """
+    Setup / Clear iptables rules on the given device identifier. This API is the entry
+    call for firewall post creation or deletion of dynamic loopback interfaces.
+
+    :param is_add: Flag to indicate setup or delete config
+    :type is_add: Boolean
+    :param dev_id: Unique identifier of the device
+    :type dev_id: String
+    """
+
+    firewall_policy_params = fwglobals.g.router_api.cfg_db.get_firewall_policy()
+    outbound_rules = firewall_policy_params.get('outbound')
+
+    for rule_index, rule in enumerate(outbound_rules['rules']):
+
+        classification = rule.get('classification')
+        if classification:
+            destination = classification.get('destination')
+            source = classification.get('source')
+        else:
+            destination = None
+            source = None
+
+        action = rule['action']
+        permit = action['permit']
+        # interfaces ['Array of LAN device ids] received from flexiManage
+        dev_ids = action.get('interfaces', [])
+
+        if dev_id in dev_ids:
+            try:
+                if_address = fwutils.get_interface_address(dev_id=dev_id)
+            except:
+                if_address = None
+
+            if if_address:
+                fw_acl_command_helpers.exec_iptables_rules(is_add, if_address, source, destination, permit)
+            else:
+                fwglobals.log.error(f'Outbound firewall: Cannot get ip address for interface {dev_id}')
+
+    return
