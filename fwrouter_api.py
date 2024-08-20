@@ -1956,6 +1956,14 @@ class FWROUTER_API(FwCfgRequestHandler):
                         revert_params={ 'is_add': add, 'dev_id': dev_id, 'if_type': if_type,
                                     'sw_if_index': sw_if_index } if add else None
                     )
+                # Attach Firewall iptables rules
+                if fwutils.is_loopback_interface(dev_id=dev_id):
+                    handler.exec(
+                        func=fwfirewall.setup_firewall_iptables_rules,
+                        params={ 'is_add': add, 'dev_id': dev_id},
+                        revert_func=fwfirewall.setup_firewall_iptables_rules if add else None,
+                        revert_params={ 'is_add': add, 'dev_id': dev_id} if add else None
+                    )
                 # Attach Firewall NAT
                 if if_type == 'wan':
                     if not dev_id:
@@ -1996,7 +2004,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         :param type:        "wan"/"lan"
         :param sw_if_index: vpp sw_if_index of the interface
         """
-        self.apply_features_on_interface(False, type, vpp_if_name=None, sw_if_index=sw_if_index)
+        self.apply_features_on_interface(False, type, vpp_if_name=None, sw_if_index=sw_if_index, dev_id=params.get("dev_id"))
         self._update_cache_sw_if_index(sw_if_index, type, add=False, params=params)
 
     def _on_add_tunnel_after(self, sw_if_index, params):

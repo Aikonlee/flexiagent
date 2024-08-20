@@ -285,6 +285,55 @@ def build_acl_user_attributes (user_value, service_class=0, importance=0):
 
 protocol_map = {0 : 'any', 1 : 'icmp', 6 : 'tcp', 17 : 'udp'}
 
+def build_iptables_rule_cmd(iptable, proto_id, dst_ip, dport_first, dport_last,
+                            src_ip, sport_first, sport_last, is_permit):
+
+    """
+    Build a command to create iptables rule according to configured policy.
+
+    :param iptable: iptable name, like INPUT, OUTPUT, etc
+    :param proto_id: protocol id from protocol_map dictionary
+    :param dst_ip: destination prefix
+    :param dstport_or_icmpcode_first: beginning of destination port or ICMP4/6 code range
+    :param dstport_or_icmpcode_last: end of destination port or ICMP4/6 code range
+    :param src_prefix: source prefix
+    :param srcport_or_icmptype_first: beginning of source port or ICMP4/6 type range
+    :param srcport_or_icmptype_last: end of source port or ICMP4/6 type range
+    :param is_permit - deny (0), permit (1)
+    :return: Dict representing the commands.
+    """
+
+    proto = f"-p {protocol_map[proto_id]}" if proto_id != 0 else ""
+
+    dst = f"-d {dst_ip}" if dst_ip and dst_ip != '0.0.0.0/0' else ""
+
+    dport = f"--dport {dport_first}:{dport_last}" if dport_first > 0 or dport_last < 0xffff else ""
+
+    src = f"-s {src_ip}" if src_ip and src_ip != '0.0.0.0/0' else ""
+
+    sport = f"--sport {sport_first}:{sport_last}" if sport_first > 0 or sport_last < 0xffff else ""
+
+    action = "-j ACCEPT" if is_permit else "-j DROP"
+
+    linux_cmd = f'sudo iptables -A {iptable} {proto} {dst} {dport} {src} {sport} {action}'
+    linux_check_cmd = f'sudo iptables -C {iptable} {proto} {dst} {dport} {src} {sport} {action}'
+    linux_revert_cmd = f'sudo iptables -D {iptable} {proto} {dst} {dport} {src} {sport} {action} &> /dev/null'
+
+    cmd = {}
+    cmd['cmd'] = {}
+    cmd['cmd']['func']    = "exec"
+    cmd['cmd']['module']  = "fwutils"
+    cmd['cmd']['descr']   = f"set firewall rules to iptables"
+    cmd['cmd']['params']  = {'cmd': f'{linux_check_cmd} || {linux_cmd}'}
+    cmd['revert'] = {}
+    cmd['revert']['func']    = "exec"
+    cmd['revert']['module']  = "fwutils"
+    cmd['revert']['descr']   = f"remove firewall rules from iptables"
+    cmd['revert']['params']  = {'cmd': linux_revert_cmd}
+
+    return cmd
+
+
 def generate_iptables_rules(if_address, acl_rules):
     """ Function that encapsulates call to generation of iptables command and its params
 
@@ -298,72 +347,28 @@ def generate_iptables_rules(if_address, acl_rules):
 
     for acl_rule in acl_rules:
 
-        proto = f"-p {protocol_map[acl_rule['proto']]}" if acl_rule['proto'] != 0 else ""
+        cmd = build_iptables_rule_cmd(  iptable = "INPUT",
+                                        proto_id = acl_rule.get('proto', 0),
+                                        dst_ip = if_address,
+                                        dport_first = acl_rule.get('dstport_or_icmpcode_first', 0),
+                                        dport_last = acl_rule.get('dstport_or_icmpcode_last', 0xffff),
+                                        src_ip = acl_rule.get('src_prefix', '0.0.0.0/0'),
+                                        sport_first = acl_rule.get('srcport_or_icmptype_first', 0),
+                                        sport_last = acl_rule.get('srcport_or_icmptype_last', 0xffff),
+                                        is_permit = acl_rule.get('is_permit', 0))
 
-        dst = f"-d {if_address}"
-
-        if acl_rule['dstport_or_icmpcode_first'] > 0 or acl_rule['dstport_or_icmpcode_last'] < 0xffff:
-            dport = f"--dport {acl_rule['dstport_or_icmpcode_first']}:{acl_rule['dstport_or_icmpcode_last']}"
-        else:
-            dport = ""
-
-        src = f"-s {acl_rule['src_prefix']}" if acl_rule['src_prefix'] != '0.0.0.0/0' else ""
-
-        if acl_rule['srcport_or_icmptype_first'] > 0 or acl_rule['srcport_or_icmptype_last'] < 0xffff:
-            sport = f"--sport {acl_rule['srcport_or_icmptype_first']}:{acl_rule['srcport_or_icmptype_last']}"
-        else:
-            sport = ""
-
-        action = "-j ACCEPT" if acl_rule['is_permit'] else "-j DROP"
-
-        linux_cmd        = f'sudo iptables -A INPUT {proto} {dst} {dport} {src} {sport} {action}'
-        linux_revert_cmd = f'sudo iptables -D INPUT {proto} {dst} {dport} {src} {sport} {action} &> /dev/null'
-
-        cmd = {}
-        cmd['cmd'] = {}
-        cmd['cmd']['func']    = "exec"
-        cmd['cmd']['module']  = "fwutils"
-        cmd['cmd']['descr']   = f"set firewall rules to iptables"
-        cmd['cmd']['params']  = {'cmd': linux_cmd}
-        cmd['revert'] = {}
-        cmd['revert']['func']    = "exec"
-        cmd['revert']['module']  = "fwutils"
-        cmd['revert']['descr']   = f"remove firewall rules from iptables"
-        cmd['revert']['params']  = {'cmd': linux_revert_cmd}
         cmd_list.append(cmd)
 
-        proto = f"-p {protocol_map[acl_rule['proto']]}" if acl_rule['proto'] != 0 else ""
+        cmd = build_iptables_rule_cmd(  iptable = "OUTPUT",
+                                        proto_id = acl_rule.get('proto', 0),
+                                        dst_ip = acl_rule.get('src_prefix', '0.0.0.0/0'),
+                                        dport_first = acl_rule.get('srcport_or_icmptype_first', 0),
+                                        dport_last = acl_rule.get('srcport_or_icmptype_last', 0xffff),
+                                        src_ip = if_address,
+                                        sport_first = acl_rule.get('dstport_or_icmpcode_first', 0),
+                                        sport_last = acl_rule.get('dstport_or_icmpcode_last', 0xffff),
+                                        is_permit = acl_rule.get('is_permit', 0))
 
-        src = f"-s {if_address}"
-
-        if acl_rule['dstport_or_icmpcode_first'] > 0 or acl_rule['dstport_or_icmpcode_last'] < 0xffff:
-            sport = f"--sport {acl_rule['dstport_or_icmpcode_first']}:{acl_rule['dstport_or_icmpcode_last']}"
-        else:
-            sport = ""
-
-        dst = f"-d {acl_rule['src_prefix']}" if acl_rule['src_prefix'] != '0.0.0.0/0' else ""
-
-        if acl_rule['srcport_or_icmptype_first'] > 0 or acl_rule['srcport_or_icmptype_last'] < 0xffff:
-            dport = f"--dport {acl_rule['srcport_or_icmptype_first']}:{acl_rule['srcport_or_icmptype_last']}"
-        else:
-            dport = ""
-
-        action = "-j ACCEPT" if acl_rule['is_permit'] else "-j DROP"
-
-        linux_cmd        = f'sudo iptables -A OUTPUT {proto} {dst} {dport} {src} {sport} {action}'
-        linux_revert_cmd = f'sudo iptables -D OUTPUT {proto} {dst} {dport} {src} {sport} {action} &> /dev/null'
-
-        cmd = {}
-        cmd['cmd'] = {}
-        cmd['cmd']['func']    = "exec"
-        cmd['cmd']['module']  = "fwutils"
-        cmd['cmd']['descr']   = f"set firewall rules to iptables"
-        cmd['cmd']['params']  = {'cmd': linux_cmd}
-        cmd['revert'] = {}
-        cmd['revert']['func']    = "exec"
-        cmd['revert']['module']  = "fwutils"
-        cmd['revert']['descr']   = f"remove firewall rules from iptables"
-        cmd['revert']['params']  = {'cmd': linux_revert_cmd}
         cmd_list.append(cmd)
 
     return cmd_list
@@ -380,7 +385,7 @@ def add_iptables_rule(if_address, source, destination, permit):
              traffic tags based match does not have a valid match in the app/traffic ID DB
     """
 
-    cmd = []
+    cmd_list = []
 
     acl_rules, tags_based = generate_acl_params\
                             (source, destination, permit, False, None)
@@ -396,6 +401,34 @@ def add_iptables_rule(if_address, source, destination, permit):
         else:
             raise Exception ('Generated iptables rule is empty')
 
-    cmd = generate_iptables_rules(if_address, acl_rules)
+    cmd_list = generate_iptables_rules(if_address, acl_rules)
 
-    return cmd
+    return cmd_list
+
+def exec_iptables_rules(is_add, if_address, source, destination, permit):
+    """ Function that encapsulates call to execute of iptables command and its params
+
+    :param is_add: Flag to indicate setup or delete config
+    :param if_address: ipaddress of interface
+    :param source: json/dict message representing the source
+    :param destination: json/dict message representing the destination
+    :param permit: json/dict message representing the action
+    :return: None
+    """
+
+    cmd_list = add_iptables_rule(if_address, source, destination, permit)
+
+    for cmd in cmd_list:
+        if is_add:
+            linux_cmd = cmd.get('cmd', {}).get('params', {}).get('cmd')
+            if linux_cmd:
+                (ok, output) = fwutils.exec(linux_cmd)
+                if not ok:
+                    fwglobals.log.warning(f'Failed to apply iptables rule {linux_cmd}: {output}')
+        else:
+            linux_revert_cmd = cmd.get('revert', {}).get('params', {}).get('cmd')
+            if linux_revert_cmd:
+                (ok, output) = fwutils.exec(linux_revert_cmd)
+                if not ok:
+                    fwglobals.log.warning(f'Failed to apply iptables rule {linux_revert_cmd}: {output}')
+    return
