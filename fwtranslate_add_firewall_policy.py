@@ -22,21 +22,12 @@ Translates firewall request to a set of commands
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 ################################################################################
 import copy
-import enum
 
 import fwglobals
 import fwutils
 import fw_acl_command_helpers
 import fw_nat_command_helpers
-import fwfirewall
-
-class InboundNatType(enum.Enum):
-    """
-    Enum to represent different Inbound NAT types
-    """
-    NAT_1TO1 = 1
-    PORT_FORWARD = 2
-    IDENTITY_MAPPING = 3
+from fwcfg_request_handler import FwCfgMultiOpsWithRevert
 
 DEFAULT_ALLOW_ID = 'fw_default_allow_id'
 
@@ -46,44 +37,612 @@ def get_firewall_map_acl_keys_command():
     """
     cmd = {}
     cmd['cmd'] = {}
-    cmd['cmd']['func']   = "map_acl_keys_to_index"
+    cmd['cmd']['func']   = "map_acl_keys_to_acl_id"
     cmd['cmd']['object'] = "fwglobals.g.firewall"
     cmd['cmd']['descr']  = "Map Firewall ACL keys to actual ACL Index"
+    cmd['cmd']['params'] = {
+        'cmd_cache': fwglobals.g.router_api.cmd_cache
+    }
     return cmd
 
-def get_setup_firewall_interface_command():
+
+def setup_wan_nat_rules (is_add, inbound_rules=None, dev_id=None, handler=None):
     """
-    Generate command to make ACL attachments to the interfaces
+    The function that sets up all the WAN NAT configurations as per the firewall policy
+
+    :param is_add: Flag to indicate add and remove
+    :type is_add: bool
+    :param inbound_rules: Inbound params section of the firewall message, defaults to None
+    :type inbound_rules: dict, optional
+    :param dev_id: Unique device identifier of the interface, defaults to None
+    :type dev_id: String, optional
+    """
+
+    def exec_vpp_nat_api (config):
+        """
+        Execute the given VPP NAT API with the given parameters
+
+        :param config: Configuration with the VPP API and its parameters
+        :type config: dict
+        :raises Exception: Raises exception if the VPP API call fails
+        """
+        rv = fwglobals.g.router_api.vpp_api.vpp.call (config['api'], **config['params'])
+        retval = getattr(rv, 'retval') if rv else None
+        if retval and retval != 0:
+            raise Exception (f'Executing VPP NAT API failed {rv} - {str(config)}')
+        fwglobals.log.debug(f'Executed VPP NAT API {rv} - {str(config)}')
+
+    def exec_nat_identity_rules (is_add, dev_id, destination, handler):
+        """
+        Setup VPP NAT Identity rule based on the given configuration parameters
+
+        :param is_add: Flag to indicate add and remove
+        :type is_add: bool
+        :param dev_id: Unique device identifier of the interface
+        :type dev_id: String
+        :param destination: Configuration in the 'destination' section of the identity nat rule
+        :type destination: dict
+        :param handler: Instance handling the multi-config execution and revert
+        :type handler: FwCfgMultiOpsWithRevert instance
+        :raises Exception: Raises exception on invalid input
+        """
+        port_from, port_to = fwutils.ports_str_to_range(destination['ports'])
+        sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id)
+        protocols = destination['protocols']
+        if not protocols:
+            protocols = ['tcp', 'udp']
+        for proto in protocols:
+            if (fwutils.proto_map[proto] != fwutils.proto_map['tcp'] and
+                    fwutils.proto_map[proto] != fwutils.proto_map['udp']):
+                raise Exception (f'Set identity NAT - Wrong protocol input {proto}')
+
+        for port in range(port_from, (port_to + 1)):
+            for proto in protocols:
+                config, revert_config = fw_nat_command_helpers.get_vpp_identity_nat_params \
+                    (is_add, sw_if_index, proto, port)
+                handler.exec(
+                    func = exec_vpp_nat_api,
+                    params = { 'config': config },
+                    revert_func = exec_vpp_nat_api if is_add else None,
+                    revert_params= { 'config' : revert_config }
+                )
+
+    def exec_port_mapping_rules (is_add, dev_id, destination, action, handler):
+        """
+        Setup VPP NAT port mapping rule based on the given configuration parameters
+
+        :param is_add: Flag to indicate add and remove
+        :type is_add: bool
+        :param dev_id: Unique device identifier of the interface
+        :type dev_id: String
+        :param destination: Configuration in the 'destination' section of the port mapping rule
+        :type destination: dict
+        :param action: Configuration in the 'action' section of the port mapping rule
+        :type action: dict
+        :param handler: Instance handling the multi-config execution and revert
+        :type handler: FwCfgMultiOpsWithRevert instance
+        """
+        sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id)
+        local_ip_address, _ = fwutils.ip_str_to_bytes(action['internalIP'])
+        local_port = action['internalPortStart']
+        port_from, port_to = fwutils.ports_str_to_range(destination['ports'])
+        port_iter = 0
+        protocols = destination.get('protocols', None)
+        if not protocols:
+            protocols = ['tcp', 'udp']
+        for proto in protocols:
+            if (fwutils.proto_map[proto] != fwutils.proto_map['tcp'] and
+                    fwutils.proto_map[proto] != fwutils.proto_map['udp']):
+                raise Exception ('Set Port Mapping NAT - Wrong protocol input' % (proto))
+
+        for port in range(port_from, (port_to + 1)):
+            for proto in protocols:
+                config, revert_config = fw_nat_command_helpers.get_vpp_port_mapping_nat_params \
+                    (is_add, sw_if_index, proto, port, local_ip_address, local_port + port_iter)
+                handler.exec(
+                    func = exec_vpp_nat_api,
+                    params = { 'config': config },
+                    revert_func = exec_vpp_nat_api if is_add else None,
+                    revert_params={'config' : revert_config }
+                )
+            port_iter += 1
+
+    def exec_1to1_nat_rules (is_add, dev_id, action, handler):
+        """
+        Setup VPP 1to1 NAT rule based on the given configuration parameters
+
+        :param is_add: Flag to indicate add and remove
+        :type is_add: bool
+        :param dev_id: Unique device identifier of the interface
+        :type dev_id: String
+        :param action: Configuration in the 'action' section of the 1to1 NAT rule
+        :type action: dict
+        :param handler: Instance handling the multi-config execution and revert
+        :type handler: FwCfgMultiOpsWithRevert instance
+        """
+        sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id)
+        local_ip_address, _ = fwutils.ip_str_to_bytes(action['internalIP'])
+        config, revert_config = fw_nat_command_helpers.get_vpp_1to1_nat_params \
+            (is_add, sw_if_index, local_ip_address)
+        handler.exec(
+            func = exec_vpp_nat_api,
+            params = { 'config': config },
+            revert_func = exec_vpp_nat_api if is_add else None,
+            revert_params={'config' : revert_config }
+        )
+
+    def process_inbound_nat_rules(is_add, rules, handler, match_dev_id=None):
+        """
+        Iterate over all the inbound NAT rules and set them up in VPP
+
+        :param is_add: Flag to indicate add and remove
+        :type is_add: bool
+        :param rules: Rules contained in the inbound section of the firewall message
+        :type rules: dict
+        :param handler: Instance handling the multi-config execution and revert
+        :type handler: FwCfgMultiOpsWithRevert instance
+        :param match_dev_id: Unique device identifier of the interface, defaults to None
+        :type match_dev_id: String, optional
+        :raises Exception: Raises exception on invalid input
+        """
+        for rule_name, rules in inbound_rules.items():
+
+            for rule in rules['rules']:
+                classification = rule.get('classification')
+                destination = classification.get('destination')
+                action = rule.get('action')
+                interface = destination.get('interface')
+                dev_ids = [interface] if interface else []
+                if dev_ids:
+                    for dev_id in dev_ids:
+                        if match_dev_id and match_dev_id != dev_id:
+                            continue
+                        if rule_name == "edgeAccess":
+                            exec_nat_identity_rules (is_add, dev_id, destination, handler)
+                        elif rule_name == "portForward":
+                            exec_port_mapping_rules (is_add, dev_id, destination, action, handler)
+                        elif rule_name == "nat1to1":
+                            exec_1to1_nat_rules (is_add, dev_id, action, handler)
+                else:
+                    if rule_name != "edgeAccess":
+                        raise Exception ('Invalid - Global rule allowed only for EdgeAccess rule')
+                    if match_dev_id:
+                        exec_nat_identity_rules (is_add, match_dev_id, destination, handler)
+                    else:
+                        interfaces = fwglobals.g.router_cfg.get_interfaces(type='wan')
+                        for interface in interfaces:
+                            dev_id = interface['dev_id']
+                            exec_nat_identity_rules (is_add, dev_id, destination, handler)
+
+    if not inbound_rules:
+        firewall_params = fwglobals.g.router_cfg.get_firewall_policy()
+        inbound_rules = firewall_params.get('inbound')
+        if not inbound_rules:
+            return
+    if not handler:
+        with FwCfgMultiOpsWithRevert() as handler:
+            try:
+                process_inbound_nat_rules (is_add, inbound_rules, handler, dev_id)
+            except Exception as e:
+                fwglobals.g.log.error(f"setup_wan_nat_rules({is_add}): failed. {str(e)}")
+                handler.revert(e)
+                raise
+    else:
+        process_inbound_nat_rules (is_add, inbound_rules, handler, dev_id)
+
+def get_setup_wan_nat_command(inbound_rules):
+    """
+    Generates the command to set up WAN NAT configurations
+
+    :param inbound_rules: Configuration carries in the inbound section of the firewall message
+    :type inbound_rules: dict
+    :return: Command structure to execute the WAN NAT configuration
+    :rtype: dict
     """
     cmd = {}
     cmd['cmd'] = {}
-    cmd['cmd']['func']   = "setup_interface_acls"
-    cmd['cmd']['object'] = "fwglobals.g.firewall"
-    cmd['cmd']['descr']  = "Process attachments on dynamic interfaces"
+    cmd['cmd']['func']   = "setup_wan_nat_rules"
+    cmd['cmd']['module'] = "fwtranslate_add_firewall_policy"
+    cmd['cmd']['descr']  = "Setup WAN NAT rules"
+    cmd['cmd']['params'] = { 'is_add' : True, 'inbound_rules': inbound_rules, 'dev_id': None }
 
     cmd['revert'] = {}
-    cmd['revert']['func']   = "clear_interface_acls"
-    cmd['revert']['object'] = "fwglobals.g.firewall"
-    cmd['revert']['descr']  = "Process attachments on dynamic interfaces"
+    cmd['revert']['func']   = "setup_wan_nat_rules"
+    cmd['revert']['module'] = "fwtranslate_add_firewall_policy"
+    cmd['revert']['descr']  = "Revert WAN NAT rules"
+    cmd['revert']['params'] = { 'is_add' : False, 'inbound_rules': inbound_rules, 'dev_id': None }
     return cmd
 
-def get_setup_global_identity_nat_command():
+def setup_lan_acl_attachments_cmd(attachments, global_ingress_keys, global_egress_keys):
     """
-    Generate command to setup global Identity NAT rules on the interfaces
+    Generate the command to setup LAN ACL attachments
+
+    :return: Command structure to execute the Interface ACL attachment
+    :rtype: dict
     """
     cmd = {}
     cmd['cmd'] = {}
-    cmd['cmd']['func']   = "process_wan_global_identity_nat"
-    cmd['cmd']['object'] = "fwglobals.g.firewall"
-    cmd['cmd']['descr']  = "Setup global Identity NAT rules"
-    cmd['cmd']['params'] = { 'is_add' : True }
+    cmd['cmd']['func']   = "setup_lan_acl_attachments"
+    cmd['cmd']['module'] = "fwtranslate_add_firewall_policy"
+    cmd['cmd']['descr']  = "Setup LAN ACL rules"
+    cmd['cmd']['params'] = {
+        'attachments'         : attachments,
+        'global_ingress_keys' : global_ingress_keys,
+        'global_egress_keys'  : global_egress_keys
+    }
 
     cmd['revert'] = {}
-    cmd['revert']['func']   = "process_wan_global_identity_nat"
-    cmd['revert']['object'] = "fwglobals.g.firewall"
-    cmd['revert']['descr']  = "Remove global Identity NAT rules"
-    cmd['revert']['params'] = { 'is_add' : False }
+    cmd['revert']['func']   = "clear_acl_attachments"
+    cmd['revert']['module'] = "fwtranslate_add_firewall_policy"
+    cmd['revert']['descr']  = "Revert LAN ACL rules"
     return cmd
+
+def setup_wan_acl_attachments_cmd(attachments, global_ingress_keys):
+    """
+    Generate the command to setup WAN ACL attachments
+
+    :return: Command structure to execute the Interface ACL attachment
+    :rtype: dict
+    """
+    cmd = {}
+    cmd['cmd'] = {}
+    cmd['cmd']['func']   = "setup_wan_acl_attachments"
+    cmd['cmd']['module'] = "fwtranslate_add_firewall_policy"
+    cmd['cmd']['descr']  = "Setup WAN ACL rules"
+    cmd['cmd']['params'] = {
+        'attachments'         : attachments,
+        'global_ingress_keys' : global_ingress_keys,
+    }
+
+    cmd['revert'] = {}
+    cmd['revert']['func']   = "clear_acl_attachments"
+    cmd['revert']['module'] = "fwtranslate_add_firewall_policy"
+    cmd['revert']['descr']  = "Revert WAN ACL rules"
+    return cmd
+
+def exec_vpp_acl_attach_api(config):
+    """
+    Execute VPP API to attach ACLs to an interface
+
+    :param config: API configuration parameters
+    :type config: dict
+    :raises Exception: Raises exception if VPP API command execution fails
+    """
+    rv = fwglobals.g.router_api.vpp_api.vpp.call (config['api'], **config['params'])
+    retval = getattr(rv, 'retval') if rv else None
+    if retval and retval != 0:
+        raise Exception (f'Executing VPP ACL Attach API failed {rv}, {config}')
+    fwglobals.log.debug(f'Executed VPP ACL Attach API failed {rv}, {config}')
+
+def vpp_attach_acls (sw_if_index, ingress_keys, egress_keys, handler):
+    """
+    Builds VPP's ACL attachment command and executes the attachment.
+    It uses the firewall object context to map the ACL keys to VPP-ACL ID.
+
+    :param sw_if_index: VPP identifier of the interface
+    :type sw_if_index: Integer
+    :param ingress_keys: Array of ACL keys to be attached at the interface ingress
+    :type ingress_keys: Array
+    :param egress_keys: Array of ACL keys to be attached at the interface egress
+    :type egress_keys: Array
+    :param handler: Instance handling the multi-config execution and revert
+    :type handler: FwCfgMultiOpsWithRevert instance
+    """
+    ingress_acls = []
+    egress_acls = []
+    if ingress_keys:
+        for acl_key in ingress_keys:
+            ingress_acls.append(fwglobals.g.firewall.get_acl_id(acl_key))
+    if egress_keys:
+        for acl_key in egress_keys:
+            egress_acls.append(fwglobals.g.firewall.get_acl_id(acl_key))
+
+    config, revert_config = fw_acl_command_helpers.get_vpp_acl_attach_params \
+        (sw_if_index, ingress_acls, egress_acls)
+    handler.exec(
+        func = exec_vpp_acl_attach_api,
+        params = { 'config': config },
+        revert_func = exec_vpp_acl_attach_api,
+        revert_params= { 'config' : revert_config }
+    )
+
+def get_app_sw_if_index_list (app_id=None, type='lan'):
+    """
+    Return the list of sw_if_index associated with the given application identifier and
+    interface type
+
+    :param type: Application name to be matched
+    :type type: String, optional
+    :param type: Value indicating the type of interface
+    :type type: String, optional
+    :return: List of sw_if_index and application identifier matching the given interface type
+    :rtype: List, List
+    """
+    sw_if_index_list = []
+    app_id_list = []
+    app_interfaces = fwglobals.g.applications_api.get_interfaces\
+        (type=type, vpp_interfaces=True, linux_interfaces=False)
+    for app_identifier, vpp_if_names in app_interfaces.items():
+        if app_id and (app_id != f'app_{app_identifier}'):
+            continue
+        for vpp_if_name in vpp_if_names:
+            sw_if_index = fwutils.vpp_if_name_to_sw_if_index (vpp_if_name)
+            if sw_if_index is not None:
+                sw_if_index_list.append(sw_if_index)
+                app_id_list.append(f'app_{app_identifier}')
+            else:
+                fwglobals.g.log.error('Failed to get sw_if_index from vpp_if_name : %s(app_id: %s)'\
+                                      % (vpp_if_names, app_identifier))
+    return sw_if_index_list, app_id_list
+
+def setup_lan_acl_attachments(attachments, global_ingress_keys, global_egress_keys):
+    """
+    Setup ACL attachment to the LAN interfaces
+
+    :param attachments: Interfaces and their ACL attachment values
+    :type attachments: dict
+    :param global_ingress_keys: Array of Global (All LAN interface) ACL keys to be\
+        attached at the interface ingress
+    :type global_ingress_keys: Array
+    :param global_egress_keys: Array of Global (All LAN interface) ACL keys to be\
+        attached at the interface egress
+    :type global_egress_keys: Array
+    """
+    with FwCfgMultiOpsWithRevert() as handler:
+        try:
+            # Process interface specific rules
+            for dev_id, value in attachments.items():
+                # Add last default ACL as allow ALL
+                value['ingress'].append(DEFAULT_ALLOW_ID)
+                value['egress'].append(DEFAULT_ALLOW_ID)
+
+                # handle application interfaces
+                if dev_id.startswith('app_'):
+                    sw_if_index_list, _ = get_app_sw_if_index_list(dev_id)
+                    for _, sw_if_index in enumerate(sw_if_index_list):
+                        vpp_attach_acls (sw_if_index, value['ingress'], value['egress'], handler)
+                        fwglobals.g.firewall.add_to_acl_interfaces(sw_if_index)
+                else:
+                    sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id)
+                    vpp_attach_acls (sw_if_index, value['ingress'], value['egress'], handler)
+                    fwglobals.g.firewall.add_to_acl_interfaces(sw_if_index)
+            if not global_ingress_keys and not global_egress_keys:
+                return
+            if global_ingress_keys:
+                global_ingress_keys.append(DEFAULT_ALLOW_ID)
+            if global_egress_keys:
+                global_egress_keys.append(DEFAULT_ALLOW_ID)
+
+            # Prepare list of all LAN interfaces
+            lan_dev_id_list = []
+            lan_interfaces = fwglobals.g.router_cfg.get_interfaces(type='lan')
+            for dev in lan_interfaces:
+                dev_id = dev['dev_id']
+                lan_dev_id_list.append (dev_id)
+            _, app_dev_id_list = get_app_sw_if_index_list ()
+            lan_dev_id_list.extend (app_dev_id_list)
+
+            # Process global rules
+            for dev_id in lan_dev_id_list:
+                if not dev_id in attachments.keys():
+                    if dev_id.startswith('app_'):
+                        sw_if_index_list, _ = get_app_sw_if_index_list(dev_id)
+                        for _, sw_if_index in enumerate(sw_if_index_list):
+                            vpp_attach_acls (sw_if_index,  global_ingress_keys, global_egress_keys, handler)
+                            fwglobals.g.firewall.add_to_acl_interfaces(sw_if_index)
+                    else:
+                        sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id)
+                        vpp_attach_acls (sw_if_index,  global_ingress_keys, global_egress_keys, handler)
+                        fwglobals.g.firewall.add_to_acl_interfaces(sw_if_index)
+        except Exception as e:
+            fwglobals.g.log.error(f"LAN ACL attachments failed. {str(e)}")
+            handler.revert(e)
+            raise
+
+def setup_wan_acl_attachments(attachments, global_ingress_keys):
+    """
+    Setup ACL attachment to the WAN interfaces
+
+    :param attachments: Interfaces and their ACL attachment values
+    :type attachments: dict
+    :param global_ingress_keys: Array of Global (All WAN interface) ACL keys to be\
+        attached at the interface ingress
+    :type global_ingress_keys: Array
+    """
+    with FwCfgMultiOpsWithRevert() as handler:
+        try:
+            # Process interface specific rules
+            for dev_id, value in attachments.items():
+                if value['ingress']:
+                    # Add last default ACL as allow ALL
+                    value['ingress'].append(DEFAULT_ALLOW_ID)
+                    sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id)
+                    vpp_attach_acls (sw_if_index, value['ingress'], None, handler)
+                    fwglobals.g.firewall.add_to_acl_interfaces(sw_if_index)
+
+            # Process global rules
+            if global_ingress_keys:
+                global_ingress_keys.append(DEFAULT_ALLOW_ID)
+                interfaces = fwglobals.g.router_cfg.get_interfaces(type='wan')
+                for interface in interfaces:
+                    dev_id = interface['dev_id']
+                    if not dev_id in attachments.keys():
+                        sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id)
+                        vpp_attach_acls (sw_if_index, global_ingress_keys, None, handler)
+                        fwglobals.g.firewall.add_to_acl_interfaces(sw_if_index)
+
+        except Exception as e:
+            fwglobals.g.log.error(f"WAN ACL attachments failed. {str(e)}")
+            handler.revert(e)
+            raise
+
+def clear_acl_attachments(sw_if_index=None):
+    """
+    Clear ACL attachments on the given interface or all firewall interfaces
+
+    :param sw_if_index: VPP identifier of the interface, defaults to None
+    :type sw_if_index: Integer, optional
+    """
+    with FwCfgMultiOpsWithRevert() as handler:
+        try:
+            if sw_if_index is None:
+                for sw_if_index in fwglobals.g.firewall.get_acl_interfaces():
+                    vpp_attach_acls (sw_if_index, None, None, handler)
+                    fwglobals.g.firewall.remove_from_acl_interfaces(sw_if_index)
+            else:
+                if fwglobals.g.firewall.is_acl_interface (sw_if_index):
+                    vpp_attach_acls (sw_if_index, None, None, handler)
+                    fwglobals.g.firewall.remove_from_acl_interfaces(sw_if_index)
+        except Exception as e:
+            fwglobals.g.log.error(f"Detaching ACLs on interface failed. {str(e)}")
+            handler.revert(e)
+            raise
+
+def setup_interface_acl_rules(is_add, match_dev_id, sw_if_index, if_type, handler):
+    """
+    Attach / Detach Firewall ACLs on the given interface. The function parses the
+    rules and finds the ACLs that correspond to this given interface and then makes
+    the call to attach/detach the ACLs on that interface.
+
+    :param is_add: Flag to indicate attach or detach
+    :type is_add: bool
+    :param match_dev_id: Unique identifier that represents an interface
+    :type match_dev_id: String
+    :param sw_if_index: VPP identifier of the interface
+    :type sw_if_index: Integer
+    :param if_type: Type of interface i.e. wan or lan
+    :type if_type: String
+    :param handler: Instance handling the multi-config execution and revert
+    :type handler: FwCfgMultiOpsWithRevert instance
+    """
+    ingress_ids = []
+    egress_ids = []
+    if is_add:
+        firewall_params = fwglobals.g.router_cfg.get_firewall_policy()
+        if if_type == 'wan':
+            inbound_rules = firewall_params.get('inbound')
+            if not inbound_rules:
+                return
+            # Handle inbound rules
+            wan_interfaces = fwglobals.g.router_cfg.get_interfaces(type=if_type)
+            wan_dev_id_list = []
+            for dev in wan_interfaces:
+                dev_id = dev['dev_id']
+                wan_dev_id_list.append (dev_id)
+            if not match_dev_id in wan_dev_id_list:
+                wan_dev_id_list.append(match_dev_id)
+
+            for rule_name, rules in inbound_rules.items():
+                for rule_index, rule in enumerate(rules['rules']):
+                    classification = rule.get('classification')
+                    source = classification.get('source')
+                    if not source:
+                        continue
+                    destination = classification.get('destination')
+                    interface = destination.get('interface')
+                    interfaces = [interface]\
+                        if interface else destination.get('interfaces', wan_dev_id_list)
+                    ingress_id = 'fw_wan_ingress__type_%s_rule_%d' % (rule_name, rule_index)
+                    for dev_id in interfaces:
+                        if dev_id == match_dev_id:
+                            ingress_ids.append(ingress_id)
+            if ingress_ids:
+                ingress_ids.append(DEFAULT_ALLOW_ID)
+        else:
+            outbound_rules = firewall_params.get('outbound')
+            if not outbound_rules:
+                return
+            # Handle outbound rules
+            lan_dev_id_list = []
+            lan_interfaces = fwglobals.g.router_cfg.get_interfaces(type=if_type)
+            for dev in lan_interfaces:
+                dev_id = dev['dev_id']
+                lan_dev_id_list.append (dev_id)
+            _, app_dev_id_list = get_app_sw_if_index_list ()
+            lan_dev_id_list.extend (app_dev_id_list)
+            if not match_dev_id in lan_dev_id_list:
+                lan_dev_id_list.append(match_dev_id)
+
+            for rule_index, rule in enumerate(outbound_rules['rules']):
+                action = rule.get('action')
+                interfaces = action.get('interfaces', lan_dev_id_list)
+                ingress_id = 'fw_lan_ingress_rule_%d' % rule_index
+                egress_id = 'fw_lan_egress_rule_%d' % rule_index
+                for dev_id in interfaces:
+                    if dev_id == match_dev_id:
+                        ingress_ids.append(ingress_id)
+                        egress_ids.append(egress_id)
+            if ingress_ids:
+                ingress_ids.append(DEFAULT_ALLOW_ID)
+            if egress_ids:
+                egress_ids.append(DEFAULT_ALLOW_ID)
+
+    vpp_attach_acls (sw_if_index, ingress_ids, egress_ids, handler)
+    if is_add:
+        fwglobals.g.firewall.add_to_acl_interfaces(sw_if_index)
+    else:
+        clear_acl_attachments(sw_if_index)
+
+
+def setup_firewall_rules (is_add, dev_id, vpp_if_name, sw_if_index, if_type, handler):
+    """
+    Entry function that is called from dynamic interface create/delete path.
+    It setups/Clears up ACLs and NAT on the interface.
+
+    :param is_add: Flag to indicate attach or detach
+    :type is_add: bool
+    :param dev_id: Unique identifier that represents an interface
+    :type dev_id: String
+    :param vpp_if_name: Name of the interface within VPP
+    :type vpp_if_name: String
+    :param sw_if_index: VPP identifier of the interface
+    :type sw_if_index: Integer
+    :param if_type: Type of interface i.e. wan or lan
+    :type if_type: String
+    :param handler: Instance handling the multi-config execution and revert
+    :type handler: FwCfgMultiOpsWithRevert instance
+    """
+    if not fwglobals.g.firewall.is_firewall_processed():
+        return
+    if not dev_id:
+        dev_id = fwutils.vpp_if_name_to_dev_id (vpp_if_name)
+    # Setup Firewall ACLs
+    if if_type == 'lan' or if_type == 'wan':
+        setup_interface_acl_rules (is_add, dev_id, sw_if_index, if_type, handler)
+    # Setup Firewall NAT
+    if if_type == 'wan':
+        setup_wan_nat_rules (is_add, None, dev_id, handler)
+
+def setup_firewall_context(is_add):
+    """
+    Set / Reset firewall state
+
+    :param is_add: Flag to indicate the processing of firewall message
+    :type is_add: bool
+    """
+    if is_add:
+        fwglobals.g.firewall.set_firewall_processed()
+    else:
+        fwglobals.g.firewall.reset()
+
+def setup_firewall_context_cmd():
+    """
+    Generates the command to mark the firewall message as processed
+    """
+    cmd = {}
+    cmd['cmd'] = {}
+    cmd['cmd']['func']   = "setup_firewall_context"
+    cmd['cmd']['module'] = "fwtranslate_add_firewall_policy"
+    cmd['cmd']['descr']  = "Mark firewall as processed"
+    cmd['cmd']['params'] = { 'is_add' : True}
+
+    cmd['revert'] = {}
+    cmd['revert']['func']   = "setup_firewall_context"
+    cmd['revert']['module'] = "fwtranslate_add_firewall_policy"
+    cmd['revert']['descr']  = "Unset firewall as processed"
+    cmd['revert']['params'] = { 'is_add' : False}
+    return cmd
+
 
 def add_firewall_policy(params):
     """
@@ -119,24 +678,13 @@ def add_firewall_policy(params):
     def process_inbound_rules(inbound_rules):
 
         cmd_list = []
-        intf_attachments = {}
+        attachments = {}
         global_ingress_ids = []
 
         for rule_name, rules in inbound_rules.items():
-            if rule_name == "nat1to1":
-                rule_type = InboundNatType.NAT_1TO1
-            elif rule_name == "portForward":
-                rule_type = InboundNatType.PORT_FORWARD
-            elif rule_name == "edgeAccess":
-                rule_type = InboundNatType.IDENTITY_MAPPING
-            else:
-                raise Exception("Invalid Inbound NAT type %d" % rule_name)
-
             for rule_index, rule in enumerate(rules['rules']):
-
                 ingress_id = None
                 classification = rule.get('classification')
-                action = rule.get('action')
                 destination = classification.get('destination')
                 source = classification.get('source')
                 interface = destination.get('interface')
@@ -144,58 +692,34 @@ def add_firewall_policy(params):
 
                 if source:
                     ingress_id = 'fw_wan_ingress__type_%s_rule_%d' % (
-                        rule_type, rule_index)
+                        rule_name, rule_index)
                     dest_rule_params = convert_dest_to_acl_rule_params(destination)
                     cmd_list.append(fw_acl_command_helpers.add_acl_rule(
                         ingress_id, source, dest_rule_params, True, True, True))
+                    fwglobals.g.firewall.add_acl_key (ingress_id)
 
                 if dev_ids:
                     for dev_id in dev_ids:
-                        if rule_type == InboundNatType.IDENTITY_MAPPING:
-                            cmd_list.extend(fw_nat_command_helpers.get_nat_identity_config(
-                                dev_id, destination.get('protocols'), destination['ports']))
-
-                        elif rule_type == InboundNatType.NAT_1TO1:
-                            cmd_list.extend(fw_nat_command_helpers.get_nat_1to1_config(
-                                dev_id, action['internalIP']))
-
-                        elif rule_type == InboundNatType.PORT_FORWARD:
-                            cmd_list.extend(fw_nat_command_helpers.get_nat_port_forward_config(
-                                dev_id, destination.get('protocols'), destination['ports'],
-                                action['internalIP'], action['internalPortStart']))
-
                         if ingress_id:
-                            if intf_attachments.get(dev_id) is None:
-                                    intf_attachments[dev_id] = {}
-                                    intf_attachments[dev_id]['ingress'] =\
+                            if attachments.get(dev_id) is None:
+                                    attachments[dev_id] = {}
+                                    attachments[dev_id]['ingress'] =\
                                         copy.deepcopy(global_ingress_ids)
-                            intf_attachments[dev_id]['ingress'].append(ingress_id)
+                            attachments[dev_id]['ingress'].append(ingress_id)
                 else:
-                    if rule_type == InboundNatType.IDENTITY_MAPPING:
-                        fwglobals.g.firewall.add_wan_global_identity_nat\
-                            (destination.get('protocols'), destination['ports'])
                     # Global rule
                     if ingress_id:
-                        for dev_id in intf_attachments.keys():
-                            intf_attachments[dev_id]['ingress'].append(ingress_id)
+                        for dev_id in attachments.keys():
+                            attachments[dev_id]['ingress'].append(ingress_id)
                         global_ingress_ids.append(ingress_id)
 
-        for dev_id, value in intf_attachments.items():
-            # Add last default ACL as allow ALL
-            value['ingress'].append(DEFAULT_ALLOW_ID)
-            fwglobals.g.firewall.set_interface_acls (dev_id, value['ingress'], None,
-                                                     fwutils.dev_id_to_vpp_sw_if_index(dev_id))
-
-        if global_ingress_ids:
-            global_ingress_ids.append(DEFAULT_ALLOW_ID)
-            fwglobals.g.firewall.set_wan_global_acls (global_ingress_ids, None)
-        return cmd_list
+        return cmd_list, attachments, global_ingress_ids
 
 
     def process_outbound_rules(outbound_rules):
 
         cmd_list = []
-        intf_attachments = {}
+        attachments = {}
         global_ingress_ids = []
         global_egress_ids = []
 
@@ -227,11 +751,12 @@ def add_firewall_policy(params):
 
             cmd1 = fw_acl_command_helpers.add_acl_rule(ingress_id, source, destination,
                     permit, True, False)
+            fwglobals.g.firewall.add_acl_key (ingress_id)
             if cmd1:
                 egress_id = 'fw_lan_egress_rule_%d' % rule_index
                 cmd2 = fw_acl_command_helpers.add_acl_rule(egress_id, source, destination,
                         permit, False, False)
-
+                fwglobals.g.firewall.add_acl_key (egress_id)
             if cmd1 and cmd2:
                 cmd_list.append(cmd1)
                 cmd_list.append(cmd2)
@@ -242,63 +767,21 @@ def add_firewall_policy(params):
 
             if dev_ids:
                 for dev_id in dev_ids:
-                    if intf_attachments.get(dev_id) is None:
-                        intf_attachments[dev_id] = {}
-                        intf_attachments[dev_id]['ingress'] = copy.deepcopy(global_ingress_ids)
-                        intf_attachments[dev_id]['egress'] = copy.deepcopy(global_egress_ids)
-                    intf_attachments[dev_id]['ingress'].append(ingress_id)
-                    intf_attachments[dev_id]['egress'].append(egress_id)
+                    if attachments.get(dev_id) is None:
+                        attachments[dev_id] = {}
+                        attachments[dev_id]['ingress'] = copy.deepcopy(global_ingress_ids)
+                        attachments[dev_id]['egress'] = copy.deepcopy(global_egress_ids)
+                    attachments[dev_id]['ingress'].append(ingress_id)
+                    attachments[dev_id]['egress'].append(egress_id)
             else:
                 # Global rule
-                for dev_id in intf_attachments.keys():
-                    intf_attachments[dev_id]['ingress'].append(ingress_id)
-                    intf_attachments[dev_id]['egress'].append(egress_id)
+                for dev_id in attachments.keys():
+                    attachments[dev_id]['ingress'].append(ingress_id)
+                    attachments[dev_id]['egress'].append(egress_id)
                 global_ingress_ids.append(ingress_id)
                 global_egress_ids.append(egress_id)
 
-        for dev_id in list(intf_attachments):
-            # Add last default ACL as allow ALL
-            intf_attachments[dev_id]['ingress'].append(DEFAULT_ALLOW_ID)
-            intf_attachments[dev_id]['egress'].append(DEFAULT_ALLOW_ID)
-            if not dev_id.startswith('app_'):
-                fwglobals.g.firewall.set_interface_acls\
-                    (dev_id, intf_attachments[dev_id]['ingress'],
-                     intf_attachments[dev_id]['egress'], fwutils.dev_id_to_vpp_sw_if_index(dev_id))
-            else:
-                #
-                # If the app-interface is yet to be configured, then the sw_if_index shall be None
-                # till it is configured and rules are stored in the context. In the dynamic
-                # interface path, when the app_interface comes up, the sw_if_index shall be set and
-                # firewall rules shall applied.
-                #
-                # In case if the app-interface is already configured then further down, the
-                # sw_if_index shall be updated in the following code section and the rules shall be
-                # applied as part of firewall processing
-                #
-                fwglobals.g.firewall.set_interface_acls\
-                    (dev_id, intf_attachments[dev_id]['ingress'],
-                     intf_attachments[dev_id]['egress'], None)
-
-                sw_if_index_list, app_id_list = fwfirewall.get_app_sw_if_index_list(dev_id)
-                for idx, sw_if_index in enumerate(sw_if_index_list):
-                    app_dev_id = fwfirewall.get_firewall_interface_key_for_app\
-                        (app_id_list[idx], sw_if_index)
-                    intf_attachments[app_dev_id] = {}
-                    intf_attachments[app_dev_id]['ingress'] =\
-                        copy.deepcopy(intf_attachments[dev_id]['ingress'])
-                    intf_attachments[app_dev_id]['egress'] =\
-                        copy.deepcopy(intf_attachments[dev_id]['egress'])
-                    fwglobals.g.firewall.set_interface_acls\
-                        (app_dev_id, intf_attachments[dev_id]['ingress'],
-                        intf_attachments[dev_id]['egress'], sw_if_index)
-
-        if global_ingress_ids:
-            global_ingress_ids.append(DEFAULT_ALLOW_ID)
-        if global_egress_ids:
-            global_egress_ids.append(DEFAULT_ALLOW_ID)
-        fwglobals.g.firewall.set_lan_global_acls (global_ingress_ids, global_egress_ids)
-
-        return cmd_list
+        return cmd_list, attachments, global_ingress_ids, global_egress_ids
 
     def process_iptables_rules(outbound_rules):
 
@@ -334,31 +817,43 @@ def add_firewall_policy(params):
 
         return cmd_list
 
-    # Reset Firewall contexts
-    fwglobals.g.firewall.reset()
 
     cmd_list = []
+
+    # Reset Firewall contexts
+    fwglobals.g.firewall.reset()
+    cmd_list.append(setup_firewall_context_cmd())
+
     # Add default Allow all ACLs
     # Traffic with no static/identity mapping shall get dropped by NAT lookup failure
     cmd_list.append(fw_acl_command_helpers.add_acl_rule(DEFAULT_ALLOW_ID,
                                                         None, None, True, True, False))
+    fwglobals.g.firewall.add_acl_key (DEFAULT_ALLOW_ID)
 
     outbound_rules = params.get('outbound')
     if outbound_rules:
-        cmd_list.extend(process_outbound_rules(outbound_rules))
+        outbound_cmd_list, lan_attachments, lan_global_ingress_keys,\
+            lan_global_egress_keys = process_outbound_rules(outbound_rules)
+        cmd_list.extend(outbound_cmd_list)
 
     inbound_rules = params.get('inbound')
     if inbound_rules:
-        cmd_list.extend(process_inbound_rules(inbound_rules))
+        inbound_cmd_list, wan_attachments, wan_global_ingress_keys =\
+              process_inbound_rules(inbound_rules)
+        cmd_list.extend(inbound_cmd_list)
 
     #Command to transform acl keys to acl index using the command cache
     cmd_list.append(get_firewall_map_acl_keys_command())
 
-    #Setup command to be executed for making ACL attachments
-    cmd_list.append(get_setup_firewall_interface_command())
+    if outbound_rules:
+        cmd_list.append(setup_lan_acl_attachments_cmd(lan_attachments,
+                                                      lan_global_ingress_keys,
+                                                      lan_global_egress_keys))
 
-    #Setup command to be executed for making global Identity NAT rules
-    cmd_list.append(get_setup_global_identity_nat_command())
+    if inbound_rules:
+        cmd_list.append(setup_wan_acl_attachments_cmd(wan_attachments,
+                                                      wan_global_ingress_keys))
+        cmd_list.append(get_setup_wan_nat_command(inbound_rules))
 
     #Setup command to be executed for making iptables rules for linux interfaces
     if outbound_rules:

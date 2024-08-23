@@ -329,3 +329,94 @@ def get_nat_identity_config(dev_id, protocols, ports):
             cmd_list.append(cmd)
 
     return cmd_list
+
+
+def get_vpp_identity_nat_params (is_add, sw_if_index, protocol, port):
+    """
+    Get the VPP API's configuration parameters for setting identity NAT
+
+    :param is_add: Flag to indicate add and remove
+    :type is_add: bool
+    :param sw_if_index: VPP identifier of the interface
+    :type sw_if_index: Integer
+    :param protocol: Variable indicating 'tcp' or 'udp'
+    :type protocol: String
+    :param port: Port address to be configured in the identity NAT
+    :type port: Integer
+    :return: Configuration parameter for setup and revert
+    :rtype: dict, dict
+    """
+    config = {
+        'api'    : 'nat44_add_del_identity_mapping',
+        'params' : {
+            'is_add'      : is_add,
+            'sw_if_index' : sw_if_index,
+            'protocol'    : fwutils.proto_map[protocol],
+            'port'        : port
+        }
+    }
+    revert_config = copy.deepcopy(config)
+    revert_config['params']['is_add'] = not is_add
+    return config, revert_config
+
+
+def get_vpp_port_mapping_nat_params (is_add, external_sw_if_index, protocol,
+                                     external_port, local_ip_address, local_port):
+    """
+    Get the VPP API's configuration parameters for setting Port Mapping NAT
+
+    :param is_add: Flag to indicate add and remove
+    :type is_add: bool
+    :param external_sw_if_index:  VPP identifier of the interface
+    :type external_sw_if_index: Integer
+    :param protocol: Variable indicating 'tcp' or 'udp'
+    :type protocol: String
+    :param external_port: External port address
+    :type external_port: Integer
+    :param local_ip_address: Local IP address to which external address is to be mapped
+    :type local_ip_address: Bytes array
+    :param local_port: Local Port address to which external port is to be mapped
+    :type local_port: Integer
+    :return: Configuration parameter for setup and revert
+    :rtype: dict, dict
+    """
+    config = {
+        'api'    : 'nat44_add_del_static_mapping',
+        'params' : {
+            'is_add'               : is_add,
+            'external_sw_if_index' : external_sw_if_index,
+            'protocol'             : fwutils.proto_map[protocol],
+            'external_port'        : external_port,
+            'local_ip_address'     : local_ip_address,
+            'local_port'           : local_port
+        }
+    }
+    revert_config = copy.deepcopy(config)
+    revert_config['params']['is_add'] = not is_add
+    return config, revert_config
+
+def get_vpp_1to1_nat_params (is_add, sw_if_index, local_ip_address):
+    """
+    Get the VPP API's configuration parameters for setting 1to1 NAT
+
+    :param is_add: Flag to indicate add and remove
+    :type is_add: bool
+    :param sw_if_index:  VPP identifier of the interface
+    :type sw_if_index: Integer
+    :param local_ip_address: Local IP address to which external address is to be mapped
+    :type local_ip_address: Bytes array
+    :return: Configuration parameter for setup and revert
+    :rtype: dict, dict
+    """
+    config = {
+        'api'    : 'nat44_add_del_static_mapping',
+        'params' : {
+            'is_add'               : is_add,
+            'external_sw_if_index' : sw_if_index,
+            'local_ip_address'     : local_ip_address,
+            'flags'                : 12 #[IS_OUT2IN_ONLY(0x4) | IS_ADDR_ONLY (0x8)]
+        }
+    }
+    revert_config = copy.deepcopy(config)
+    revert_config['params']['is_add'] = not is_add
+    return config, revert_config
