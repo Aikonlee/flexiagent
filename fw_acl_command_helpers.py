@@ -28,6 +28,42 @@ import ctypes
 import fwglobals
 import fwutils
 
+
+def get_vpp_acl_attach_params (sw_if_index, ingress_acls, egress_acls):
+    """
+    Get the VPP API's configuration parameters for attaching ACLs to an interface
+
+    :param sw_if_index: VPP identifier of the interface
+    :type sw_if_index: Integer
+    :param ingress_acls: ACLS to be attached at the interface ingress
+    :type ingress_acls: Array
+    :param egress_acls: ACLS to be attached at the interface egress
+    :type egress_acls: Array
+    :return: Configuration parameter for setup and revert
+    :rtype: dict, dict
+    """
+    acls = []
+    if ingress_acls:
+        acls.extend(ingress_acls)
+    if egress_acls:
+        acls.extend(egress_acls)
+
+    config = {
+        'api'    : 'acl_interface_set_acl_list',
+        'params' : {
+            'sw_if_index' : sw_if_index,
+            'count'       : len (acls),
+            'n_input'     : len (ingress_acls),
+            'acls'        : acls
+        }
+    }
+    revert_config = copy.deepcopy(config)
+    revert_config['params']['count'] = 0
+    revert_config['params']['n_input'] = 0
+    revert_config['params']['acls'] = []
+    return config, revert_config
+
+
 def convert_match_to_acl_param(rule):
 
     ip_with_prefix = rule.get('ip')

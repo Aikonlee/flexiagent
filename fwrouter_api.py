@@ -33,8 +33,7 @@ import traceback
 from datetime import datetime
 from netaddr import IPAddress, IPNetwork
 
-import fw_acl_command_helpers
-import fw_nat_command_helpers
+import fwtranslate_add_firewall_policy
 import fwfirewall
 import fw_vpp_coredump_utils
 import fwglobals
@@ -1944,16 +1943,10 @@ class FWROUTER_API(FwCfgRequestHandler):
         self.log.debug(f"apply_features_on_interface({add, if_type, vpp_if_name, dev_id})")
         with FwCfgMultiOpsWithRevert() as handler:
             try:
-                # Attach Firewall ACLs
-                if if_type == 'lan' or if_type == 'switch-lan' or if_type == 'wan':
-                    handler.exec(
-                        func=fwfirewall.setup_firewall_acls,
-                        params={ 'is_add': add, 'dev_id': dev_id,
-                                'if_type': if_type,  'sw_if_index': sw_if_index },
-                        revert_func=fwfirewall.setup_firewall_acls if add else None,
-                        revert_params={ 'is_add': add, 'dev_id': dev_id, 'if_type': if_type,
-                                    'sw_if_index': sw_if_index } if add else None
-                    )
+                # Attach Firewall ACLs and NAT
+                fwtranslate_add_firewall_policy.setup_firewall_rules\
+                    (add, dev_id,vpp_if_name, sw_if_index, if_type, handler)
+
                 # Attach Firewall iptables rules
                 if fwutils.is_loopback_interface(dev_id=dev_id):
                     handler.exec(
@@ -1961,16 +1954,6 @@ class FWROUTER_API(FwCfgRequestHandler):
                         params={ 'is_add': add, 'dev_id': dev_id},
                         revert_func=fwfirewall.setup_firewall_iptables_rules if add else None,
                         revert_params={ 'is_add': add, 'dev_id': dev_id} if add else None
-                    )
-                # Attach Firewall NAT
-                if if_type == 'wan':
-                    if not dev_id:
-                        dev_id = fwutils.vpp_if_name_to_dev_id (vpp_if_name)
-                    handler.exec(
-                        func=fwglobals.g.firewall.process_wan_global_identity_nat,
-                        params={ 'is_add': add, 'dev_id': dev_id },
-                        revert_func=fwglobals.g.firewall.process_wan_global_identity_nat if add else None,
-                        revert_params={ 'is_add': add, 'dev_id': dev_id } if add else None
                     )
 
                 # apply qos classification on application interfaces
