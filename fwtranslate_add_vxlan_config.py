@@ -93,10 +93,6 @@ def vxlan_config_translation_command(new_params, old_params=None):
 
     return cmd_list
 
-modify_vxlan_config_supported_params = {
-    'port': None
-}
-
 def get_request_key(params):
     """Get add-vxlan-config key.
 
