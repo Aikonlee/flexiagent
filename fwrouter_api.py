@@ -98,9 +98,7 @@ fwrouter_translators = {
     'remove-qos-policy':        {'module': __import__('fwtranslate_revert'),          'api':'revert'},
     'add-vxlan-config':         {'module': __import__('fwtranslate_add_vxlan_config'), 'api':'add_vxlan_config'},
     'remove-vxlan-config':      {'module': __import__('fwtranslate_revert'),           'api':'revert'},
-    'modify-vxlan-config':      {'module': __import__('fwtranslate_add_vxlan_config'), 'api':'modify_vxlan_config',
-                                    'supported_params': 'modify_vxlan_config_supported_params'
-                                },
+    'modify-vxlan-config':      {'module': __import__('fwtranslate_add_vxlan_config'), 'api':'modify_vxlan_config'},
     'add-routing-general':      {'module': __import__('fwtranslate_add_routing_general'), 'api':'add_routing_general'},
     'remove-routing-general':   {'module': __import__('fwtranslate_revert'),          'api':'revert'},
 
