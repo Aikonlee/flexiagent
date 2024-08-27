@@ -52,6 +52,7 @@ import fwlte
 import fwnetplan
 import fwpppoe
 import fwqos
+import fwfirewall
 import fwtranslate_add_switch
 import fwutils
 import fwwifi
@@ -1852,6 +1853,8 @@ def reset_router_cfg():
         db_policies.clean()
     with FwTrafficIdentifications(fwglobals.g.TRAFFIC_ID_DB_FILE) as traffic_db:
         traffic_db.clean()
+    fwfirewall.reset(reset_vxlan_nat_processed=True)
+
     fwnetplan.restore_linux_netplan_files_created_by_vpp()
     # restore also the interfaces modified by edgeUI
     fwnetplan.restore_linux_netplan_files_created_by_flexiEdgeUI()

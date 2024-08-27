@@ -69,6 +69,7 @@ import fwutils
 import fwwebsocket
 import loadsimulator
 import fwqos
+from fwfirewall import FwFirewall
 
 from fwapplications_api import FWAPPLICATIONS_API
 from fwfrr import FwFrr
@@ -942,6 +943,9 @@ def show(agent, configuration, database, status, networks):
         elif database == 'multilink':
             with fwmultilink.FwMultilink(fwglobals.g.MULTILINK_DB_FILE, fill_if_empty=False) as multilink_db:
                 print(multilink_db.dumps())
+        elif database == 'firewall':
+            with FwFirewall() as firewall:
+                print(firewall.dumps())
         elif database == 'qos':
             print(fwqos.qos_db_dumps())
         elif database == 'jobs':
@@ -1538,7 +1542,7 @@ if __name__ == '__main__':
                         choices=['all', 'lan', 'wan'],
                         help="show flexiEdge configuration")
     parser_show.add_argument('--database',
-                        choices=['applications', 'frr', 'general', 'multilink', 'router', 'system', 'qos', 'jobs'],
+                        choices=['applications', 'frr', 'general', 'multilink', 'router', 'system', 'qos', 'firewall', 'jobs'],
                         help="show whole flexiEdge database")
     parser_show.add_argument('--status', choices=['daemon', 'router'],
                         help="show flexiEdge status")
