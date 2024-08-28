@@ -384,6 +384,7 @@ class Fwglobals(FwObject):
         self.PPPOE_DB_FILE       = self.DATA_PATH + '.pppoe.sqlite'
         self.POLICY_REC_DB_FILE  = self.DATA_PATH + '.policy.sqlite'
         self.MULTILINK_DB_FILE   = self.DATA_PATH + '.multilink.sqlite'
+        self.FIREWALL_DB_FILE    = self.DATA_PATH + '.firewall.sqlite'
         self.DATA_DB_FILE        = self.DATA_PATH + '.data.sqlite'
         self.TRAFFIC_ID_DB_FILE  = self.DATA_PATH + '.traffic_identification.sqlite'
         self.QOS_DB_FILE         = self.DATA_PATH + '.qos.sqlite'

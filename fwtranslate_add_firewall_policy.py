@@ -58,20 +58,6 @@ def setup_wan_nat_rules (is_add, inbound_rules=None, dev_id=None, handler=None):
     :type dev_id: String, optional
     """
 
-    def exec_vpp_nat_api (config):
-        """
-        Execute the given VPP NAT API with the given parameters
-
-        :param config: Configuration with the VPP API and its parameters
-        :type config: dict
-        :raises Exception: Raises exception if the VPP API call fails
-        """
-        rv = fwglobals.g.router_api.vpp_api.vpp.call (config['api'], **config['params'])
-        retval = getattr(rv, 'retval') if rv else None
-        if retval and retval != 0:
-            raise Exception (f'Executing VPP NAT API failed {rv} - {str(config)}')
-        fwglobals.log.debug(f'Executed VPP NAT API {rv} - {str(config)}')
-
     def exec_nat_identity_rules (is_add, dev_id, destination, handler):
         """
         Setup VPP NAT Identity rule based on the given configuration parameters
@@ -101,9 +87,9 @@ def setup_wan_nat_rules (is_add, inbound_rules=None, dev_id=None, handler=None):
                 config, revert_config = fw_nat_command_helpers.get_vpp_identity_nat_params \
                     (is_add, sw_if_index, proto, port)
                 handler.exec(
-                    func = exec_vpp_nat_api,
+                    func = fw_nat_command_helpers.exec_vpp_nat_api,
                     params = { 'config': config },
-                    revert_func = exec_vpp_nat_api if is_add else None,
+                    revert_func = fw_nat_command_helpers.exec_vpp_nat_api if is_add else None,
                     revert_params= { 'config' : revert_config }
                 )
 
@@ -140,9 +126,9 @@ def setup_wan_nat_rules (is_add, inbound_rules=None, dev_id=None, handler=None):
                 config, revert_config = fw_nat_command_helpers.get_vpp_port_mapping_nat_params \
                     (is_add, sw_if_index, proto, port, local_ip_address, local_port + port_iter)
                 handler.exec(
-                    func = exec_vpp_nat_api,
+                    func = fw_nat_command_helpers.exec_vpp_nat_api,
                     params = { 'config': config },
-                    revert_func = exec_vpp_nat_api if is_add else None,
+                    revert_func = fw_nat_command_helpers.exec_vpp_nat_api if is_add else None,
                     revert_params={'config' : revert_config }
                 )
             port_iter += 1
@@ -165,9 +151,9 @@ def setup_wan_nat_rules (is_add, inbound_rules=None, dev_id=None, handler=None):
         config, revert_config = fw_nat_command_helpers.get_vpp_1to1_nat_params \
             (is_add, sw_if_index, local_ip_address)
         handler.exec(
-            func = exec_vpp_nat_api,
+            func = fw_nat_command_helpers.exec_vpp_nat_api,
             params = { 'config': config },
-            revert_func = exec_vpp_nat_api if is_add else None,
+            revert_func = fw_nat_command_helpers.exec_vpp_nat_api if is_add else None,
             revert_params={'config' : revert_config }
         )
 
@@ -312,7 +298,7 @@ def exec_vpp_acl_attach_api(config):
     retval = getattr(rv, 'retval') if rv else None
     if retval and retval != 0:
         raise Exception (f'Executing VPP ACL Attach API failed {rv}, {config}')
-    fwglobals.log.debug(f'Executed VPP ACL Attach API failed {rv}, {config}')
+    fwglobals.log.debug(f'Executed VPP ACL Attach API - rv: {rv}, {config}')
 
 def vpp_attach_acls (sw_if_index, ingress_keys, egress_keys, handler):
     """

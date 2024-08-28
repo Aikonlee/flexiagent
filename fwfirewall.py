@@ -19,9 +19,9 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 ################################################################################
-
 import fwglobals
 import fwutils
+from  fwsqlitedict import FwSqliteDict
 from fwobject import FwObject
 import fw_acl_command_helpers
 
@@ -42,15 +42,18 @@ class FwFirewall(FwObject):
         Inits all local contexts
         """
         FwObject.__init__(self)
+        self.__firewall_db = FwSqliteDict(fwglobals.g.FIREWALL_DB_FILE)
         self.reset()
 
-    def reset(self):
+    def reset(self, reset_vxlan_nat_processed=False):
         """
         Resets all local contexts
         """
         self.firewall_processed = False
         self.keys_to_acls = {}
         self.interfaces = set()
+        if reset_vxlan_nat_processed:
+            self.__firewall_db.put('vxlan_nat_processed', False)
 
     def is_firewall_processed (self):
         """
@@ -136,6 +139,23 @@ class FwFirewall(FwObject):
         for acl_key in self.keys_to_acls.keys():
             self.keys_to_acls[acl_key] = cmd_cache[acl_key]
 
+    def is_vxlan_nat_processed (self):
+        """
+        Returns if VxLAN firewall state has been already set by the add-vxlan message
+
+        :return: Flag indicating if VxLAN NAT state has been processed by the add-vxlan message flow
+        :rtype: bool
+        """
+        return self.__firewall_db.fetch('vxlan_nat_processed', False)
+
+    def update_vxlan_nat_processed (self, add):
+        """
+        Mark VxLAN message as processed or removed based on the given flag
+
+        :param add: Flag indicating if VxLAN message is processed or not
+        :type add: bool
+        """
+        self.__firewall_db.put('vxlan_nat_processed', add)
 
 def setup_firewall_iptables_rules (is_add, dev_id):
     """
