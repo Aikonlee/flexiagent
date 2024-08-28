@@ -91,6 +91,19 @@ def vxlan_config_translation_command(new_params, old_params=None):
     cmd['revert']['filter'] = "must"
     cmd_list.append(cmd)
 
+    cmd = {}
+    cmd['cmd'] = {}
+    cmd['cmd']['object']  = "fwglobals.g.firewall"
+    cmd['cmd']['func']    = "update_vxlan_nat_processed"
+    cmd['cmd']['params']  = { 'add': True }
+    cmd['cmd']['descr']   = "Set VXLAN Firewall state as processed"
+    cmd['revert'] = {}
+    cmd['revert']['object'] = "fwglobals.g.firewall"
+    cmd['revert']['func']   = "update_vxlan_nat_processed"
+    cmd['revert']['params'] = { 'add': False }
+    cmd['revert']['descr']  = "Unset VXLAN Firewall state"
+    cmd_list.append(cmd)
+
     return cmd_list
 
 def get_request_key(params):

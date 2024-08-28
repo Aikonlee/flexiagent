@@ -35,6 +35,7 @@ from netaddr import IPAddress, IPNetwork
 
 import fwtranslate_add_firewall_policy
 import fwfirewall
+import fw_nat_command_helpers
 import fw_vpp_coredump_utils
 import fwglobals
 import fwlte
@@ -48,6 +49,7 @@ import fwtunnel_stats
 import fwutils
 import fwwifi
 import fwqos
+import fwtranslate_add_vxlan_config
 from fwcfg_request_handler import FwCfgRequestHandler
 from fwfrr import FwFrr
 from fwikev2 import FwIKEv2
@@ -1823,7 +1825,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         # Reset FlexiWAN QoS contexts on VPP start
         fwglobals.g.qos.reset()
         # Reset Flexiwan Firewall contexts on VPP start
-        fwglobals.g.firewall.reset()
+        fwglobals.g.firewall.reset(reset_vxlan_nat_processed=True)
 
         # Connection recovery feature needs a Linux interface PCI-to-name mapping.
         # Save this mapping before VPP starts, as interfaces will then be under DPDK control.
@@ -1943,6 +1945,20 @@ class FWROUTER_API(FwCfgRequestHandler):
         self.log.debug(f"apply_features_on_interface({add, if_type, vpp_if_name, dev_id})")
         with FwCfgMultiOpsWithRevert() as handler:
             try:
+                if if_type == 'wan' and fwglobals.g.firewall.is_vxlan_nat_processed():
+                    # The first time setting up of tunnel port in NAT module is done while processing
+                    # add-vxlan-config message.
+                    # Subsequent interface update (add/remove) flow disables and enables NAT on the
+                    # interface and this requires reconfiguration of tunnel port in the NAT module.
+                    config, revert_config = fw_nat_command_helpers.get_vpp_identity_nat_params\
+                        (add, sw_if_index, 'udp', fwutils.get_vxlan_port())
+                    handler.exec(
+                        func = fw_nat_command_helpers.exec_vpp_nat_api,
+                        params = { 'config': config },
+                        revert_func = fw_nat_command_helpers.exec_vpp_nat_api if add else None,
+                        revert_params= { 'config' : revert_config }
+                    )
+
                 # Attach Firewall ACLs and NAT
                 fwtranslate_add_firewall_policy.setup_firewall_rules\
                     (add, dev_id,vpp_if_name, sw_if_index, if_type, handler)

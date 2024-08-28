@@ -420,3 +420,18 @@ def get_vpp_1to1_nat_params (is_add, sw_if_index, local_ip_address):
     revert_config = copy.deepcopy(config)
     revert_config['params']['is_add'] = not is_add
     return config, revert_config
+
+
+def exec_vpp_nat_api (config):
+    """
+    Execute the given VPP NAT API with the given parameters
+
+    :param config: Configuration with the VPP API and its parameters
+    :type config: dict
+    :raises Exception: Raises exception if the VPP API call fails
+    """
+    rv = fwglobals.g.router_api.vpp_api.vpp.call (config['api'], **config['params'])
+    retval = getattr(rv, 'retval') if rv else None
+    if retval and retval != 0:
+        raise Exception (f'Executing VPP NAT API failed {rv} - {str(config)}')
+    fwglobals.log.debug(f'Executed VPP NAT API {rv} - {str(config)}')
