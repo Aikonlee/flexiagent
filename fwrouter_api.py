@@ -382,7 +382,7 @@ class FWROUTER_API(FwCfgRequestHandler):
                         optional_connectivity.append(True)
 
                     dev_id = track_interface.get('devId')
-                    connected = fwglobals.g.wan_monitor.check_internet(device_id=dev_id, check_dns=False)
+                    connected = fwglobals.g.wan_monitor.check_internet(device_id=dev_id)
                     if connected or connected is None:
                         continue
 

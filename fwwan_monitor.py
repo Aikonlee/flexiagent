@@ -373,10 +373,25 @@ class FwWanMonitor(FwObject):
                 continue
             r.check_connectivity()
 
-    def check_internet(self, check_dns=True, device_id=None):
+    def check_internet(self, use_default_threshold=True, device_id=None):
         '''Checks if internet is reachable and works. Just checks that there are default routes
         that are OK from the PING perspective. In addition, if the 'url' was provided, ensures
         that DNS resolution works.
+
+        :param use_default_threshold: WAN Monitor constantly pings number of servers to check
+                              internet, while keeping last X probes for analysis (sliding window).
+                              Than it deduces internet connectivity by some threshold - how much
+                              probes of this X probes should be successful. Default is 12 of 20.
+                              The 'use_threshold' argument enforces relying on this threshold
+                              to deduce internet connectivity.
+                              If it it False, the connectivity will be reported is there is at least
+                              one successful probe. In other words the no connectivity is reported,
+                              only if all probes failed.
+        :param device_id: dev_id of the WAN interface internet through which should be checked
+
+        :returns: True if internet is considered as reachable, False if it is not,
+                  None if reachability can't be deduced for some reason, e.g. not enough
+                  data was collected yet or initialization was not finished yet.
         '''
         if self.disabled:
             return True     # user thinks that the internet is available always :)
@@ -391,18 +406,17 @@ class FwWanMonitor(FwObject):
             self.log.debug("check_internet: no WAN routes are available")
             return None # None to differentiate between "no internet" and "unknown".
 
-        if not [r for r in routes if r.ok]:
-            self.log.debug("check_internet: no WAN routes at the moment")
-            return False
+        for r in routes:
+            if use_default_threshold:   # use default threshold
+                if r.ok:
+                    return True
+            else:                       # otherwise we use "at least one ok" threshold
+                for server in r.probes.keys():
+                    if any(r.probes[server]['probes']):
+                        return True
 
-        if check_dns:
-            parsed_url = uparse.urlparse(fwglobals.g.cfg.MANAGEMENT_URL)
-            url = parsed_url.netloc.split(':')[0]  # get rid of port if exists
-            ok, _ = fwutils.exec(f"nslookup {url} > /dev/null")
-            if not ok:
-                self.log.debug(f"check_internet: nslookup({url}) failed")
-                return False
-        return True
+        self.log.debug("check_internet: no usable WAN routes at the moment")
+        return False
 
     def _get_routes(self) -> 'list[FwWanMonitorRoute]':
         '''Fetches routes from Linux and parses them into FwWanRoute objects.
