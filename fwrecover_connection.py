@@ -164,9 +164,6 @@ class _RecoverNetplan(_RecoverAbstract):
         if err_str:
             self.log.debug(f"recovery yaml can't be applied: {err_str}")
             return
-        if fwglobals.g.wan_monitor.check_internet():  # if internet is reachable, there is nothing to recover
-            self.log.debug("network is OK, flexiManage either down or not reachable due to routes")
-            return
 
         _RecoverAbstract.start(self)
 
@@ -186,9 +183,6 @@ class _RecoverAutosense(_RecoverAbstract):
         if fwglobals.g.router_api.state_is_started():
             self.log.debug("VPP runs, can't recover")
             return
-        if fwglobals.g.wan_monitor.check_internet():  # if internet is reachable, there is nothing to recover
-            self.log.debug("network is OK, flexiManage either down or not reachable due to routes")
-            return
         _RecoverAbstract.start(self)
         fwutils.exec("fwautosense -q --factory", logger=self.log)
 
@@ -197,9 +191,6 @@ class _RecoverReboot(_RecoverAbstract):
     Hopefully that will restore the connectivity.
     '''
     def start(self):
-        if fwglobals.g.wan_monitor.check_internet():  # if internet is reachable, there is nothing to recover
-            self.log.debug("network is OK, flexiManage either down or not reachable due to routes")
-            return
         _RecoverAbstract.start(self)
         fwutils.exec("reboot now")
 

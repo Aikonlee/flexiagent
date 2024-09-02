@@ -189,7 +189,7 @@ class FwWatchdogConnection(FwObject):
         if self.recovery.is_idle():
             if self.reconnect_failures < 2:
                 return      # Ignore the first failure - give it one more chance
-            if fwglobals.g.wan_monitor.check_internet():
+            if fwglobals.g.wan_monitor.check_internet(use_default_threshold=False):
                 return      # If WAN Monitor has at least one not dead WAN interface, don't recover
             fwutils.fwdump(filename="connection_recovery")
             self.recovery.start()

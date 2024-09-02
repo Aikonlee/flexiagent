@@ -1718,7 +1718,7 @@ class FwModem(FwLinuxModem):
         primary_slot          = add_lte_params.get('primarySlot')
         try_primary_after     = add_lte_params.get('tryPrimaryAfter')
 
-        has_internet = fwglobals.g.wan_monitor.check_internet(device_id=self.dev_id, check_dns=False)
+        has_internet = fwglobals.g.wan_monitor.check_internet(device_id=self.dev_id)
         if has_internet is None:
             # WAN Monitor returns `None` if uninitialized or LTE has no route.
             # If LTE is connected, avoid switchover as WAN Monitor may still be initializing.
