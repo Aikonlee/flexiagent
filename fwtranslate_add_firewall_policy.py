@@ -23,10 +23,12 @@ Translates firewall request to a set of commands
 ################################################################################
 import copy
 
+import fwfirewall
 import fwglobals
 import fwutils
 import fw_acl_command_helpers
 import fw_nat_command_helpers
+from fwfirewall import FwFirewall
 from fwcfg_request_handler import FwCfgMultiOpsWithRevert
 
 DEFAULT_ALLOW_ID = 'fw_default_allow_id'
@@ -38,7 +40,7 @@ def get_firewall_map_acl_keys_command():
     cmd = {}
     cmd['cmd'] = {}
     cmd['cmd']['func']   = "map_acl_keys_to_acl_id"
-    cmd['cmd']['object'] = "fwglobals.g.firewall"
+    cmd['cmd']['module'] = "fwfirewall"
     cmd['cmd']['descr']  = "Map Firewall ACL keys to actual ACL Index"
     cmd['cmd']['params'] = {
         'cmd_cache': fwglobals.g.router_api.cmd_cache
@@ -300,7 +302,7 @@ def exec_vpp_acl_attach_api(config):
         raise Exception (f'Executing VPP ACL Attach API failed {rv}, {config}')
     fwglobals.log.debug(f'Executed VPP ACL Attach API - rv: {rv}, {config}')
 
-def vpp_attach_acls (sw_if_index, ingress_keys, egress_keys, handler):
+def vpp_attach_acls (sw_if_index, ingress_keys, egress_keys, handler, firewall):
     """
     Builds VPP's ACL attachment command and executes the attachment.
     It uses the firewall object context to map the ACL keys to VPP-ACL ID.
@@ -313,15 +315,17 @@ def vpp_attach_acls (sw_if_index, ingress_keys, egress_keys, handler):
     :type egress_keys: Array
     :param handler: Instance handling the multi-config execution and revert
     :type handler: FwCfgMultiOpsWithRevert instance
+    :param firewall: Firewall class instance that maintains contexts in DB
+    :type firewall: FwFirewall instance
     """
     ingress_acls = []
     egress_acls = []
     if ingress_keys:
         for acl_key in ingress_keys:
-            ingress_acls.append(fwglobals.g.firewall.get_acl_id(acl_key))
+            ingress_acls.append(firewall.get_acl_id (acl_key))
     if egress_keys:
         for acl_key in egress_keys:
-            egress_acls.append(fwglobals.g.firewall.get_acl_id(acl_key))
+            egress_acls.append(firewall.get_acl_id (acl_key))
 
     config, revert_config = fw_acl_command_helpers.get_vpp_acl_attach_params \
         (sw_if_index, ingress_acls, egress_acls)
@@ -374,7 +378,7 @@ def setup_lan_acl_attachments(attachments, global_ingress_keys, global_egress_ke
         attached at the interface egress
     :type global_egress_keys: Array
     """
-    with FwCfgMultiOpsWithRevert() as handler:
+    with FwCfgMultiOpsWithRevert() as handler, FwFirewall() as firewall:
         try:
             # Process interface specific rules
             for dev_id, value in attachments.items():
@@ -386,12 +390,14 @@ def setup_lan_acl_attachments(attachments, global_ingress_keys, global_egress_ke
                 if dev_id.startswith('app_'):
                     sw_if_index_list, _ = get_app_sw_if_index_list(dev_id)
                     for _, sw_if_index in enumerate(sw_if_index_list):
-                        vpp_attach_acls (sw_if_index, value['ingress'], value['egress'], handler)
-                        fwglobals.g.firewall.add_to_acl_interfaces(sw_if_index)
+                        vpp_attach_acls (sw_if_index, value['ingress'], value['egress'], handler,
+                                         firewall)
+                        firewall.add_to_acl_interfaces(sw_if_index)
                 else:
                     sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id)
-                    vpp_attach_acls (sw_if_index, value['ingress'], value['egress'], handler)
-                    fwglobals.g.firewall.add_to_acl_interfaces(sw_if_index)
+                    vpp_attach_acls (sw_if_index, value['ingress'], value['egress'], handler,
+                                     firewall)
+                    firewall.add_to_acl_interfaces(sw_if_index)
             if not global_ingress_keys and not global_egress_keys:
                 return
             if global_ingress_keys:
@@ -414,12 +420,14 @@ def setup_lan_acl_attachments(attachments, global_ingress_keys, global_egress_ke
                     if dev_id.startswith('app_'):
                         sw_if_index_list, _ = get_app_sw_if_index_list(dev_id)
                         for _, sw_if_index in enumerate(sw_if_index_list):
-                            vpp_attach_acls (sw_if_index,  global_ingress_keys, global_egress_keys, handler)
-                            fwglobals.g.firewall.add_to_acl_interfaces(sw_if_index)
+                            vpp_attach_acls (sw_if_index,  global_ingress_keys, global_egress_keys,
+                                             handler, firewall)
+                            firewall.add_to_acl_interfaces(sw_if_index)
                     else:
                         sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id)
-                        vpp_attach_acls (sw_if_index,  global_ingress_keys, global_egress_keys, handler)
-                        fwglobals.g.firewall.add_to_acl_interfaces(sw_if_index)
+                        vpp_attach_acls (sw_if_index,  global_ingress_keys, global_egress_keys,
+                                         handler, firewall)
+                        firewall.add_to_acl_interfaces(sw_if_index)
         except Exception as e:
             fwglobals.g.log.error(f"LAN ACL attachments failed. {str(e)}")
             handler.revert(e)
@@ -435,7 +443,7 @@ def setup_wan_acl_attachments(attachments, global_ingress_keys):
         attached at the interface ingress
     :type global_ingress_keys: Array
     """
-    with FwCfgMultiOpsWithRevert() as handler:
+    with FwCfgMultiOpsWithRevert() as handler, FwFirewall() as firewall:
         try:
             # Process interface specific rules
             for dev_id, value in attachments.items():
@@ -443,8 +451,8 @@ def setup_wan_acl_attachments(attachments, global_ingress_keys):
                     # Add last default ACL as allow ALL
                     value['ingress'].append(DEFAULT_ALLOW_ID)
                     sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id)
-                    vpp_attach_acls (sw_if_index, value['ingress'], None, handler)
-                    fwglobals.g.firewall.add_to_acl_interfaces(sw_if_index)
+                    vpp_attach_acls (sw_if_index, value['ingress'], None, handler, firewall)
+                    firewall.add_to_acl_interfaces(sw_if_index)
 
             # Process global rules
             if global_ingress_keys:
@@ -454,37 +462,41 @@ def setup_wan_acl_attachments(attachments, global_ingress_keys):
                     dev_id = interface['dev_id']
                     if not dev_id in attachments.keys():
                         sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id)
-                        vpp_attach_acls (sw_if_index, global_ingress_keys, None, handler)
-                        fwglobals.g.firewall.add_to_acl_interfaces(sw_if_index)
+                        vpp_attach_acls (sw_if_index, global_ingress_keys, None, handler, firewall)
+                        firewall.add_to_acl_interfaces(sw_if_index)
 
         except Exception as e:
             fwglobals.g.log.error(f"WAN ACL attachments failed. {str(e)}")
             handler.revert(e)
             raise
 
-def clear_acl_attachments(sw_if_index=None):
+def clear_acl_attachments(sw_if_index=None, firewall_object=None):
     """
     Clear ACL attachments on the given interface or all firewall interfaces
 
     :param sw_if_index: VPP identifier of the interface, defaults to None
     :type sw_if_index: Integer, optional
+    :param firewall_object: Firewall class instance encapsulating the data stored in DB
+    :type firewall_object: FwFirewall instance
     """
-    with FwCfgMultiOpsWithRevert() as handler:
+    with FwCfgMultiOpsWithRevert() as handler, \
+        FwFirewall() if not firewall_object else firewall_object as firewall:
         try:
             if sw_if_index is None:
-                for sw_if_index in fwglobals.g.firewall.get_acl_interfaces():
-                    vpp_attach_acls (sw_if_index, None, None, handler)
-                    fwglobals.g.firewall.remove_from_acl_interfaces(sw_if_index)
+                for sw_if_index_str in firewall.get_acl_interfaces().keys():
+                    sw_if_index = int(sw_if_index_str)
+                    vpp_attach_acls (sw_if_index, None, None, handler, firewall)
+                    firewall.remove_from_acl_interfaces(sw_if_index)
             else:
-                if fwglobals.g.firewall.is_acl_interface (sw_if_index):
-                    vpp_attach_acls (sw_if_index, None, None, handler)
-                    fwglobals.g.firewall.remove_from_acl_interfaces(sw_if_index)
+                if firewall.is_acl_interface (sw_if_index):
+                    vpp_attach_acls (sw_if_index, None, None, handler, firewall)
+                    firewall.remove_from_acl_interfaces(sw_if_index)
         except Exception as e:
             fwglobals.g.log.error(f"Detaching ACLs on interface failed. {str(e)}")
             handler.revert(e)
             raise
 
-def setup_interface_acl_rules(is_add, match_dev_id, sw_if_index, if_type, handler):
+def setup_interface_acl_rules(is_add, match_dev_id, sw_if_index, if_type, handler, firewall):
     """
     Attach / Detach Firewall ACLs on the given interface. The function parses the
     rules and finds the ACLs that correspond to this given interface and then makes
@@ -500,6 +512,8 @@ def setup_interface_acl_rules(is_add, match_dev_id, sw_if_index, if_type, handle
     :type if_type: String
     :param handler: Instance handling the multi-config execution and revert
     :type handler: FwCfgMultiOpsWithRevert instance
+    :param firewall: Firewall class instance encapsulating the data stored in DB
+    :type firewall: FwFirewall instance
     """
     ingress_ids = []
     egress_ids = []
@@ -563,11 +577,10 @@ def setup_interface_acl_rules(is_add, match_dev_id, sw_if_index, if_type, handle
             if egress_ids:
                 egress_ids.append(DEFAULT_ALLOW_ID)
 
-    vpp_attach_acls (sw_if_index, ingress_ids, egress_ids, handler)
-    if is_add:
-        fwglobals.g.firewall.add_to_acl_interfaces(sw_if_index)
+        vpp_attach_acls (sw_if_index, ingress_ids, egress_ids, handler, firewall)
+        firewall.add_to_acl_interfaces(sw_if_index)
     else:
-        clear_acl_attachments(sw_if_index)
+        clear_acl_attachments(sw_if_index, firewall_object=firewall)
 
 
 def setup_firewall_rules (is_add, dev_id, vpp_if_name, sw_if_index, if_type, handler):
@@ -588,16 +601,17 @@ def setup_firewall_rules (is_add, dev_id, vpp_if_name, sw_if_index, if_type, han
     :param handler: Instance handling the multi-config execution and revert
     :type handler: FwCfgMultiOpsWithRevert instance
     """
-    if not fwglobals.g.firewall.is_firewall_processed():
-        return
-    if not dev_id:
-        dev_id = fwutils.vpp_if_name_to_dev_id (vpp_if_name)
-    # Setup Firewall ACLs
-    if if_type == 'lan' or if_type == 'wan':
-        setup_interface_acl_rules (is_add, dev_id, sw_if_index, if_type, handler)
-    # Setup Firewall NAT
-    if if_type == 'wan':
-        setup_wan_nat_rules (is_add, None, dev_id, handler)
+    with FwFirewall() as firewall:
+        if not firewall.is_firewall_processed():
+            return
+        if not dev_id:
+            dev_id = fwutils.vpp_if_name_to_dev_id (vpp_if_name)
+        # Setup Firewall ACLs
+        if if_type == 'lan' or if_type == 'wan':
+            setup_interface_acl_rules (is_add, dev_id, sw_if_index, if_type, handler, firewall)
+        # Setup Firewall NAT
+        if if_type == 'wan':
+            setup_wan_nat_rules (is_add, None, dev_id, handler)
 
 def setup_firewall_context(is_add):
     """
@@ -606,10 +620,11 @@ def setup_firewall_context(is_add):
     :param is_add: Flag to indicate the processing of firewall message
     :type is_add: bool
     """
-    if is_add:
-        fwglobals.g.firewall.set_firewall_processed()
-    else:
-        fwglobals.g.firewall.reset()
+    with FwFirewall() as firewall:
+        if is_add:
+            firewall.set_firewall_processed()
+        else:
+            firewall.reset()
 
 def setup_firewall_context_cmd():
     """
@@ -661,7 +676,7 @@ def add_firewall_policy(params):
         return dest_rule_params
 
 
-    def process_inbound_rules(inbound_rules):
+    def process_inbound_rules(inbound_rules, firewall):
 
         cmd_list = []
         attachments = {}
@@ -682,7 +697,7 @@ def add_firewall_policy(params):
                     dest_rule_params = convert_dest_to_acl_rule_params(destination)
                     cmd_list.append(fw_acl_command_helpers.add_acl_rule(
                         ingress_id, source, dest_rule_params, True, True, True))
-                    fwglobals.g.firewall.add_acl_key (ingress_id)
+                    firewall.add_acl_key (ingress_id)
 
                 if dev_ids:
                     for dev_id in dev_ids:
@@ -702,7 +717,7 @@ def add_firewall_policy(params):
         return cmd_list, attachments, global_ingress_ids
 
 
-    def process_outbound_rules(outbound_rules):
+    def process_outbound_rules(outbound_rules, firewall):
 
         cmd_list = []
         attachments = {}
@@ -737,12 +752,12 @@ def add_firewall_policy(params):
 
             cmd1 = fw_acl_command_helpers.add_acl_rule(ingress_id, source, destination,
                     permit, True, False)
-            fwglobals.g.firewall.add_acl_key (ingress_id)
+            firewall.add_acl_key (ingress_id)
             if cmd1:
                 egress_id = 'fw_lan_egress_rule_%d' % rule_index
                 cmd2 = fw_acl_command_helpers.add_acl_rule(egress_id, source, destination,
                         permit, False, False)
-                fwglobals.g.firewall.add_acl_key (egress_id)
+                firewall.add_acl_key (egress_id)
             if cmd1 and cmd2:
                 cmd_list.append(cmd1)
                 cmd_list.append(cmd2)
@@ -806,44 +821,45 @@ def add_firewall_policy(params):
 
     cmd_list = []
 
-    # Reset Firewall contexts
-    fwglobals.g.firewall.reset()
-    cmd_list.append(setup_firewall_context_cmd())
+    with FwFirewall() as firewall:
+        # Reset Firewall contexts
+        firewall.reset()
+        cmd_list.append(setup_firewall_context_cmd())
 
-    # Add default Allow all ACLs
-    # Traffic with no static/identity mapping shall get dropped by NAT lookup failure
-    cmd_list.append(fw_acl_command_helpers.add_acl_rule(DEFAULT_ALLOW_ID,
-                                                        None, None, True, True, False))
-    fwglobals.g.firewall.add_acl_key (DEFAULT_ALLOW_ID)
+        # Add default Allow all ACLs
+        # Traffic with no static/identity mapping shall get dropped by NAT lookup failure
+        cmd_list.append(fw_acl_command_helpers.add_acl_rule(DEFAULT_ALLOW_ID,
+                                                            None, None, True, True, False))
+        firewall.add_acl_key (DEFAULT_ALLOW_ID)
 
-    outbound_rules = params.get('outbound')
-    if outbound_rules:
-        outbound_cmd_list, lan_attachments, lan_global_ingress_keys,\
-            lan_global_egress_keys = process_outbound_rules(outbound_rules)
-        cmd_list.extend(outbound_cmd_list)
+        outbound_rules = params.get('outbound')
+        if outbound_rules:
+            outbound_cmd_list, lan_attachments, lan_global_ingress_keys,\
+                lan_global_egress_keys = process_outbound_rules(outbound_rules, firewall)
+            cmd_list.extend(outbound_cmd_list)
 
-    inbound_rules = params.get('inbound')
-    if inbound_rules:
-        inbound_cmd_list, wan_attachments, wan_global_ingress_keys =\
-              process_inbound_rules(inbound_rules)
-        cmd_list.extend(inbound_cmd_list)
+        inbound_rules = params.get('inbound')
+        if inbound_rules:
+            inbound_cmd_list, wan_attachments, wan_global_ingress_keys =\
+                process_inbound_rules(inbound_rules, firewall)
+            cmd_list.extend(inbound_cmd_list)
 
-    #Command to transform acl keys to acl index using the command cache
-    cmd_list.append(get_firewall_map_acl_keys_command())
+        #Command to transform acl keys to acl index using the command cache
+        cmd_list.append(get_firewall_map_acl_keys_command())
 
-    if outbound_rules:
-        cmd_list.append(setup_lan_acl_attachments_cmd(lan_attachments,
-                                                      lan_global_ingress_keys,
-                                                      lan_global_egress_keys))
+        if outbound_rules:
+            cmd_list.append(setup_lan_acl_attachments_cmd(lan_attachments,
+                                                        lan_global_ingress_keys,
+                                                        lan_global_egress_keys))
 
-    if inbound_rules:
-        cmd_list.append(setup_wan_acl_attachments_cmd(wan_attachments,
-                                                      wan_global_ingress_keys))
-        cmd_list.append(get_setup_wan_nat_command(inbound_rules))
+        if inbound_rules:
+            cmd_list.append(setup_wan_acl_attachments_cmd(wan_attachments,
+                                                        wan_global_ingress_keys))
+            cmd_list.append(get_setup_wan_nat_command(inbound_rules))
 
-    #Setup command to be executed for making iptables rules for linux interfaces
-    if outbound_rules:
-        cmd_list.extend(process_iptables_rules(outbound_rules))
+        #Setup command to be executed for making iptables rules for linux interfaces
+        if outbound_rules:
+            cmd_list.extend(process_iptables_rules(outbound_rules))
 
     return cmd_list
 
