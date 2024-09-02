@@ -577,7 +577,6 @@ class Fwglobals(FwObject):
         self.statistics       = FwStatistics()
         self.traffic_identifications = FwTrafficIdentifications(self.TRAFFIC_ID_DB_FILE, logger=self.logger_add_application)
         self.message_handler  = FwMessageHandler()
-        self.firewall         = fwfirewall.FwFirewall()
         self.watchdog         = FwWatchdog()
         self.agent_initialized = False
 
@@ -1004,8 +1003,6 @@ class Fwglobals(FwObject):
                 func = getattr(self.applications_api, func_name)
             elif object_name == 'fwglobals.g.qos':
                 func = getattr(self.qos, func_name)
-            elif object_name == 'fwglobals.g.firewall':
-                func = getattr(self.firewall, func_name)
             elif object_name == 'fwglobals.g.stun_wrapper':
                 func = getattr(self.stun_wrapper, func_name)
             elif object_name == 'fwglobals.g.jobs':

@@ -19,6 +19,7 @@
 # You should have received a copy of the GNU Affero General Public License
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 ################################################################################
+import json
 import fwglobals
 import fwutils
 from  fwsqlitedict import FwSqliteDict
@@ -41,19 +42,49 @@ class FwFirewall(FwObject):
         """
         Inits all local contexts
         """
+        self.db = FwSqliteDict(fwglobals.g.FIREWALL_DB_FILE)
         FwObject.__init__(self)
-        self.__firewall_db = FwSqliteDict(fwglobals.g.FIREWALL_DB_FILE)
-        self.reset()
+
+    def __enter__(self):
+        """
+        Entry function that gets called when using the 'with' construct
+
+        :return: Firewall class instance
+        :rtype: Firewall class instance
+        """
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        """
+        Exit function that gets called when using the 'with' construct.
+        DB is closed as part of the exit.
+        """
+        self.db.close()
+
+    def dumps(self):
+        """
+        Dumps the firewall DB as json string output
+
+        :return: Firewall DB returned as json string
+        :rtype: String
+        """
+        db_keys = sorted(self.db.keys())
+        dump = [ { key: self.db[key] } for key in db_keys ]
+        return json.dumps(dump, indent=2, sort_keys=True)
 
     def reset(self, reset_vxlan_nat_processed=False):
         """
-        Resets all local contexts
+        Reset the firewall DB context
+
+        :param reset_vxlan_nat_processed: Flag to indicate if vxlan_nat_processed state has to be
+        reset, defaults to False
+        :type reset_vxlan_nat_processed: bool, optional
         """
-        self.firewall_processed = False
-        self.keys_to_acls = {}
-        self.interfaces = set()
+        self.db.put('firewall_processed', False)
+        self.db.put('keys_to_acls', {})
+        self.db.put('interfaces', {})
         if reset_vxlan_nat_processed:
-            self.__firewall_db.put('vxlan_nat_processed', False)
+            self.db.put('vxlan_nat_processed', False)
 
     def is_firewall_processed (self):
         """
@@ -62,13 +93,13 @@ class FwFirewall(FwObject):
         :return: True if processed else False
         :rtype: bool
         """
-        return self.firewall_processed
+        return self.db.fetch('firewall_processed', False)
 
     def set_firewall_processed (self):
         """
         Set function to mark the firewall_processed state to True
         """
-        self.firewall_processed = True
+        return self.db.put('firewall_processed', True)
 
     def add_acl_key (self, acl_key):
         """
@@ -77,7 +108,8 @@ class FwFirewall(FwObject):
         :param acl_key: Unique key to identify corresponding VPP ACL ID
         :type acl_key: String
         """
-        self.keys_to_acls[acl_key] = None
+        path = f'keys_to_acls/{acl_key}'
+        self.db.put(path, None)
 
     def get_acl_id (self, acl_key):
         """
@@ -88,24 +120,26 @@ class FwFirewall(FwObject):
         :return: VPP ACL ID
         :rtype: Integer
         """
-        return self.keys_to_acls.get(acl_key)
+        path = f'keys_to_acls/{acl_key}'
+        return self.db.fetch(path, None)
 
     def add_to_acl_interfaces (self, sw_if_index):
         """
-        Add the given VPP interface identifier to the list of interfaces that have ACL attachments
+        Add the given VPP interface identifier to the ACL-interface-attachment contexts
 
         :param sw_if_index: Unique identifier that represents an interface within VPP
         :type sw_if_index: Integer
         """
-        self.interfaces.add (sw_if_index)
+        path = f'interfaces/{sw_if_index}'
+        self.db.put(path, True)
 
     def get_acl_interfaces (self):
         """
-        Get the list of interfaces that have ACL attachments
-        :return: List of sw_if_index that have ACL attachments
-        :rtype: List
+        Get the interfaces that are tracked for ACL attachments
+        :return: sw_if_indexes of ACL-interface-attachment contexts
+        :rtype: dict
         """
-        return list(self.interfaces)
+        return self.db.fetch('interfaces', {})
 
     def is_acl_interface (self, sw_if_index):
         """
@@ -116,46 +150,97 @@ class FwFirewall(FwObject):
         :return: Flag indicating if it is an interface with ACL attachments or not
         :rtype: Boolean
         """
-        return sw_if_index in self.interfaces
+        path = f'interfaces/{sw_if_index}'
+        return self.db.fetch(path, False)
 
     def remove_from_acl_interfaces (self, sw_if_index):
         """
-        Remove a given interface identifier from the list of ACL-attached interfaces
+        Mark the given interface identifier in the dict as false for ACL-attachment-state
 
         :param sw_if_index: Unique identifier that represents an interface within VPP
         :type sw_if_index: Integer
         """
-        self.interfaces.remove(sw_if_index)
+        path = f'interfaces/{sw_if_index}'
+        self.db.delete(path)
 
-    def map_acl_keys_to_acl_id(self, cmd_cache):
+
+    def set_acl_keys_to_acl_id(self, cmd_cache):
         """
         Map the ACL keys to the corresponding VPP ACL ID. The command cache is used
         to query the ACL ID for the corresponding ACL key
 
-        :param cmd_cache: A cache where commands add key value pairs that can be used by
-        later commands to fill required contexts
+        :param cmd_cache: A cache where executed commands add key value pairs that can be used by
+        the later commands to fill the required contexts
         :type cmd_cache: dict
         """
-        for acl_key in self.keys_to_acls.keys():
-            self.keys_to_acls[acl_key] = cmd_cache[acl_key]
+        keys_to_acls = self.db.fetch('keys_to_acls', {})
+        for acl_key in keys_to_acls.keys():
+            path = f'keys_to_acls/{acl_key}'
+            self.db.put(path, cmd_cache[acl_key])
 
-    def is_vxlan_nat_processed (self):
+    def get_vxlan_nat_processed (self):
         """
         Returns if VxLAN firewall state has been already set by the add-vxlan message
 
         :return: Flag indicating if VxLAN NAT state has been processed by the add-vxlan message flow
         :rtype: bool
         """
-        return self.__firewall_db.fetch('vxlan_nat_processed', False)
+        return self.db.fetch('vxlan_nat_processed', False)
 
-    def update_vxlan_nat_processed (self, add):
+    def set_vxlan_nat_processed (self, add):
         """
         Mark VxLAN message as processed or removed based on the given flag
 
         :param add: Flag indicating if VxLAN message is processed or not
         :type add: bool
         """
-        self.__firewall_db.put('vxlan_nat_processed', add)
+        self.db.put('vxlan_nat_processed', add)
+
+
+def clean_db(reset_vxlan_nat_processed):
+    """
+    Encapsulates the firewall object's reset(). The encapsulation
+    ensures the db is opened and closed cleanly
+
+    :param reset_vxlan_nat_processed: _description_
+    :type reset_vxlan_nat_processed: _type_
+    """
+    with FwFirewall() as firewall:
+        firewall.reset(reset_vxlan_nat_processed)
+
+def map_acl_keys_to_acl_id(cmd_cache):
+    """
+    Encapsulates the firewall object's set_acl_keys_to_acl_id(). The encapsulation
+    ensures the db is opened and closed cleanly
+
+    :param cmd_cache: A cache where commands add key value pairs that can be used by
+    later commands to fill required contexts
+    :type cmd_cache: dict
+    """
+    with FwFirewall() as firewall:
+        firewall.set_acl_keys_to_acl_id (cmd_cache)
+
+def is_vxlan_nat_processed ():
+    """
+    Encapsulates the firewall object's get_vxlan_nat_processed(). The encapsulation
+    ensures the db is opened and closed cleanly
+
+    :return: Flag indicating if VxLAN NAT state has been processed by the add-vxlan message flow
+    :rtype: bool
+    """
+    with FwFirewall() as firewall:
+        return firewall.get_vxlan_nat_processed()
+
+def update_vxlan_nat_processed (add):
+    """
+    Encapsulates the firewall object's set_vxlan_nat_processed(). The encapsulation
+    ensures the db is opened and closed cleanly
+
+    :param add: Flag indicating if VxLAN message is processed or not
+    :type add: bool
+    """
+    with FwFirewall() as firewall:
+        firewall.set_vxlan_nat_processed(add)
 
 def setup_firewall_iptables_rules (is_add, dev_id):
     """
