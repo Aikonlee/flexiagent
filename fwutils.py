@@ -869,7 +869,33 @@ def get_interface_dev_id(if_name, vpp_if_name=None):
         # don't update cache
         return ''
 
-def build_interface_dev_id(linux_dev_name, sys_class_net=None):
+def get_sys_class_net_lines():
+    try:
+        cmd = "sudo ls -l /sys/class/net"
+        out = subprocess.check_output(cmd, shell=True).decode()
+        lines = out.splitlines()
+        if 'total' in lines[0]:
+            del lines[0]
+        return lines
+    except Exception as e:
+        fwglobals.log.error(f'get_sys_class_net_lines() failed: {e}')
+        return []
+
+def parse_sys_class_net_line(line):
+    # lrwxrwxrwx 1 root root 0 Sep  3 10:09 enp0s10 -> ../../devices/pci0000:00/0000:00:0a.0/virtio3/net/enp0s10
+    dev_name = line.split('/')[-1]
+
+    regex = r'[0-9A-Fa-f]{4}:[0-9A-Fa-f]{2}:[0-9A-Fa-f]{2}\.[0-9A-Fa-f]{1,2}|usb\d+\/.*(?=\/net)'
+    if_addr = re.findall(regex, line)
+    if not if_addr:
+        return dev_name, None
+
+    if_addr = if_addr[-1]
+    dev_id = dev_id_add_type(if_addr)
+    dev_id = dev_id_to_full(dev_id)
+    return dev_name, dev_id
+
+def build_interface_dev_id(linux_dev_name, sys_class_net_lines=None):
     """Converts Linux interface name into bus address.
     This function returns dev_id only for physical interfaces controlled by linux.
 
@@ -889,35 +915,16 @@ def build_interface_dev_id(linux_dev_name, sys_class_net=None):
     if linux_dev_name.startswith('ppp'):
         return fwpppoe.pppoe_get_dev_id_from_ppp(linux_dev_name)
 
-    if sys_class_net is None:
-        cmd = "sudo ls -l /sys/class/net"
-        try:
-            out = subprocess.check_output(cmd, shell=True).decode()
-            sys_class_net = out.splitlines()
-        except Exception as e:
-            fwglobals.log.error('build_interface_dev_id: failed to fetch networking devices: %s' % str(e))
-            return ""
+    devices = get_kernel_interfaces(linux_dev_name, sys_class_net_lines)
+    if not devices:
+        return ""
 
-    for networking_device in sys_class_net:
-        regex = r'\b%s\b' % linux_dev_name
-        if not re.search(regex, networking_device):
-            continue
-        regex = r'[0-9A-Fa-f]{4}:[0-9A-Fa-f]{2}:[0-9A-Fa-f]{2}\.[0-9A-Fa-f]{1,2}|usb\d+\/.*(?=\/net)'
-        if_addr = re.findall(regex, networking_device)
-        if if_addr:
-            if_addr = if_addr[-1]
-            if re.search(r'usb|pci', networking_device):
-                dev_id = dev_id_add_type(if_addr)
-                dev_id = dev_id_to_full(dev_id)
+    dev_id = devices.popitem()[0]
+    if vlan_id:
+        dev_id = build_vlan_dev_id(vlan_id, dev_id)
+        dev_id = dev_id_to_full(dev_id)
 
-                if vlan_id:
-                    dev_id = build_vlan_dev_id(vlan_id, dev_id)
-                    dev_id = dev_id_to_full(dev_id)
-
-                return dev_id
-        break
-
-    return ""
+    return dev_id
 
 def dev_id_to_linux_if(dev_id):
     """Convert device bus address into Linux interface name.
@@ -4709,18 +4716,31 @@ def allocate_bridge_id(object_id, type, result_cache=None):
 
     return bridge_id
 
-def get_kernel_interfaces():
+def get_kernel_interfaces(linux_if_name=None, sys_class_net_lines=None):
     '''Retrieves device names and PCI-s from kernel.
     Returns dictionary that maps PCI addresses into device names.
+
+    The expectation is to call this function only when VPP does not run!
     '''
+    if not fwglobals.g.router_api.state_is_stopped():
+        fwglobals.log.warning(f'get_kernel_interfaces() is called unexpectedly while VPP is running')
+        return {}
+
     devices = {}
-    out = subprocess.check_output("ls -l /sys/class/net/*/device", shell=True).decode().strip()
-    # lrwxrwxrwx 1 root root 0 Feb 24 19:21 /sys/class/net/enp0s10/device -> ../../../0000:00:0a.0
-    for dev_line in out.split('\n'):
-        m = re.match(r'.*/sys/class/net/(.*).device -> .*/([.:0-9a-f]+)$', dev_line)
-        if m:
-            devices.update(
-                {f"pci:{fwutils.dev_id_to_full(m.group(2))}": m.group(1)})
+    if not sys_class_net_lines:
+        sys_class_net_lines = get_sys_class_net_lines()
+
+    for line in sys_class_net_lines:
+        dev_name, dev_id = parse_sys_class_net_line(line)
+
+        if not linux_if_name:
+            devices.update({ dev_id: dev_name })
+            continue
+
+        if linux_if_name == dev_name:
+            devices.update({ dev_id: dev_name })
+            break
+
     return devices
 
 def get_backtrace(thread_id, substr=""):
