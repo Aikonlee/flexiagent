@@ -1117,7 +1117,7 @@ def _build_dev_id_to_vpp_if_name_maps(dev_id, vpp_if_name):
             fwglobals.g.cache.dev_id_to_vpp_if_name[bus] = vpp_tap
             fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_tap] = bus
 
-    lte_dev_id_dict = None
+    lte_if_names_by_dev_id = None
     shif = _vppctl_read('show hardware-interfaces')
     if shif == None:
         fwglobals.log.debug("_build_dev_id_to_vpp_if_name_maps: Error reading interface info")
@@ -1137,9 +1137,9 @@ def _build_dev_id_to_vpp_if_name_maps(dev_id, vpp_if_name):
             # Non PCI cases - LTE tap interfaces initialized by DPDK
             lte_vpp_if_name = data.split(' ', 1)[0]
             if 'dpdk-tap' in lte_vpp_if_name: #VPP LTE tap name starts with dpdk-tap
-                if lte_dev_id_dict is None:
-                    lte_dev_id_dict = fwlte.get_if_names_by_dev_ids()
-                for _, linux_if_name in lte_dev_id_dict.items():
+                if lte_if_names_by_dev_id is None:
+                    lte_if_names_by_dev_id = fwlte.get_if_names_by_dev_ids()
+                for _, linux_if_name in lte_if_names_by_dev_id.items():
                     # For LTE tap interfaces, data would have device args as 'iface=tap_wwan0'
                     lte_dev_args = 'iface=' + generate_linux_interface_short_name("tap", linux_if_name)
                     if lte_dev_args in data:
@@ -4719,13 +4719,7 @@ def allocate_bridge_id(object_id, type, result_cache=None):
 def get_kernel_interfaces(linux_if_name=None, sys_class_net_lines=None):
     '''Retrieves device names and PCI-s from kernel.
     Returns dictionary that maps PCI addresses into device names.
-
-    The expectation is to call this function only when VPP does not run!
     '''
-    if not fwglobals.g.router_api.state_is_stopped():
-        fwglobals.log.warning(f'get_kernel_interfaces() is called unexpectedly while VPP is running')
-        return {}
-
     devices = {}
     if not sys_class_net_lines:
         sys_class_net_lines = get_sys_class_net_lines()
