@@ -588,7 +588,7 @@ class FwAgent(FwObject):
                 sent = self.ws.send(chunk_msg)
                 if not sent:
                     break # if one chunk not sent, break, flexiManage will timeout this message
-                time.sleep(0.01)
+                time.sleep(fwglobals.g.cfg.MESSAGE_TRANSMISSION_DELAY_BETWEEN_CHUNKS)
                 curr_chunk += 1
         else: # Small size message, send as is
             full_msg = (f'{{'
