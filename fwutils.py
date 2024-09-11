@@ -1861,6 +1861,7 @@ def reset_router_cfg():
     with FwTrafficIdentifications(fwglobals.g.TRAFFIC_ID_DB_FILE) as traffic_db:
         traffic_db.clean()
     fwfirewall.clean_db(reset_vxlan_nat_processed=True)
+    fwglobals.g.qos.reset()
 
     fwnetplan.restore_linux_netplan_files_created_by_vpp()
     # restore also the interfaces modified by edgeUI

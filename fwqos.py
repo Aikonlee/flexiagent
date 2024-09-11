@@ -142,19 +142,13 @@ class FwQoS(FwObject):
         self.__MEGA_BITS_TO_BYTES_MULTIPLIER = 125000
         self.__BYTES_TO_KBPS_MULTIPLIER = 0.008 #Represents 1 byte/second as kbps
         self.__CLASSIFIER_POLICER_NAME_PREFIX = "clfr-" # Classifier policer name prefix
-        self.__qos_sched_max_memory_KB = 0
-        self.__wan_qos_id = 0
 
         # Based on practical measurements in VPP - Subject to change on config change and
         # in new VPP versions
         self.__SCHED_PER_PIPE_MEMORY_USE_KB = 10
-        self.__max_subports_per_interface = 0
-        self.__max_pipes_per_subport = 0
 
         # Default scheduling configuration
         self.__DEFAULT_WRR = [40, 30, 20, 10]
-        self.__hqos_core_enabled = 0
-        self.__total_worker_cores = 0
 
         '''
         Structure of qos_db
@@ -187,7 +181,6 @@ class FwQoS(FwObject):
         }
         '''
         self.__qos_db = SqliteDict(fwglobals.g.QOS_DB_FILE, autocommit=True)
-        self.reset()
 
 
     def initialize(self):
@@ -197,18 +190,22 @@ class FwQoS(FwObject):
         self.__qos_db.close()
         super().finalize()
 
-    def reset(self):
+    def reset(self, reset_system_data=True):
         """
         Reset all internal QoS context. It can be used when VPP is restarted to clear all
         contexts setup during VPP runtime
         """
         self.log.debug('QoS Reset internal states')
-        self.__qos_db.clear()
         self.__qos_db['interfaces'] = {}
-        self.__qos_db['traffic-map'] = get_default_qos_traffic_map()
         self.__qos_db['free-id-list'] = []
-        self.__total_worker_cores = 0
-        self.__hqos_core_enabled = False
+        self.__qos_db['wan_qos_id'] = 0
+        self.build_qos_traffic_map()
+        if reset_system_data:
+            self.__qos_db['total_worker_cores'] = 0
+            self.__qos_db['hqos_core_enabled'] = False
+            self.__qos_db['qos_sched_max_memory_KB'] = 0
+            self.__qos_db['max_subports_per_interface'] = 0
+            self.__qos_db['max_pipes_per_subport'] = 0
 
 
     def __get_qos_policy (self, dev_id):
@@ -284,9 +281,9 @@ class FwQoS(FwObject):
         :param total_memory_in_GB: Total memory (in GB) available for the VPP router process
         :type total_memory_in_GB: Integer
         """
-        self.__hqos_core_enabled = hqos_core_enabled
-        self.__total_worker_cores = num_worker_cores
-        self.__qos_sched_max_memory_KB = \
+        self.__qos_db['hqos_core_enabled'] = hqos_core_enabled
+        self.__qos_db['total_worker_cores'] = num_worker_cores
+        self.__qos_db['qos_sched_max_memory_KB'] = \
             fwglobals.g.QOS_SCHED_MAX_MEMORY_PERCENT * (total_memory_in_GB * 1024 * 1024) / 100
 
         # The parent_dev_id_count and the total_qos interface count is used to calculate the number
@@ -302,16 +299,17 @@ class FwQoS(FwObject):
             # The number of subports and pipes has to be a power of 2 - Requirement of dpdk QoS lib
             total_qos_iface_count = \
                 (1 if total_qos_iface_count < 2 else 2**(total_qos_iface_count - 1).bit_length())
-            self.__max_subports_per_interface = total_qos_iface_count
-            self.__max_pipes_per_subport = int (self.__qos_sched_max_memory_KB / \
-                (self.__SCHED_PER_PIPE_MEMORY_USE_KB * self.__max_subports_per_interface *
+            self.__qos_db['max_subports_per_interface'] = total_qos_iface_count
+            self.__qos_db['max_pipes_per_subport'] = int (self.__qos_db['qos_sched_max_memory_KB'] / \
+                (self.__SCHED_PER_PIPE_MEMORY_USE_KB * self.__qos_db['max_subports_per_interface'] *
                 len (parent_dev_id_list)))
-            self.__max_pipes_per_subport =\
-                2 ** (math.floor(math.log(self.__max_pipes_per_subport, 2)))
-            if self.__max_pipes_per_subport == 0:
-                self.__max_pipes_per_subport = 1
+            self.__qos_db['max_pipes_per_subport'] =\
+                2 ** (math.floor(math.log(self.__qos_db['max_pipes_per_subport'], 2)))
+            if self.__qos_db['max_pipes_per_subport'] == 0:
+                self.__qos_db['max_pipes_per_subport'] = 1
         self.log.info('VPP QoS is configured with max subports: %d and pipes: %d' %
-                       (self.__max_subports_per_interface, self.__max_pipes_per_subport))
+                       (self.__qos_db['max_subports_per_interface'],
+                        self.__qos_db['max_pipes_per_subport']))
 
     def get_hqos_worker_state(self):
         """
@@ -322,7 +320,7 @@ class FwQoS(FwObject):
         :return num_worker_cores: Total number of available cpu workers cores
         :rtype hqos_core_enabled: Integer
         """
-        return self.__hqos_core_enabled, self.__total_worker_cores
+        return self.__qos_db['hqos_core_enabled'], self.__qos_db['total_worker_cores']
 
 
     def get_max_subports_and_pipes(self):
@@ -334,7 +332,7 @@ class FwQoS(FwObject):
         :return max_pipes_per_subport: Max pipes configured per subport
         :rtype max_pipes_per_subport: Integer
         """
-        return self.__max_subports_per_interface, self.__max_pipes_per_subport
+        return self.__qos_db['max_subports_per_interface'], self.__qos_db['max_pipes_per_subport']
 
 
     def restart_check_on_qos_interfaces_update(self, qos_policy_params):
@@ -363,13 +361,13 @@ class FwQoS(FwObject):
         if input_parent_dev_id_list != parent_dev_id_list:
             # Add/Delete in parent interface detected - Restart
             return True
-        if input_qos_interface_count >= self.__max_subports_per_interface:
+        if input_qos_interface_count >= self.__qos_db['max_subports_per_interface']:
             # Current subport provisioning is not sufficient
             return True
         return False
 
 
-    def build_qos_traffic_map (self, params):
+    def build_qos_traffic_map (self, params=None):
         """
         Build QoS Traffic Map from the given qos-traffic-map parameters. The QoS traffic map
         carries configuration map between (service-class + importance) to Scheduler's
@@ -379,6 +377,11 @@ class FwQoS(FwObject):
         :param params: QoS Traffic Map parameters
         :type params: dict
         """
+        if not params:
+            params = fwglobals.g.router_cfg.get_qos_traffic_map()
+            if not params:
+                self.reset_qos_traffic_map()
+                return
         qos_traffic_map = get_default_qos_traffic_map()
         for service_class, value in params.items():
             service_class_id = fw_traffic_identification.TRAFFIC_SERVICE_CLASS_VALUES.get(service_class)
@@ -703,7 +706,7 @@ class FwQoS(FwObject):
         qos_pipe_id_list = list()
         # 0 to max_tunnels - Used as LIFO. Higher IDs shall be used only when
         # all lower IDs are already in use. Reverse inserted to have pop happen in ascending order
-        for i in range ((self.__max_pipes_per_subport - 1), -1, -1):
+        for i in range ((self.__qos_db['max_pipes_per_subport'] - 1), -1, -1):
             qos_pipe_id_list.append(i)
 
         dev_id_qos['tunnels'] = {}
@@ -714,8 +717,8 @@ class FwQoS(FwObject):
             dev_id_qos['id'] = free_id_list.pop()
             self.__qos_db['free-id-list'] = free_id_list
         else:
-            dev_id_qos['id'] = self.__wan_qos_id
-            self.__wan_qos_id += 1
+            dev_id_qos['id'] = self.__qos_db['wan_qos_id']
+            self.__qos_db['wan_qos_id'] += 1
         qos_interface_config[dev_id] = dev_id_qos
         interfaces_config[parent_dev_id] = qos_interface_config
         self.__qos_db['interfaces'] = interfaces_config
@@ -766,7 +769,7 @@ class FwQoS(FwObject):
         parent_dev_id_qos['qos-subport-id-list'] = list()
         # 0 to max_subports - Used as LIFO. Higher IDs shall be used only when
         # lower IDs are already in use. Reverse inserted to have pop happen in ascending order
-        for i in range ((self.__max_subports_per_interface - 1), -1, -1):
+        for i in range ((self.__qos_db['max_subports_per_interface'] - 1), -1, -1):
             parent_dev_id_qos['qos-subport-id-list'].append(i)
         interfaces_config[parent_dev_id] = parent_dev_id_qos
         self.__qos_db['interfaces'] = interfaces_config
@@ -1610,7 +1613,7 @@ class FwQoS(FwObject):
         :rtype: Array
         """
         cmd_list = []
-        if (not self.__hqos_core_enabled):
+        if not self.__qos_db['hqos_core_enabled']:
             return cmd_list
 
         self.__get_build_qos_traffic_map_command (params, cmd_list)
@@ -1989,7 +1992,7 @@ class FwQoS(FwObject):
         :param cmd_list: Command array to be updated with commands
         :type cmd_list: Array
         """
-        if not self.__hqos_core_enabled:
+        if not self.__qos_db['hqos_core_enabled']:
             return
         dev_id = interface_params.get('dev_id')
         if_type = interface_params.get('type').lower()
@@ -2040,7 +2043,7 @@ class FwQoS(FwObject):
         :param cmd_list: Command array to be updated with commands
         :type cmd_list: Array
         """
-        if (not self.__hqos_core_enabled):
+        if not self.__qos_db['hqos_core_enabled']:
             return
         dev_id = params.get('dev_id')
         parent_dev_id = fwutils.dev_id_get_parent (dev_id)
@@ -2072,7 +2075,7 @@ class FwQoS(FwObject):
         :param cmd_list: Command array to be updated with commands
         :type cmd_list: Array
         """
-        if (not self.__hqos_core_enabled):
+        if not self.__qos_db['hqos_core_enabled']:
             return
         dev_id = params.get('dev_id')
         parent_dev_id = fwutils.dev_id_get_parent (dev_id)
@@ -2105,7 +2108,7 @@ class FwQoS(FwObject):
         :param cmd_list: Array of generated configuration commands
         :type cmd_list: Array
         """
-        if not self.__hqos_core_enabled:
+        if not self.__qos_db['hqos_core_enabled']:
             return
         if dev_id:
             # setup classification only if dev_id has QoS enabled on it
@@ -2130,10 +2133,11 @@ class FwQoS(FwObject):
         :rtype: Array
         """
         cmd_list = []
-        if (not self.__hqos_core_enabled):
+        if not self.__qos_db['hqos_core_enabled']:
             self.log.warning('No Op - QoS policy - HQoS not enabled')
             return cmd_list
 
+        self.reset(reset_system_data=False)
         parent_dev_id_list = []
         policies = params.get('policies')
         for policy in policies:
