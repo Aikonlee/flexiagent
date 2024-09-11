@@ -215,6 +215,7 @@ class Fwglobals(FwObject):
             DEFAULT_WATCHDOG_ROUTER_CFG_WINDOW    = 240  # If user changed configuration in last 240 seconds, VPP might be stopped
             DEFAULT_LTE_SWITCHOVER_INTERVAL           = 60 * 10 #  10 minutes
             DEFAULT_LTE_SWITCHOVER_OPERATOR_INTERVAL  = 60 * 2 #  2 minutes
+            DEFAULT_MESSAGE_TRANSMISSION_DELAY_BETWEEN_CHUNKS  = 10 # in milliseconds
             try:
                 with open(filename, 'r') as conf_file:
                     conf = yaml.load(conf_file, Loader=yaml.SafeLoader)
@@ -240,6 +241,10 @@ class Fwglobals(FwObject):
                 self.WATCHDOG_DEADLOCK_ENABLED         = agent_conf.get('watchdog',{}).get('deadlock',{}).get('enabled',  DEFAULT_WATCHDOG_DEADLOCK_ENABLED)
                 self.WATCHDOG_CONNECTION_ENABLED       = agent_conf.get('watchdog',{}).get('connection',{}).get('enabled',  DEFAULT_WATCHDOG_CONNECTION_ENABLED)
                 self.WATCHDOG_ROUTER_CFG_WINDOW        = agent_conf.get('watchdog',{}).get('connection',{}).get('router_cfg_window',  DEFAULT_WATCHDOG_ROUTER_CFG_WINDOW)
+
+                # Message Transmission
+                self.MESSAGE_TRANSMISSION_DELAY_BETWEEN_CHUNKS = fwutils.calc_msg_chunk_interval(agent_conf.get('message_transmission',{}).get('delay_between_chunks', DEFAULT_MESSAGE_TRANSMISSION_DELAY_BETWEEN_CHUNKS))
+
                 # Check if config has a valid logical device interface input
                 try:
                     device_ip = agent_conf.get('logical_interface_ip')
@@ -274,6 +279,8 @@ class Fwglobals(FwObject):
                 self.WATCHDOG_DEADLOCK_ENABLED         = DEFAULT_WATCHDOG_DEADLOCK_ENABLED
                 self.WATCHDOG_CONNECTION_ENABLED       = DEFAULT_WATCHDOG_CONNECTION_ENABLED
                 self.WATCHDOG_ROUTER_CFG_WINDOW        = DEFAULT_WATCHDOG_ROUTER_CFG_WINDOW
+
+                self.MESSAGE_TRANSMISSION_DELAY_BETWEEN_CHUNKS = fwutils.calc_msg_chunk_interval(DEFAULT_MESSAGE_TRANSMISSION_DELAY_BETWEEN_CHUNKS)
             if self.DEBUG and log:
                 log.set_level(FWLOG_LEVEL_DEBUG)
             self.debug = None

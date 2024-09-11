@@ -4716,6 +4716,28 @@ def allocate_bridge_id(object_id, type, result_cache=None):
 
     return bridge_id
 
+def calc_msg_chunk_interval(chunk_interval_ms, min_ms=10, max_ms=5000):
+    """Validate and calculate long-message chunk interval.
+
+    :param chunk_interval_ms: The user-config sleep interval in milliseconds.
+    :param min_ms: The minimum allowed sleep interval in milliseconds (default: 10).
+    :param max_ms: The maximum allowed sleep interval in milliseconds (default: 5000).
+
+    :returns: The actual sleep interval in seconds, rounded to the nearest 0.01 seconds.
+    """
+    try:
+        # Convert the input to an integer, ensuring user input is valid
+        chunk_interval_ms = int(chunk_interval_ms)
+    except ValueError:
+        chunk_interval_ms = min_ms
+
+    # Ensure the input is within the allowed range
+    chunk_interval_ms = max(min_ms, min(chunk_interval_ms, max_ms))
+
+    # Convert to seconds and round to the nearest 0.01 seconds
+    seconds = round(chunk_interval_ms / 1000.0, 2)
+    return seconds
+
 def get_kernel_interfaces(linux_if_name=None, sys_class_net_lines=None):
     '''Retrieves device names and PCI-s from kernel.
     Returns dictionary that maps PCI addresses into device names.
