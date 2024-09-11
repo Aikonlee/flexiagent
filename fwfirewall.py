@@ -254,6 +254,8 @@ def setup_firewall_iptables_rules (is_add, dev_id):
     """
 
     firewall_policy_params = fwglobals.g.router_api.cfg_db.get_firewall_policy()
+    if not firewall_policy_params:
+        return
     outbound_rules = firewall_policy_params.get('outbound')
 
     for rule_index, rule in enumerate(outbound_rules['rules']):
