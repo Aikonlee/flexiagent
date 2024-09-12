@@ -31,8 +31,6 @@ import json
 import math
 import copy
 
-
-
 # Commonly used JSON tags and constant strings
 REALTIME_QUEUE          = 'realtimeQueue'
 CONTROL_SIGNALING_QUEUE = 'controlSignalingQueue'
@@ -182,6 +180,11 @@ class FwQoS(FwObject):
         '''
         self.__qos_db = SqliteDict(fwglobals.g.QOS_DB_FILE, autocommit=True)
 
+    def __enter__(self):
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.finalize()
 
     def initialize(self):
         super().initialize()
@@ -190,7 +193,7 @@ class FwQoS(FwObject):
         self.__qos_db.close()
         super().finalize()
 
-    def reset(self, reset_system_data=True):
+    def reset(self, reset_system_data=True, set_qos_traffic_map=False):
         """
         Reset all internal QoS context. It can be used when VPP is restarted to clear all
         contexts setup during VPP runtime
@@ -199,7 +202,11 @@ class FwQoS(FwObject):
         self.__qos_db['interfaces'] = {}
         self.__qos_db['free-id-list'] = []
         self.__qos_db['wan_qos_id'] = 0
-        self.build_qos_traffic_map()
+        if set_qos_traffic_map:
+            if not self.__qos_db['traffic-map']:
+                self.build_qos_traffic_map()
+        else:
+            self.__qos_db['traffic-map'] = []
         if reset_system_data:
             self.__qos_db['total_worker_cores'] = 0
             self.__qos_db['hqos_core_enabled'] = False
@@ -2137,7 +2144,7 @@ class FwQoS(FwObject):
             self.log.warning('No Op - QoS policy - HQoS not enabled')
             return cmd_list
 
-        self.reset(reset_system_data=False)
+        self.reset(reset_system_data=False, set_qos_traffic_map=True)
         parent_dev_id_list = []
         policies = params.get('policies')
         for policy in policies:
