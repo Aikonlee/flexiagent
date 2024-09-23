@@ -189,30 +189,49 @@ class FwQoS(FwObject):
     def initialize(self):
         super().initialize()
 
+        # Ensure all QoS DB keys are present.
+        # By setting `enforce=False`, we avoid overwriting existing data if VPP is running during agent initialization.
+        self.reset(enforce=False)
+
     def finalize(self):
         self.__qos_db.close()
         super().finalize()
 
-    def reset(self, reset_system_data=True, set_qos_traffic_map=False):
+    def reset(self, reset_system_data=True, enforce=True):
         """
         Reset all internal QoS context. It can be used when VPP is restarted to clear all
         contexts setup during VPP runtime
         """
-        self.log.debug('QoS Reset internal states')
-        self.__qos_db['interfaces'] = {}
-        self.__qos_db['free-id-list'] = []
-        self.__qos_db['wan_qos_id'] = 0
-        if set_qos_traffic_map:
-            if not self.__qos_db['traffic-map']:
-                self.build_qos_traffic_map()
-        else:
+        if enforce:
+            self.log.debug('QoS Reset internal states')
+
+        if 'interfaces' not in self.__qos_db or enforce:
+            self.__qos_db['interfaces'] = {}
+
+        if 'free-id-list' not in self.__qos_db or enforce:
+            self.__qos_db['free-id-list'] = []
+
+        if 'wan_qos_id' not in self.__qos_db or enforce:
+            self.__qos_db['wan_qos_id'] = 0
+
+        if 'traffic-map' not in self.__qos_db or enforce:
             self.__qos_db['traffic-map'] = []
+
         if reset_system_data:
-            self.__qos_db['total_worker_cores'] = 0
-            self.__qos_db['hqos_core_enabled'] = False
-            self.__qos_db['qos_sched_max_memory_KB'] = 0
-            self.__qos_db['max_subports_per_interface'] = 0
-            self.__qos_db['max_pipes_per_subport'] = 0
+            if 'total_worker_cores' not in self.__qos_db or enforce:
+                self.__qos_db['total_worker_cores'] = 0
+
+            if 'hqos_core_enabled' not in self.__qos_db or enforce:
+                self.__qos_db['hqos_core_enabled'] = False
+
+            if 'qos_sched_max_memory_KB' not in self.__qos_db or enforce:
+                self.__qos_db['qos_sched_max_memory_KB'] = 0
+
+            if 'max_subports_per_interface' not in self.__qos_db or enforce:
+                self.__qos_db['max_subports_per_interface'] = 0
+
+            if 'max_pipes_per_subport' not in self.__qos_db or enforce:
+                self.__qos_db['max_pipes_per_subport'] = 0
 
 
     def __get_qos_policy (self, dev_id):
@@ -2144,7 +2163,9 @@ class FwQoS(FwObject):
             self.log.warning('No Op - QoS policy - HQoS not enabled')
             return cmd_list
 
-        self.reset(reset_system_data=False, set_qos_traffic_map=True)
+        self.reset(reset_system_data=False)
+        self.build_qos_traffic_map()
+
         parent_dev_id_list = []
         policies = params.get('policies')
         for policy in policies:
