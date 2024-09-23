@@ -23,6 +23,7 @@
 # On upgrade this migration script updates the VPN server scripts.
 
 import os
+import shutil
 import sys
 import time
 
@@ -32,6 +33,7 @@ from sqlitedict import SqliteDict
 globals = os.path.join(os.path.dirname(os.path.realpath(__file__)) , '..' , '..')
 sys.path.append(globals)
 import fwutils
+from fwapplications_cfg import FwApplicationsCfg
 
 def _migrate_traffic_id_database(upgrade):
     old_db_path = "/etc/flexiwan/agent/.traffic_identification.sqlite"
@@ -74,6 +76,23 @@ def _migrate_traffic_id_database(upgrade):
         os.remove(new_db_path_traffic_class_map)
         os.remove(new_db_path_importance_map)
 
+def _migrate_vpn_scripts():
+    application_db_path = "/etc/flexiwan/agent/.applications.sqlite"
+    if os.path.exists(application_db_path):
+        with FwApplicationsCfg(application_db_path) as application_cfg:
+            apps = application_cfg.get_applications()
+
+            for app in apps:
+                identifier = app.get('identifier')
+                if not identifier == 'com.flexiwan.remotevpn':
+                    continue
+
+                path = '/usr/share/flexiwan/agent/applications/com_flexiwan_remotevpn/scripts'
+                shutil.copyfile('{}/client-connect.py'.format(path), '/etc/openvpn/server/client-connect.py')
+
+
+                os.system('killall openvpn') # it will be start again by our application watchdog
+
 
 def migrate(prev_version=None, new_version=None, upgrade='upgrade'):
     '''
@@ -83,6 +102,9 @@ def migrate(prev_version=None, new_version=None, upgrade='upgrade'):
         if upgrade == 'upgrade' and fwutils.version_less_than(prev_version, '6.4.12'):
             print("* Migrating Traffic Identification database to 6.4.12 format ...")
             _migrate_traffic_id_database(upgrade=True)
+
+            print("* Migrating Remote VPN scripts to 6.4.12 format ...")
+            _migrate_vpn_scripts()
 
         if upgrade == 'downgrade' and fwutils.version_less_than(new_version, '6.4.12'):
             print("* Migrating Traffic Identification database from 6.4.12 format ...")
