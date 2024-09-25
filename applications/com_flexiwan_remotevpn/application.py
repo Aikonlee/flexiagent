@@ -269,7 +269,7 @@ class Application(FwApplicationInterface):
             os.system(f' > {cfg["openvpn_server_conf_file"]}')
 
             # run the commands
-            for command in sorted(commands):
+            for command in commands:
                 ret = os.system(f'echo "{command}" >> {cfg["openvpn_server_conf_file"]}')
                 if ret:
                     raise Exception(f'Failed to run "{command}". Error code is {ret}')

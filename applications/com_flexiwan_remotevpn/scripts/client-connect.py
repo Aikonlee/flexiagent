@@ -37,6 +37,27 @@ logger = Logger()
 
 conf_file = sys.argv[1]
 
+def get_static_routes():
+    static_routes = []
+    try:
+        output = os.popen('fwagent show --configuration router').read()
+        if not output:
+            return static_routes
+
+        j = json.loads(output)
+        for config_key, config_value in j.items():
+            if not 'ROUTES' in config_key:
+                continue
+
+            for route in config_value:
+                params = route.get('Params', {})
+                if not params.get('redistributeViaOSPF') and not params.get('redistributeViaBGP'):
+                    continue
+                static_routes.append(params.get('addr'))
+    except Exception as err:
+        logger.error(f"client-connect get_static_routes() failed: {err}. {traceback.extract_stack()}")
+    return static_routes
+
 try:
     is_device_higher_than_5_3 = script_utils.is_device_higher_than(5, 3)
 
@@ -59,6 +80,8 @@ try:
             routes.add(f'push \"route {network} {netmask}\"')
 
     if is_device_higher_than_5_3:
+        networks = []
+
         # this cli introduced from 5.3 version
         # [root@flexiwan-router /usr/bin]# fwagent show --configuration networks
         # [
@@ -66,13 +89,15 @@ try:
         # ]
         agent_networks = os.popen('fwagent show --networks lan').read()
         if agent_networks:
-            parsed_networks = json.loads(agent_networks)
+            networks += json.loads(agent_networks)
 
-            for network in parsed_networks:
-                ip_network = IPv4Network(network, False) # False to ignore host bits error. LAN IP is not the network but an host in the network.
-                network = ip_network.network_address
-                netmask = ip_network.netmask
-                routes.add(f'push \"route {network} {netmask}\"')
+        networks += get_static_routes()
+
+        for network in networks:
+            ip_network = IPv4Network(network, False) # False to ignore host bits error. LAN IP is not the network but an host in the network.
+            network = ip_network.network_address
+            netmask = ip_network.netmask
+            routes.add(f'push \"route {network} {netmask}\"')
 
     if len(routes) > 0:
         route_str = '\n'.join(routes)
