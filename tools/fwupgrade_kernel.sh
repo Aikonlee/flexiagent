@@ -27,6 +27,7 @@ export DEBIAN_FRONTEND=noninteractive
 AGENT_SERVICE_FILE='/lib/systemd/system/flexiwan-router.service'
 AGENT_SERVICE='flexiwan-router'
 SCRIPT_NAME="$(basename $BASH_SOURCE)"
+KERNEL_HWE_APT_PKG_NAME="linux-generic-hwe-$(lsb_release -rs)"
 
 # Constants passed to the script by fwagent
 AGENT_LOG_FILE="$1"
@@ -80,15 +81,16 @@ clean_and_reboot() {
     reboot
 }
 
-kernel_hwe_upgrade() {
-    kernel_hwe_apt_pkg_name="linux-generic-hwe-$(lsb_release -rs)"
-    dpkg-query -W -f='${Status}\n' $kernel_hwe_apt_pkg_name 2>/dev/null | grep -q "install ok installed"
+check_installed_kernel_hwe() {
+    dpkg-query -W -f='${Status}\n' $KERNEL_HWE_APT_PKG_NAME 2>/dev/null | grep -q "install ok installed"
     kernel_hwe_installed=${PIPESTATUS[0]}
     if [ $kernel_hwe_installed -eq 0 ] ; then
-        log "ERR: $kernel_hwe_apt_pkg_name already installed."
+        log "INFO: $KERNEL_HWE_APT_PKG_NAME already installed."
         return 1
     fi
+}
 
+kernel_hwe_upgrade() {
     log "INFO: Running apt-get update ..."
     res=$(apt-get update --error-on=any)
     if [ ${PIPESTATUS[0]} != 0 ]; then
@@ -141,8 +143,8 @@ kernel_hwe_upgrade() {
         fi
     done
 
-    log "INFO: Running apt install -y $kernel_hwe_apt_pkg_name ..."
-    apt install -y $kernel_hwe_apt_pkg_name
+    log "INFO: Running apt install -y $KERNEL_HWE_APT_PKG_NAME ..."
+    apt install -y $KERNEL_HWE_APT_PKG_NAME
 }
 
 
@@ -151,6 +153,16 @@ log "Starting linux upgrade process..."
 
 date_now=$(date "+%F %H:%M:%S")
 log "Starting Kernel HWE upgrade at ${date_now}"
+
+# Before doing anything, check if HWE kernel is already installed.
+# If so, nothing needs to be done.
+check_installed_kernel_hwe
+ret=${PIPESTATUS[0]}
+date_now=$(date "+%F %H:%M:%S")
+if [ ${ret} != 0 ]; then
+    log "INFO: Kernel HWE upgrade finished at ${date_now}"
+    exit 0
+fi
 
 # Stop agent connection loop to the MGMT, to make sure the
 # agent does not prcoess messages during the upgrade process.
