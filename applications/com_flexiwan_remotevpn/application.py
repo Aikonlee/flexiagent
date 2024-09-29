@@ -259,8 +259,12 @@ class Application(FwApplicationInterface):
                 commands.append('client-connect /etc/openvpn/server/client-connect.py')
 
             # DNS options
-            for ip in params.get('dnsIps', []):
+            dns_ips = params.get('dnsIps', [])
+            for ip in dns_ips:
                 commands.append(f'push \\"dhcp-option DNS {ip}\\"')
+
+            if dns_ips and params.get('dnsBlockOutside'):
+                commands.append('push \\"block-outside-dns\\"')
 
             for name in params.get('dnsDomains', []):
                 commands.append(f'push \\"dhcp-option DOMAIN {name}\\"')
