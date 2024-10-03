@@ -30,7 +30,7 @@ from fwobject import FwObject
 from fwwatchdog import FwRlock
 
 import fw_os_utils
-
+import fwglobals
 
 try:
     from vpp_papi import VPPApiClient
@@ -53,7 +53,7 @@ class VPP_API_CLIENT(VPPApiClient):
                 self.jsonfiles.append(os.path.join(root, filename))
         if not self.jsonfiles and not vppWrapper:
             raise Exception("VPP_API_CLIENT: no vpp *.api.json files were found")
-        VPPApiClient.__init__(self, apifiles=self.jsonfiles, use_socket=False, read_timeout=30, loglevel='WARNING')
+        VPPApiClient.__init__(self, apifiles=self.jsonfiles, use_socket=False, read_timeout=fwglobals.g.cfg.SCALE_VPP_API_READ_TIMEOUT, loglevel='WARNING')
         self.logger.addHandler(SysLogHandler(address='/dev/log'))
         self.lock = FwRlock()
         self.log = log
