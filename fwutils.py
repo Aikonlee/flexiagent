@@ -25,6 +25,7 @@ import ctypes
 import datetime
 import glob
 import hashlib
+import importlib
 import inspect
 import ipaddress
 import json
@@ -61,6 +62,7 @@ from fwapplications_api import FWAPPLICATIONS_API, call_applications_hook
 from fwapplications_cfg import FwApplicationsCfg
 from fwcfg_request_handler import FwCfgMultiOpsWithRevert
 from fwdhcp_server import FwDhcpServer, restore_config_safe as restore_dhcp_server_config_safe
+from fw_fqdn_resolver import FwFqdnResolver
 from fwfrr import FwFrr
 from fwikev2 import FwIKEv2
 from fwjobs import FwJobs
@@ -1885,6 +1887,9 @@ def reset_router_cfg():
 
     with FwDhcpServer() as dhcp_server:
         dhcp_server.restore_config()
+
+    with FwFqdnResolver() as fqdn_resolver:
+        fqdn_resolver.clean()
 
     reset_device_config_signature("empty_router_cfg")
 
@@ -4848,3 +4853,12 @@ def set_cpu_info(vpp_cores, power_saving):
     except Exception as e:
         reply = (False, str(e))
     return reply
+
+def call_function_by_names(module_name, function_name, **kwargs):
+    try:
+        module = importlib.import_module(module_name)
+        function = getattr(module, function_name)
+        return function(**kwargs)
+    except Exception as e:
+        fwglobals.log.info(f"call_function_by_names({module_name}, {function_name}, {args}, {kwargs}) failed: {e}")
+        raise e
