@@ -29,12 +29,15 @@ sys.path.append(code_root)
 sys.path.append(test_root)
 import fwtests
 
-cli_path = __file__.replace('.py', '')
-cli_file_initial_cfg            = os.path.join(cli_path, 'initial_cfg.cli')
-cli_file_fqdn_routes_add = os.path.join(cli_path, 'fqdn_routes_add.cli')
+cli_path                          = __file__.replace('.py', '')
+cli_file_initial_cfg              = os.path.join(cli_path, 'initial_cfg.cli')
+cli_file_fqdn_routes_add          = os.path.join(cli_path, 'fqdn_routes_add.cli')
+
+def get_routing_table():
+    return subprocess.check_output('ip r', shell=True).decode()
 
 def test():
-    fake_domain = 'fakedomainfakedomain.com' # "fakedomain.com" already exists (:
+    fake_domain = 'fakedomainfakedomain.com' # "fakedomain.com" exists in the public DNS servers (:
     fake_ip = '9.9.9.9'
     fake_ip_2 = '10.10.10.10'
 
@@ -47,7 +50,7 @@ def test():
             assert ok, err_str
 
             # Take copy of the routing table before the FQDN route
-            start_routing_table = subprocess.check_output('ip r', shell=True).decode()
+            start_routing_table = get_routing_table()
 
             # Install the route with the fake domain
             (ok, err_str) = agent.cli(f'-f {cli_file_fqdn_routes_add}')
@@ -55,28 +58,49 @@ def test():
 
             # Since the fake domain should not be resolved. Wait a bit and ensure no route was added
             time.sleep(5)
-            unresolved_routing_table = subprocess.check_output('ip r', shell=True).decode()
-            assert unresolved_routing_table == start_routing_table, 'Routing table is not the same'
+            unresolved_routing_table = get_routing_table()
+            assert unresolved_routing_table == start_routing_table, 'Routing table should be the same as domain is unresolved'
 
             # Add fake ip to the fake domain and ensure that route is installed for this fake ip within 5 seconds
             os.system(f'echo "{fake_ip} {fake_domain}" >> /etc/hosts')
             time.sleep(5)
-            resolved_routing_table = subprocess.check_output('ip r', shell=True).decode()
-            assert fake_ip in resolved_routing_table, f'{fake_ip} is not exist in the routing table'
+            resolved_routing_table = get_routing_table()
+            assert fake_ip in resolved_routing_table, f'{fake_ip} does not exist in the routing table'
+
+            # Now, let's check that "check_reinstall_static_route" functionality is working with FQDN.
+            # Let's remove the route manually and check after 5 seconds that agent reinstall it
+            os.system(f'ip route del {fake_ip}')
+            time.sleep(5)
+            reinstalled_routing_table = get_routing_table()
+            assert reinstalled_routing_table == resolved_routing_table, f'agent does not reinstall the removed {fake_ip}'
 
             # Change the fake ip in the hosts file and ensure that route is removed for this fake ip within 5 seconds
             os.system("sed -i '$d' /etc/hosts")
             os.system(f'echo "{fake_ip_2} {fake_domain}" >> /etc/hosts')
             time.sleep(5)
-            updated_routing_table = subprocess.check_output('ip r', shell=True).decode()
-            assert fake_ip not in updated_routing_table, f'{fake_ip} is still exists in the routing table'
-            assert fake_ip_2 in updated_routing_table, f'{fake_ip_2} is not exist in the routing table'
+            updated_routing_table = get_routing_table()
+            assert fake_ip not in updated_routing_table, f'{fake_ip} exists in the routing table but it should be unresolved and removed from routing table'
+            assert fake_ip_2 in updated_routing_table, f'{fake_ip_2} does not exist in the routing table'
 
             # Remove the fake IP and keep the domain unresolved, and ensure that route is removed
             os.system("sed -i '$d' /etc/hosts")
             time.sleep(5)
-            unresolved_routing_table = subprocess.check_output('ip r', shell=True).decode()
-            assert unresolved_routing_table == start_routing_table, 'unresolved route still exists in the routing table'
+            unresolved_routing_table = get_routing_table()
+            assert unresolved_routing_table == start_routing_table, 'unresolved route exists in the routing table'
+
+            # Now, let's check multiple IPs resolved for one domain
+            os.system(f'echo "{fake_ip} {fake_domain}" >> /etc/hosts')
+            os.system(f'echo "{fake_ip_2} {fake_domain}" >> /etc/hosts')
+            time.sleep(5)
+            multiple_routes_routing_table = get_routing_table()
+            assert fake_ip in multiple_routes_routing_table, f'{fake_ip} does not exist in the routing table (multiple)'
+            assert fake_ip_2 in multiple_routes_routing_table, f'{fake_ip_2} does not exist in the routing table (multiple)'
+
+            # Now, remove one of them, and ensure that is is reinstalled by agent
+            os.system(f'ip route del {fake_ip_2}')
+            time.sleep(5)
+            updated_routes = get_routing_table()
+            assert fake_ip_2 in updated_routes, f'{fake_ip_2} does not exist in the routing table (multiple) after manually removal'
         finally:
             # restore the original /etc/hosts file
             os.system('cp /etc/hosts.orig /etc/hosts')

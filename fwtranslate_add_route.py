@@ -30,7 +30,7 @@
 #           "addr":"10.0.0.4/24", (OR "10.0.0.4" OR "default")
 #           "via":"192.168.1.1",
 #           "dev_id":"0000:00:08.00",   (device, optional)
-#           "destination_type": "", (OR "fqdn")
+#           "destinationType": "", (OR "fqdn")
 #       }
 #    }
 #
@@ -55,7 +55,7 @@ def add_route(params):
     addr      = params.get('addr')
     via       = params.get('via')
     dev_id    = params.get('dev_id')
-    dest_type = params.get('destination_type')
+    dest_type = params.get('destinationType')
 
     if dest_type == 'fqdn':
         cmd = {}

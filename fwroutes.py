@@ -379,7 +379,7 @@ class FwRoutes(FwObject):
             routes = []
             for route in fwglobals.g.router_cfg.get_requests('add-route'):
                 addr      = route.get('addr')
-                dest_type = route.get('destination_type')
+                dest_type = route.get('destinationType')
 
                 if dest_type == 'fqdn':
                     addresses = fwglobals.g.fqdn_resolver.get(addr)
