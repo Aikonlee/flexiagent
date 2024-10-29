@@ -1109,13 +1109,17 @@ def _build_dev_id_to_vpp_if_name_maps(dev_id, vpp_if_name):
         # 'grep -v {linux_tap}' is used to filter out "tap_wp0s21u1i12",
         # 'grep {linux_dev_name}' is used to find full name (wwp0s21u1i12) based on truncated name (wp0s21u1i12).
         #
-        cmd =  f"ls -l /sys/class/net | grep -v {linux_tap} | grep {linux_dev_name}"
-        linux_dev_name = subprocess.check_output(cmd, shell=True).decode().strip().split('/')[-1]
+        try:
+            cmd =  f"ls -l /sys/class/net | grep -v {linux_tap} | grep {linux_dev_name}"
+            linux_dev_name = subprocess.check_output(cmd, shell=True).decode().strip().split('/')[-1]
 
-        bus = build_interface_dev_id(linux_dev_name)            # fetch bus address of wwan0
-        if bus:
-            fwglobals.g.cache.dev_id_to_vpp_if_name[bus] = vpp_tap
-            fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_tap] = bus
+            bus = build_interface_dev_id(linux_dev_name)            # fetch bus address of wwan0
+            if bus:
+                fwglobals.g.cache.dev_id_to_vpp_if_name[bus] = vpp_tap
+                fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_tap] = bus
+        except: # Defined tap, not from tap-inject. Assume dev_id as the tap name
+            fwglobals.g.cache.dev_id_to_vpp_if_name[linux_tap] = vpp_tap
+            fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_tap] = linux_tap
 
     lte_if_names_by_dev_id = None
     shif = _vppctl_read('show hardware-interfaces')

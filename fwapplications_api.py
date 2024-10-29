@@ -38,6 +38,10 @@ fwapplication_translators = {
     'remove-app-config':      {'module': __import__('fwtranslate_revert'),            'api':'revert'},
 }
 
+fwappliation_getters = {
+    'get-app-info':           '_get_application_info',
+}
+
 class FWAPPLICATIONS_API(FwCfgRequestHandler):
     """Services class representation.
     """
@@ -102,6 +106,38 @@ class FWAPPLICATIONS_API(FwCfgRequestHandler):
     def start_applications(self):
         self.call_hook('start')
         self.start_applications_thread()
+
+    def call(self, request):
+        req    = request['message']
+        # Try first to get getter handler
+        handler = fwappliation_getters.get(req, None)
+        # If not found call parent conf handler
+        if not handler:
+            return FwCfgRequestHandler.call(self, request)
+
+        # Else call local getter
+        params = request.get('params')
+        handler_func = getattr(self, handler)
+        assert handler_func, 'fwapplication_api: handler=%s not found for req=%s' % (handler, req)
+
+        reply = handler_func(params)
+        if reply['ok'] == 0:
+            self.log.error(f"fwapplication_api: {handler}({format(params)}) failed: {reply['message']}")
+            raise Exception(reply['message'])
+        return reply
+
+    def _get_application_info(self, params):
+        '''
+        {
+            "params": {
+                "identifier": "com.flexiwan.monitorntop",
+                "applicationApi": "get_active_flows",
+                "applicationParams": { ... }
+            }
+        }
+        '''
+        identifier = params.get('identifier')
+        return self._call_application_api_safe(identifier, 'get_application_info', params=params, default_ret={})
 
     def _build_app_instances(self):
         current_dir = str(pathlib.Path(__file__).parent.resolve())
