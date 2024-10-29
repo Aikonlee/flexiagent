@@ -446,7 +446,10 @@ class FwWanMonitor(FwObject):
             else:
                 interfaces = fwglobals.g.router_cfg.get_interfaces(dev_id=route.dev_id)
                 link_monitor_id = interfaces[0].get('monitorInternet') if interfaces else None
-                monitor_disabled = link_monitor_id is None if interfaces else monitor_disabled  # "if interface" since only assigned can be disabled
+                if interfaces:
+                    monitor_disabled = link_monitor_id is None
+                else: # unassigned interfaces
+                    monitor_disabled = not fwglobals.g.cfg.WAN_MONITOR_UNASSIGNED_INTERFACES
 
             if link_monitor_id:
                 link_monitor = fwglobals.g.system_cfg.get_link_monitors(link_monitor_id)
@@ -467,30 +470,16 @@ class FwWanMonitor(FwObject):
                 self.log.debug(f"_get_routes(): Skipping route due to unknown dev_id/tunnel_id. {monitor_route}")
                 continue
 
-            # Filter out routes on interfaces where flexiManage disabled monitoring.
-            # Note the 'monitorInternet' flag might not exist (in case of device
-            # upgrade). In that case we enable the monitoring.
+            # Skip routes on interfaces where monitoring is disabled or on unassigned interfaces (if disabled in fwagent_conf.yaml)
             #
             if monitor_disabled:
                 if not monitor_route.device_id in self.disabled_routes:
-                    self.log.debug("disabled on %s(%s)" % (monitor_route.dev, monitor_route.device_id))
+                    self.log.debug(f"disabled on {monitor_route.dev}({monitor_route.device_id})")
                     self.disabled_routes[monitor_route.device_id] = route
                 continue
             # If monitoring was enabled again, log this.
             if not monitor_disabled and monitor_route.device_id in self.disabled_routes:
-                self.log.debug("enabled on %s(%s)" % (monitor_route.dev, monitor_route.device_id))
-                del self.disabled_routes[monitor_route.device_id]
-
-            # Filter out unassigned interfaces, if fwagent_conf.yaml orders that.
-            #
-            if monitor_route.dev_id and not interfaces and not fwglobals.g.cfg.WAN_MONITOR_UNASSIGNED_INTERFACES:
-                if not monitor_route.device_id  in self.disabled_routes:
-                    self.log.debug(f"disabled on unassigned {monitor_route.dev}({monitor_route.device_id})")
-                    self.disabled_routes[monitor_route.device_id] = monitor_route
-                continue
-            # If interface was assigned again, log this.
-            if monitor_route.dev_id and not interfaces and monitor_route.device_id in self.disabled_routes:
-                self.log.debug(f"enabled on unassigned {monitor_route.dev}({monitor_route.device_id})")
+                self.log.debug(f"enabled on {monitor_route.dev}({monitor_route.device_id})")
                 del self.disabled_routes[monitor_route.device_id]
 
             # if this route is known to us, update statistics from cache

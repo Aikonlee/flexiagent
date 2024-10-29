@@ -118,10 +118,8 @@ class FwJobs(FwObject):
             self.db.pop(self.job_ids.pop(0))
         self.job_ids.append(self.current_job_id)
         datetime_now = datetime.now()
-        received_at = datetime_now.strftime('%b %d, %Y, %I:%M %p')
         request_name = request['message'] if request['message'] != 'aggregated' else "aggregated(%s)" % (str(list(map(lambda x: x['message'], request['params']['requests']))))
         self.db[self.current_job_id] = {
-            'received_at': received_at,
             'request': request_name,
             'state': 'running',
             'errors': [],
@@ -240,18 +238,25 @@ class FwJobs(FwObject):
             if job_ids
             else self.job_ids )
         for job_id in sorted(db_keys):
-            # for the legacy jobs which have no timestamp, offload to
-            # timestamp generated from received_at field
-            received_at = self.db.get(job_id, {}).get('received_at', '')
-            parsed_time = datetime.strptime(received_at, '%b %d, %Y, %I:%M %p')
-            timestamp = self.db.get(job_id, {}).get('timestamp', parsed_time.timestamp())
+            job = self.db.get(job_id, None)
+            if not job:
+                self.log.warning(f"(dump), job id {job_id} is missing in db, skipping")
+                continue
+            timestamp = job.get('timestamp', None)
+            if not timestamp:
+                self.log.warning(f"(dump), timestamp of job id {job_id} is missing")
+                received_at = ""
+                timestamp = 0
+            else:
+                dt = datetime.fromtimestamp(timestamp)
+                received_at = dt.strftime('%b %d, %Y, %I:%M %p')
             job = {
                 'job_id': job_id,
-                'request': self.db.get(job_id, {}).get('request', ''),
+                'request': job.get('request', ''),
                 'received_at': received_at,
-                'errors': self.db.get(job_id, {}).get('errors', []),
-                'state': self.db.get(job_id, {}).get('state', ''),
-                'activity': self.db.get(job_id, {}).get('activity', ''),
+                'errors': job.get('errors', []),
+                'state': job.get('state', ''),
+                'activity': job.get('activity', ''),
                 'timestamp': timestamp,
             }
             jobs.append(job)

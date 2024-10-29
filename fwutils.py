@@ -3590,6 +3590,16 @@ def set_linux_socket_max_receive_buffer_size(value = 1024000):
     else:
         fwglobals.log.debug("Set maximum socket receive buffer size command successfully executed: %s" % (sys_cmd))
 
+def set_linux_max_open_file_descriptor_size(value = 16384):
+    """ Set maximum open file descriptors size to avoid issue "Too many open files"
+    """
+    sys_cmd = f'ulimit -Sn {value}'
+    rc = os.system(sys_cmd)
+    if rc:
+        fwglobals.log.error(f"Set maximum open file descriptors size command failed : {sys_cmd}")
+    else:
+        fwglobals.log.debug(f"Set maximum open file descriptors size command successfully executed: {sys_cmd}")
+
 def set_linux_arp_table_size(gc_thresh1=1024):
     """Increase ARP table size from the default {128,512,1024} to solve the problem
     of the failed DNS resolution in scale test with more than 2000 tunnels:

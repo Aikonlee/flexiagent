@@ -217,6 +217,7 @@ class Fwglobals(FwObject):
             DEFAULT_LTE_SWITCHOVER_INTERVAL           = 60 * 10 #  10 minutes
             DEFAULT_LTE_SWITCHOVER_OPERATOR_INTERVAL  = 60 * 2 #  2 minutes
             DEFAULT_MESSAGE_TRANSMISSION_DELAY_BETWEEN_CHUNKS  = 10 # in milliseconds
+            DEFAULT_VROUTER_API_READ_TIMEOUT = 30 # in seconds
             try:
                 with open(filename, 'r') as conf_file:
                     conf = yaml.load(conf_file, Loader=yaml.SafeLoader)
@@ -245,6 +246,9 @@ class Fwglobals(FwObject):
 
                 # Message Transmission
                 self.MESSAGE_TRANSMISSION_DELAY_BETWEEN_CHUNKS = fwutils.calc_msg_chunk_interval(agent_conf.get('message_transmission',{}).get('delay_between_chunks', DEFAULT_MESSAGE_TRANSMISSION_DELAY_BETWEEN_CHUNKS))
+
+                # vRouter
+                self.VROUTER_API_READ_TIMEOUT = agent_conf.get('vrouter',{}).get('api_read_timeout',  DEFAULT_VROUTER_API_READ_TIMEOUT)
 
                 # Check if config has a valid logical device interface input
                 try:
@@ -282,6 +286,8 @@ class Fwglobals(FwObject):
                 self.WATCHDOG_ROUTER_CFG_WINDOW        = DEFAULT_WATCHDOG_ROUTER_CFG_WINDOW
 
                 self.MESSAGE_TRANSMISSION_DELAY_BETWEEN_CHUNKS = fwutils.calc_msg_chunk_interval(DEFAULT_MESSAGE_TRANSMISSION_DELAY_BETWEEN_CHUNKS)
+
+                self.VROUTER_API_READ_TIMEOUT          = DEFAULT_VROUTER_API_READ_TIMEOUT
             if self.DEBUG and log:
                 log.set_level(FWLOG_LEVEL_DEBUG)
             self.debug = None
@@ -598,9 +604,12 @@ class Fwglobals(FwObject):
         # Set sys params to setup VPP coredump
         fw_vpp_coredump_utils.vpp_coredump_sys_setup()
 
-        # Increase allowed max socket receive buffer size to 2Mb
+        # Increase allowed max socket receive buffer size to 16Mb
         # VPPSB need that to handle more netlink events on a heavy load
-        fwutils.set_linux_socket_max_receive_buffer_size(2048000)
+        fwutils.set_linux_socket_max_receive_buffer_size(16777216)
+
+        # Increase max open file descriptors size to 16384 to avoid issue "Too many open files"
+        fwutils.set_linux_max_open_file_descriptor_size(16384)
 
         # Increase ARP table size to avoid DNS resolution failures on scale
         fwutils.set_linux_arp_table_size()

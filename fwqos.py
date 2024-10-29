@@ -2051,6 +2051,7 @@ class FwQoS(FwObject):
 
         # Update interface policer with new bandwidth values
         self.get_modify_interface_policer_command (dev_id, rx_Bps, cmd_list)
+        self.get_interface_policer_attach_command (dev_id, dev_id, cmd_list)
 
         # Update classifier policer with new bandwidth values
         self.get_modify_classification_policer_command \
