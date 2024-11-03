@@ -22,6 +22,9 @@
 
 import os
 import sys
+import json
+import requests
+from requests.models import PreparedRequest
 
 current_dir = os.path.dirname(os.path.realpath(__file__))
 applications_dir = os.path.join(current_dir, "../")
@@ -34,6 +37,14 @@ from applications.fwapplication_interface import FwApplicationInterface
 import fw_os_utils
 
 class Application(FwApplicationInterface):
+
+    def __init__(self):
+        super(Application, self).__init__()
+        self.server = 'http://admin:admin@localhost:9000'
+        self.api_to_url = {
+            'get_active_interfaces': '/lua/rest/v2/get/ntopng/interfaces.lua',
+            'get_active_flows': '/lua/rest/v2/get/flow/active.lua'
+        }
 
     def install(self, params):
         """Install NTOP-NG on host.
@@ -158,14 +169,44 @@ class Application(FwApplicationInterface):
         networks = []
         return networks
 
-    def get_application_info(self, params):
+    def exec_server_request(self, query, url, method, headers=[], body=None):
+        req = PreparedRequest()
+        url = self.server + url
+        req.prepare_url(url, query)
+        # TBD: Set headers
+        if (method=='GET'):      resp = requests.get(req.url)
+        elif (method=='POST'):   resp = requests.post(req.url, json=body)
+        elif (method=='PUT'):    resp = requests.put(req.url, json=body)
+        elif (method=='DELETE'): resp = requests.delete(req.url,json=body)
+
+        if resp.status_code != 200: return (None, 'Bad response')
+        if resp.headers['Content-Type'] != 'application/json': return (None, 'Wrong response type')
+
+        parsed = json.loads(resp.text)
+        return (parsed['rsp'], None)
+
+    def get_application_info(self, **params):
         '''
         {
             "params": {
                 "identifier": "com.flexiwan.monitorntop",
                 "applicationApi": "get_active_flows",
+                "applicationQueries": { ... }
                 "applicationParams": { ... }
             }
         }
         '''
         self.log.info(f'get_application_info called with {params}')
+        url = self.api_to_url.get(params['applicationApi'])
+        if not url: return {'ok':0, 'message':'API not found'}
+        res, err = self.exec_server_request(
+            url=url,
+            query=params.get('applicationQueries',{}),
+            method='GET',
+            headers=[],
+            body=None
+        )
+
+        # TBD: Check error
+        return {'identity':'com.flexiwan.monitorntop',
+                'ok':1, 'message':res}

@@ -137,7 +137,8 @@ class FWAPPLICATIONS_API(FwCfgRequestHandler):
         }
         '''
         identifier = params.get('identifier')
-        return self._call_application_api_safe(identifier, 'get_application_info', params=params, default_ret={})
+        return self._call_application_api_safe(identifier, 'get_application_info',
+                                               params=params, default_ret={'ok':0, 'message':'Application api not found'})
 
     def _build_app_instances(self):
         current_dir = str(pathlib.Path(__file__).parent.resolve())
