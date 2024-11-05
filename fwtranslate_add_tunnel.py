@@ -1792,6 +1792,16 @@ def _add_peer(cmd_list, params, peer_loopback_cache_key, bridge_cache_key):
 
     _add_ikev2(cmd_list, params, params['dst'], tunnel_cache_key, auth_method, None)
 
+def handle_fqdn_tunnel(params, prev_ip_addresses, ip_addresses):
+    fwglobals.g.handle_request({
+        'message': 'remove-tunnel',
+        'params': params
+    })
+    fwglobals.g.handle_request({
+        'message': 'add-tunnel',
+        'params': params
+    })
+
 def add_tunnel(params):
     """Generate commands to add tunnel into VPP.
 
@@ -1799,7 +1809,40 @@ def add_tunnel(params):
 
     :returns: List of commands.
     """
+    # copy params to avoid saving translation-only changes to the router config DB
+    params = copy.deepcopy(params)
+
     cmd_list = []
+
+    if params.get('dst-type') == 'fqdn':
+        fqdn = params.get('dst')
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']      = "set"
+        cmd['cmd']['object']    = "fwglobals.g.fqdn_resolver"
+        cmd['cmd']['descr']     = f"add {fqdn} to the FQDN resolver thread"
+        cmd['cmd']['params']    = {
+            'fqdn'       : fqdn,
+            'func_module': 'fwtranslate_add_tunnel',
+            'func_name'  : 'handle_fqdn_tunnel',
+            'func_params': { 'params': copy.deepcopy(params) }
+        }
+        cmd['cmd']['cache_ret_val'] = ('callback_id', 'callback_id')
+        cmd['revert'] = {}
+        cmd['revert']['func']   = "unset"
+        cmd['revert']['object'] = "fwglobals.g.fqdn_resolver"
+        cmd['revert']['descr']  = f"remove {fqdn} from the FQDN resolver thread"
+        cmd['revert']['params'] = {
+            'fqdn'  : fqdn,
+            'substs': [ { 'add_param':'callback_id', 'val_by_key':'callback_id'} ]
+        }
+        cmd_list.append(cmd)
+
+        resolved = fwglobals.g.fqdn_resolver.get(fqdn)
+        if not resolved:
+            return cmd_list
+        params['dst'] = resolved[0]
+
     loop0_ip = ''
     remote_loop0_ip = None
     routing = None

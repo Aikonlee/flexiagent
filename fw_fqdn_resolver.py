@@ -102,10 +102,6 @@ class FwFqdnResolver(FwObject):
                 self.log.error(f'The provided callback_id ({callback_id}) was not found')
                 raise Exception('The provided callback_id was not found')
 
-        if not callback_id or not current_fqdn['callbacks']:
-            self.log.info(f'The fqdn "{fqdn}" is not relevant anymore')
-            self.db.delete(db_key)
-
     def _exec_dns_lookup(self, fqdn):
         try:
             _, _, ip_addr_list = socket.gethostbyname_ex(fqdn)
