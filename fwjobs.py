@@ -24,10 +24,24 @@ import json
 import traceback
 from datetime import datetime
 
-import fwutils
 
 from fwobject import FwObject
 from fwsqlitedict import FwSqliteDict
+
+# FwJsonEncoder implementation was copied on purpose from fwutils and as result
+# allowed removing `import fwutils` which caused circular dependency exception
+# issue during unit tests.
+class FwJsonEncoder(json.JSONEncoder):
+    '''Customization of the JSON encoder that is able to serialize simple
+    Python objects, e.g. FwMultilinkLink. This encoder should be used within
+    json.dump/json.dumps calls.
+    '''
+    def default(self, o):
+        try:
+            serialized = str(o)      # Firstly, probe the existence of __str__()
+        except:
+            serialized = o.__dict__  # As a last resort, assume complex object
+        return serialized
 
 class FwJobs(FwObject):
     """This is the class representation of received and processed job database.
@@ -287,7 +301,7 @@ class FwJobs(FwObject):
 
     def dumps(self):
         """Dumps stored jobs into printable string."""
-        return json.dumps(self.dump(), indent=2, sort_keys=True, cls=fwutils.FwJsonEncoder)
+        return json.dumps(self.dump(), indent=2, sort_keys=True, cls=FwJsonEncoder)
 
     def update_job_error(self, error, job_id=None):
         """Updates job error.
