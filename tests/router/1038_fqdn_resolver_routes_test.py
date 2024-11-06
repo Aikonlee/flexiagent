@@ -32,6 +32,7 @@ import fwtests
 cli_path                          = __file__.replace('.py', '')
 cli_file_initial_cfg              = os.path.join(cli_path, 'initial_cfg.cli')
 cli_file_fqdn_routes_add          = os.path.join(cli_path, 'fqdn_routes_add.cli')
+cli_file_fqdn_routes_remove       = os.path.join(cli_path, 'fqdn_routes_remove.cli')
 
 def get_routing_table():
     return subprocess.check_output('ip r', shell=True).decode()
@@ -101,6 +102,13 @@ def test():
             time.sleep(5)
             updated_routes = get_routing_table()
             assert fake_ip_2 in updated_routes, f'{fake_ip_2} does not exist in the routing table (multiple) after manually removal'
+
+            # Install the route with the fake domain
+            (ok, err_str) = agent.cli(f'-f {cli_file_fqdn_routes_remove}')
+            assert ok, err_str
+            time.sleep(5)
+            routing_table_after_removal = get_routing_table()
+            assert routing_table_after_removal == start_routing_table, 'routing table should not contain the fqdn route after remove-route'
         finally:
             # restore the original /etc/hosts file
             os.system('cp /etc/hosts.orig /etc/hosts')

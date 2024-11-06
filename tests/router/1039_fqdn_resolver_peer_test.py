@@ -31,6 +31,7 @@ import fwtests
 
 cli_path                          = __file__.replace('.py', '')
 cli_file_initial_cfg              = os.path.join(cli_path, 'initial_cfg.cli')
+cli_file_remove_tunnels           = os.path.join(cli_path, 'remove_tunnel.cli')
 
 def get_vpp_tunnels():
     return subprocess.check_output('vppctl show vxlan tunnel', shell=True).decode()
@@ -66,10 +67,17 @@ def test():
             tunnels = get_vpp_tunnels()
             assert fake_ip_2 in tunnels, f'there should be tunnels with updated resolved ({fake_ip_2}) destination'
 
+            # remove the ip, and ensure there is no tunnel
             os.system("sed -i '$d' /etc/hosts")
             time.sleep(5)
             tunnels = get_vpp_tunnels()
             assert 'No vxlan tunnels' in tunnels, 'tunnel should be removed'
+
+            # add the tunnel back, and check remove-tunnel request
+            os.system(f'echo "{fake_ip} {fake_domain}" >> /etc/hosts')
+            time.sleep(5)
+            (ok, err_str) = agent.cli(f'-f {cli_file_remove_tunnels}')
+            assert ok, err_str
         finally:
             # restore the original /etc/hosts file
             os.system('cp /etc/hosts.orig /etc/hosts')

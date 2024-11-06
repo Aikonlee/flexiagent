@@ -32,6 +32,7 @@ class FwFqdnResolver(FwObject):
         self.db = fwglobals.g.db
         self.db_prefix = 'fqdn_resolver'
         self.thread_monitor_fqdn = None
+        self.resolve = True
 
     def __enter__(self):
         return self
@@ -88,19 +89,28 @@ class FwFqdnResolver(FwObject):
             return []
         return current_fqdn.get('ips', [])
 
-    def unset(self, fqdn, callback_id=None):
-        db_key = f'{self.db_prefix}/{fqdn}'
-        current_fqdn = self.db.fetch(db_key)
-        if not current_fqdn:
-            return
+    def unset(self, fqdn, callback_id=None, reset_ips=True):
+        try:
+            self.resolve = False
 
-        if callback_id:
-            if callback_id in current_fqdn['callbacks']:
-                del current_fqdn['callbacks'][callback_id]
-                self.db.put(db_key, current_fqdn)
-            else:
-                self.log.error(f'The provided callback_id ({callback_id}) was not found')
-                raise Exception('The provided callback_id was not found')
+            db_key = f'{self.db_prefix}/{fqdn}'
+            current_fqdn = self.db.fetch(db_key)
+            if not current_fqdn:
+                return
+
+            # Trigger the remove callback by setting empty IP list
+            if reset_ips:
+                self._handle_fqdn_change(fqdn, current_fqdn, [])
+
+            if callback_id:
+                if callback_id in current_fqdn['callbacks']:
+                    del current_fqdn['callbacks'][callback_id]
+                    self.db.put(db_key, current_fqdn)
+                else:
+                    self.log.error(f'The provided callback_id ({callback_id}) was not found')
+                    raise Exception('The provided callback_id was not found')
+        finally:
+            self.resolve = True
 
     def _exec_dns_lookup(self, fqdn):
         try:
@@ -113,7 +123,7 @@ class FwFqdnResolver(FwObject):
             return []
 
     def monitor_thread_func(self, ticks):
-        if fwglobals.g.router_api.state_is_starting_stopping():
+        if fwglobals.g.router_api.state_is_starting_stopping() or not self.resolve:
             return
 
         if ticks % 3 != 0:
@@ -122,29 +132,39 @@ class FwFqdnResolver(FwObject):
         fqdns = dict(self.db.fetch(self.db_prefix, {}))
         for fqdn, data in fqdns.items():
             current_ip_addresses = data.get('ips')
-            callbacks = data.get('callbacks', {})
+            callbacks            = data.get('callbacks')
+
+            if not callbacks:
+                continue
 
             ip_addresses = self._exec_dns_lookup(fqdn)
             # compare two lists regardless of order, hence use "set"
             if set(current_ip_addresses) == set(ip_addresses):
                 continue
 
-            self.log.debug(f'Change detected in the resolved IPs for {fqdn}: {current_ip_addresses} -> {ip_addresses}')
-            data['ips'] = ip_addresses
-            self.db.put(f'{self.db_prefix}/{fqdn}', data)
+            self._handle_fqdn_change(fqdn, data, ip_addresses)
 
-            for callback in callbacks.values():
-                func_module = callback.get('func_module')
-                func_name   = callback.get('func_name')
-                func_params = callback.get('func_params', {})
+    def _handle_fqdn_change(self, fqdn, data, ip_addresses):
+        current_ip_addresses = data.get('ips')
 
-                final_params = {
+        self.log.debug(f'Change detected in the resolved IPs for {fqdn}: {current_ip_addresses} -> {ip_addresses}')
+
+        data['ips'] = ip_addresses
+        self.db.put(f'{self.db_prefix}/{fqdn}', data)
+
+        callbacks = data.get('callbacks', {})
+        for callback in callbacks.values():
+            func_module = callback.get('func_module')
+            func_name   = callback.get('func_name')
+            func_params = callback.get('func_params', {})
+
+            final_params = {
                     'prev_ip_addresses': current_ip_addresses,
                     'ip_addresses': ip_addresses,
                     **func_params
                 }
 
-                try:
-                    fwutils.call_function_by_names(func_module, func_name, **final_params)
-                except Exception as e:
-                    self.log.error(f'failed to call callback({func_module}, {func_name}, {func_params}): {e}')
+            try:
+                fwutils.call_function_by_names(func_module, func_name, **final_params)
+            except Exception as e:
+                self.log.error(f'failed to call callback({func_module}, {func_name}, {func_params}): {e}')
