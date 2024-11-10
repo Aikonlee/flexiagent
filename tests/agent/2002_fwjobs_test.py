@@ -16,19 +16,19 @@ class TestJobs:
     @pytest.mark.parametrize(
         "jobs_db,filter,expected_count",
         [
-            (".jobs.sqlite.good", None, 16),
+            (f"{test_dir}/.jobs.sqlite.good", None, 16),
             #  empty list
-            (".jobs.sqlite.good", [], 16),
+            (f"{test_dir}/.jobs.sqlite.good", [], 16),
             #  one available, one not available
-            (".jobs.sqlite.good", ["96123", "96123112"], 1),
+            (f"{test_dir}/.jobs.sqlite.good", ["96123", "96123112"], 1),
             #  one available, one not available (available second)
-            (".jobs.sqlite.good", ["1234", "96123"], 1),
+            (f"{test_dir}/.jobs.sqlite.good", ["1234", "96123"], 1),
             #  two available
-            (".jobs.sqlite.good", ["96123", "96122"], 2),
+            (f"{test_dir}/.jobs.sqlite.good", ["96123", "96122"], 2),
             #  two not available
-            (".jobs.sqlite.good", ["1234", "12345"], 0),
+            (f"{test_dir}/.jobs.sqlite.good", ["1234", "12345"], 0),
             #  database with one job which has 'created_at' field missing
-            (".jobs.sqlite.bad", None, 16),
+            (f"{test_dir}/.jobs.sqlite.bad", None, 16),
         ],
     )
     def test_dump(self, jobs_db, filter, expected_count):
@@ -40,7 +40,7 @@ class TestJobs:
 
     @pytest.mark.parametrize(
         "jobs_db",
-        [(".jobs.sqlite.good"), (".jobs.sqlite.bad")],
+        [(f"{test_dir}/.jobs.sqlite.good"), (f"{test_dir}/.jobs.sqlite.bad")],
     )
     def test_with_predefined_job_ids(self, jobs_db):
         jobs = FwJobs(jobs_db)
@@ -53,7 +53,7 @@ class TestJobs:
 
     @pytest.mark.parametrize(
         "jobs_db",
-        [(".jobs.sqlite.good"), (".jobs.sqlite.bad")],
+        [(f"{test_dir}/.jobs.sqlite.good"), (f"{test_dir}/.jobs.sqlite.bad")],
     )
     def test_dumps(self, jobs_db):
         jobs = FwJobs(jobs_db)
