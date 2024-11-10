@@ -23,8 +23,11 @@
 import os
 import sys
 import json
+from os.path import exists
 import requests
 from requests.models import PreparedRequest
+import urllib.request
+import tempfile
 
 current_dir = os.path.dirname(os.path.realpath(__file__))
 applications_dir = os.path.join(current_dir, "../")
@@ -41,6 +44,7 @@ class Application(FwApplicationInterface):
     def __init__(self):
         super(Application, self).__init__()
         self.server = 'http://admin:admin@localhost:9000'
+        self.db_file = '/etc/ntopng/ntopng_db.json'
         self.api_to_url = {
             'get_active_interfaces': '/lua/rest/v2/get/ntopng/interfaces.lua',
             'get_active_flows': '/lua/rest/v2/get/flow/active.lua'
@@ -54,7 +58,35 @@ class Application(FwApplicationInterface):
         :returns: (True, None) tuple on success, (False, <error string>) on failure.
         """
         try:
-            self.log.info(f'application installed successfully')
+            installed = os.popen("dpkg -l | grep -E '^ii' | grep ntopng").read()
+            dir_is_empty = exists('/etc/ntopng') and len(os.listdir('/etc/ntopng')) == 0
+            if installed and not dir_is_empty:
+                self.log.info(f'NTOP-NG already installed, skipping')
+                return
+
+            # Install ntop repository
+            tmpfile = os.path.join(tempfile.gettempdir(), 'apt-ntop-stable.deb')
+            distro = os.popen('lsb_release -rs').read().strip()
+            url = f'https://packages.ntop.org/apt-stable/{distro}/all/apt-ntop-stable.deb'
+            urllib.request.urlretrieve(url, tmpfile)
+
+            commands = [
+                'apt-get update && apt-get install -y software-properties-common',
+                'add-apt-repository universe',
+                f'apt install {tmpfile}',
+            ]
+            fw_os_utils.run_linux_commands(commands)
+
+            # Installing ntop packages
+            commands = [
+                'apt-get clean all',
+                'apt-get update',
+                'apt-get install -y pfring-dkms nprobe ntopng n2disk cento',
+            ]
+            fw_os_utils.run_linux_commands(commands)
+            self.stop()
+
+            self.log.info(f'NTOP-NG application installed successfully')
 
         except Exception as e:
             self.log.error(f"install(): {str(e)}")
@@ -70,7 +102,11 @@ class Application(FwApplicationInterface):
         :returns: (True, None) tuple on success, (False, <error string>) on failure.
         """
         try:
-            self.log.info(f"application configurations")
+            self.log.info(f"NTOP-NG application configurations")
+
+            # TBD: Create databases of interfaces
+
+            # TBD: Modify ntopng.conf to listen to interfaces
 
             commands = [
             ]
@@ -122,21 +158,22 @@ class Application(FwApplicationInterface):
         if self.is_app_running():
             if not restart:
                 return
-            self.log.info(f'start({restart}): restarting daemon')
+            self.log.info(f'start({restart}): restarting NTOP-NG')
             self.stop()
 
-        self.log.info(f'daemon is being started')
-        #os.system(f'sudo systemctl restart ntopng')
+        # TBD: Add tap interfaces to vpp
+
+        os.system(f'sudo systemctl start ntopng')
+        self.log.info(f'NTOP-NG is being started')
 
     def stop(self):
         self.log.info(f'Stopping NTOPNG')
-        # if self.is_app_running():
-        #     killed = fw_os_utils.kill_process('ntopng')
-        #     if killed:
-        #         self.log.info(f'daemon is stopped')
-        #         os.system(f'echo "" > {cfg["openvpn_status_file"]}')
-        #     else:
-        #         self.log.excep('stop(): failed to kill openvpn')
+        if self.is_app_running():
+            os.system(f'sudo systemctl stop ntopng')
+
+            #TBD: Remove tap interfaces from vpp
+
+            self.log.info(f'NTOP-NG is stopped')
 
     def on_watchdog(self):
         app_is_running = self.is_app_running()
@@ -151,8 +188,7 @@ class Application(FwApplicationInterface):
         return True if self._ntopng_pid() else False
 
     def get_log_filename(self):
-        # return cfg['openvpn_log_file']
-        return None
+        return '/var/log/ntopng.log'
 
     def get_interfaces(self, type='lan', vpp_interfaces=False, linux_interfaces=False):
          return []
@@ -163,6 +199,7 @@ class Application(FwApplicationInterface):
 
     def get_fwdump_files(self):
         return [
+            '/var/log/ntopng.log',
         ]
 
     def get_networks(self, for_bgp=False, for_ospf=False):
@@ -171,6 +208,7 @@ class Application(FwApplicationInterface):
 
     def exec_server_request(self, query, url, method, headers=[], body=None):
         req = PreparedRequest()
+        # TBD: Get port from configuration
         url = self.server + url
         req.prepare_url(url, query)
         # TBD: Set headers
