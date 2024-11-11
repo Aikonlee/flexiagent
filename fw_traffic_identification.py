@@ -112,6 +112,54 @@ class FwTrafficIdentifications(FwObject):
             values.remove(traffic_id)
             dict_store[key] = values
 
+    def reset_vpp_acl_indexes(self):
+        for traffic_id in self.traffic_id_map:
+            if 'vpp_acl_indexes' in self.traffic_id_map:
+                self.traffic_id_map[traffic_id]['vpp_acl_indexes'] = []
+
+    def get_traffic_vpp_acl_indexes(self, traffic_id):
+        if not traffic_id in self.traffic_id_map:
+            return {}
+        return self.traffic_id_map[traffic_id].get('vpp_acl_indexes', {})
+
+    def add_remove_app_vpp_acl_index(self, is_add, traffic_id, acl_index, acl_parameters=None):
+        if not traffic_id in self.traffic_id_map:
+            return
+
+        traffic = self.traffic_id_map[traffic_id]
+        if 'vpp_acl_indexes' not in traffic:
+            traffic['vpp_acl_indexes'] = {}
+
+        if acl_index not in traffic['vpp_acl_indexes']:
+            traffic['vpp_acl_indexes'][acl_index] = {}
+
+        if is_add:
+            traffic['vpp_acl_indexes'][acl_index].update(acl_parameters or {})
+        else:
+            del traffic['vpp_acl_indexes'][acl_index]
+
+        # SqlDict can't handle in-memory modifications, so we have to replace whole top level dict
+        self.traffic_id_map[traffic_id] = traffic
+
+    def update_traffic_identification_ips(self, traffic_id, ip_list):
+        if not traffic_id in self.traffic_id_map:
+            return
+        traffic = self.traffic_id_map[traffic_id]
+        traffic['rules'] = ip_list
+        # SqlDict can't handle in-memory modifications, so we have to replace whole top level dict
+        self.traffic_id_map[traffic_id] = traffic
+
+    def get_app_attributes(self, traffic_id):
+        """Looks up the traffic identification database and returns application attributes
+
+        :param traffic_id: String identifier representing a traffic
+        :return: Tuple of three items: category, service_class, importance
+        """
+        if not traffic_id in self.traffic_id_map:
+            return None, None, None
+        traffic = self.traffic_id_map[traffic_id]
+        return traffic.get('category'), traffic.get('serviceClass'), traffic.get('importance')
+
     def add_traffic_identification(self, traffic):
         """ Adds traffic identification to the traffic identifier database
 
@@ -187,4 +235,4 @@ class FwTrafficIdentifications(FwObject):
                                      "importance": traffic.get('importance')})
             rules.extend(traffic_rules)
 
-        return rules
+        return rules, list(traffic_id_set)

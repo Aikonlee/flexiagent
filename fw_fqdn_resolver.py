@@ -89,7 +89,7 @@ class FwFqdnResolver(FwObject):
             return []
         return current_fqdn.get('ips', [])
 
-    def unset(self, fqdn, callback_id=None, reset_ips=True):
+    def unset(self, fqdn, callback_id=None, keep_resolution=False):
         try:
             self.resolve = False
 
@@ -99,7 +99,7 @@ class FwFqdnResolver(FwObject):
                 return
 
             # Trigger the remove callback by setting empty IP list
-            if reset_ips:
+            if not keep_resolution:
                 self._handle_fqdn_change(fqdn, current_fqdn, [])
 
             if callback_id:

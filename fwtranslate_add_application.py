@@ -20,7 +20,6 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 ################################################################################
 
-from fw_traffic_identification import TRAFFIC_IMPORTANCE_VALUES, TRAFFIC_SERVICE_CLASS_VALUES
 from fw_traffic_identification import APP_CLASSIFICATION_ACLS_LIST_ID
 import fwglobals
 import fw_acl_command_helpers
@@ -73,40 +72,88 @@ def _add_traffic_identification(params, cmd_list):
     cmd_list.append(cmd)
 
 
-def _add_traffic_identification_acl(traffic, acl_key_list, cmd_list):
+def _add_traffic_identification_acl(app, acl_key_list, cmd_list):
     """
     Generate commands to match Application / Traffic Identification as ACLs
     The match definition ACLs are programmed with the configured service-class and
     importance attributes
 
-    :param traffic: Parameters (IP/Port/Protocol) defining the application / traffic identification
+    :param app: Application object
     :type traffic: dict
     :param acl_key_list: An array to store the key of the generated ACL
     :type acl_key_list: Array
     :param cmd_list: Array to store the generated configuration commands
     :type cmd_list: Array
     """
-    service_class = TRAFFIC_SERVICE_CLASS_VALUES.get(traffic.get('serviceClass', 'default'))
-    importance = TRAFFIC_IMPORTANCE_VALUES.get(traffic.get('importance', 'low'))
-    traffic_id = traffic.get("id")
-    destination = {}
-    destination['ipProtoPort'] = traffic['rules']
-    rule_id1 = 'fw_app_rule_%s' % (traffic_id)
-    acl_user_attr = fw_acl_command_helpers.build_acl_user_attributes (0, service_class, importance)
-    cmd1 = fw_acl_command_helpers.add_acl_rule\
-               (rule_id1, None, destination, True, False, False, acl_user_attr)
-    if cmd1:
-        rule_id2 = 'fw_app_rule_%s_reverse' % (traffic_id)
-        cmd2 = fw_acl_command_helpers.add_acl_rule\
-                    (rule_id2, None, destination, True, True, False, acl_user_attr)
-    if cmd1 and cmd2:
-        cmd_list.append(cmd1)
-        cmd_list.append(cmd2)
-        acl_key_list.append(rule_id1)
-        acl_key_list.append(rule_id2)
-    else:
-        fwglobals.log.error('Application ACLs : ACL generate failed - Index %s' % (traffic_id))
+    service_class = app.get('serviceClass', 'default')
+    importance    = app.get('importance', 'low')
+    traffic_id    = app.get("id")
+    fqdn          = app.get('fqdn')
 
+    acl_user_attr = fw_acl_command_helpers.build_acl_user_attributes(0, service_class, importance)
+
+    destination   = {}
+    if fqdn:
+        destination['trafficId'] = traffic_id
+    else:
+        destination['ipProtoPort'] = app['rules']
+
+    acl_id_1 = f'fw_app_rule_{traffic_id}'
+    acl_id_2 = f'fw_app_rule_{traffic_id}_reverse'
+
+    commands1 = fw_acl_command_helpers.generate_add_acl_rule_commands(
+        acl_id=acl_id_1,
+        source=None,
+        destination=destination,
+        permit=True,
+        is_ingress=False,
+        acl_user_attr=acl_user_attr,
+        app_id=traffic_id
+    )
+
+    commands2 = fw_acl_command_helpers.generate_add_acl_rule_commands(
+        acl_id=acl_id_2,
+        source=None,
+        destination=destination,
+        permit=True,
+        is_ingress=True,
+        acl_user_attr=acl_user_attr,
+        app_id=traffic_id
+    )
+
+    if not commands1 or not commands2:
+        fwglobals.log.error(f'Application ACLs : ACL generate failed - Index {traffic_id}')
+        return
+
+    cmd_list.extend(commands1)
+    cmd_list.extend(commands2)
+    acl_key_list.append(acl_id_1)
+    acl_key_list.append(acl_id_2)
+
+    if fqdn:
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']      = "set"
+        cmd['cmd']['object']    = "fwglobals.g.fqdn_resolver"
+        cmd['cmd']['descr']     = f"add {fqdn} to the FQDN resolver thread"
+        cmd['cmd']['params']    = {
+            'fqdn'  : fqdn,
+            'func_module': 'fw_acl_command_helpers',
+            'func_name'  : 'handle_app_fqdn_change',
+            'func_params': {
+                'traffic_id': traffic_id,
+            }
+        }
+        cmd['cmd']['cache_ret_val'] = ('callback_id', 'callback_id')
+        cmd['revert'] = {}
+        cmd['revert']['func']   = "unset"
+        cmd['revert']['object'] = "fwglobals.g.fqdn_resolver"
+        cmd['revert']['descr']  = f"remove {fqdn} from the FQDN resolver thread"
+        cmd['revert']['params'] = {
+            'fqdn'  : fqdn,
+            'substs': [ { 'add_param':'callback_id', 'val_by_key':'callback_id'} ]
+        }
+        cmd_list.append(cmd)
 
 def _get_classification_setup_command(app_acl_ids, cmd_list):
     """

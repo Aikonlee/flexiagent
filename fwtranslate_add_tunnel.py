@@ -1833,8 +1833,8 @@ def add_tunnel(params):
         cmd['revert']['object'] = "fwglobals.g.fqdn_resolver"
         cmd['revert']['descr']  = f"remove {fqdn} from the FQDN resolver thread"
         cmd['revert']['params'] = {
-            'fqdn'     : fqdn,
-            'reset_ips': False, # we inject pair of remove and add, so keep the ips
+            'fqdn'           : fqdn,
+            'keep_resolution': True, # we inject pair of remove and add tunnel. Keep the ips as the add-tunnel needs to use it
             'substs': [ { 'add_param':'callback_id', 'val_by_key':'callback_id'} ]
         }
         cmd_list.append(cmd)

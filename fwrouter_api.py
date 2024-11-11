@@ -1826,6 +1826,9 @@ class FWROUTER_API(FwCfgRequestHandler):
         # Reset Flexiwan Firewall contexts on VPP start
         fwfirewall.clean_db(reset_vxlan_nat_processed=True)
 
+        # Reset saved VPP ACLs indexes
+        fwglobals.g.traffic_identifications.reset_vpp_acl_indexes()
+
         # Connection recovery feature needs a Linux interface PCI-to-name mapping.
         # Save this mapping before VPP starts, as interfaces will then be under DPDK control.
         fwnetplan.save_dev_id_to_kernel_mapping()

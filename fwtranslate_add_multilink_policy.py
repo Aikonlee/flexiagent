@@ -201,10 +201,10 @@ def _traffic_to_acl_rules(rules):
             proto = [ fwutils.proto_map['any'] ] if not ports else \
                     [ fwutils.proto_map['udp'] , fwutils.proto_map['tcp'] ]
 
-        serviceClass = TRAFFIC_SERVICE_CLASS_VALUES.get(traffic_rule.get('serviceClass', 'default'))
-        importance = TRAFFIC_IMPORTANCE_VALUES.get(traffic_rule.get('importance', 'low'))
+        service_class = traffic_rule.get('serviceClass', 'default')
+        importance = traffic_rule.get('importance', 'low')
 
-        acl_user_attr = fw_acl_command_helpers.build_acl_user_attributes (0, serviceClass, importance)
+        acl_user_attr = fw_acl_command_helpers.build_acl_user_attributes (0, service_class, importance)
         for p in proto:
             acl_rules.append({
                 'is_permit': 1, 'is_ipv6': 0, 'proto': p,
@@ -257,12 +257,16 @@ def add_multilink_policy(params):
         # rules into list of ACL matching rules that later will be feed into the
         # single ACL object that will serve the policy.
         #
-        traffic_rules = []
-        tag = ''
+        destination        = {}
+        traffic_class      = None
+        traffic_importance = None
+        app_id             = None
 
-        prefix = rule['classification'].get('prefix')
+        prefix      = rule['classification'].get('prefix')
         if prefix:
-            traffic_rules = [ prefix ]
+            destination['ipProtoPort'] = prefix
+            traffic_class              = 'default'
+            traffic_importance         = 'low'
         else:
             app = rule['classification']['application']
             traffic_id         = app.get('appId')
@@ -270,38 +274,27 @@ def add_multilink_policy(params):
             traffic_class      = app.get('serviceClass')
             traffic_importance = app.get('importance')
 
-            traffic_rules = fwglobals.g.traffic_identifications.get_traffic_rules(
-                                traffic_id, traffic_category, traffic_class, traffic_importance)
+            if traffic_category: # category based
+                destination['trafficTags'] = {
+                    'category': traffic_category,
+                    'service_class': traffic_class,
+                    'importance': traffic_importance
+                }
+            else: # application based
+                destination['trafficId'] = traffic_id
+                traffic_category, traffic_class, traffic_importance = fwglobals.g.traffic_identifications.get_app_attributes(traffic_id)
+                app_id = traffic_id
 
-        acl_rules = _traffic_to_acl_rules(traffic_rules)
-
-        # acl.api.json: acl_add_replace (..., tunnel <type vl_api_acl_rule_t>, ...)
-        cmd = {}
-        cmd['cmd'] = {}
-        cmd['cmd']['func']   = "call_vpp_api"
-        cmd['cmd']['object'] = "fwglobals.g.router_api.vpp_api"
-        cmd['cmd']['params'] = {
-                        'api':  "acl_add_replace",
-                        'args': {
-                            'acl_index': ctypes.c_uint(-1).value,
-                            'count':     len(acl_rules),
-                            'r':         acl_rules,
-                            'tag':       tag
-                        }
-        }
-        cmd['cmd']['cache_ret_val'] = ('acl_index', cache_key)
-        cmd['cmd']['descr'] = f"add ACL for policy {rule['id']}"
-        cmd['revert'] = {}
-        cmd['revert']['func']   = "call_vpp_api"
-        cmd['revert']['object'] = "fwglobals.g.router_api.vpp_api"
-        cmd['revert']['params'] = {
-                        'api':  "acl_del",
-                        'args': {
-                            'substs': [ {'add_param':'acl_index', 'val_by_key':cache_key} ]
-                        },
-        }
-        cmd['revert']['descr'] = f"remove ACL for policy {rule['id']}"
-        cmd_list.append(cmd)
+        acl_user_attr = fw_acl_command_helpers.build_acl_user_attributes(0, traffic_class, traffic_importance)
+        cmd_list.extend(fw_acl_command_helpers.generate_add_acl_rule_commands(
+            acl_id=cache_key,
+            source=None,
+            destination=destination,
+            permit=True,
+            is_ingress=None, # None = both sides
+            acl_user_attr=acl_user_attr,
+            app_id=app_id
+        ))
 
         # Now build translation that creates Policy object in VPP.
         #
@@ -323,7 +316,7 @@ def add_multilink_policy(params):
                         'fallback': fallback, 'order': order, 'priority': priority,
                         'override_default_route': override_default_route,
                         'attach_to_wan': attach_to_wan,
-                        'substs' : [{'add_param': 'acl_id', 'val_by_key': cache_key}]
+                        'substs' : [{'add_param': 'acl_index', 'val_by_key': cache_key}]
         }
         cmd['revert'] = {}
         cmd['revert']['func']   = "vpp_multilink_update_policy_rule"
@@ -334,7 +327,7 @@ def add_multilink_policy(params):
                         'fallback': fallback, 'order': order, 'priority': priority,
                         'override_default_route': override_default_route,
                         'attach_to_wan': attach_to_wan,
-                        'substs' : [{'add_param': 'acl_id', 'val_by_key': cache_key}]
+                        'substs' : [{'add_param': 'acl_index', 'val_by_key': cache_key}]
         }
         cmd_list.append(cmd)
 

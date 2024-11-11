@@ -179,16 +179,26 @@ def add_lan_nat_policy(params):
             in_acl_src = { 'ipPort': {'ip': src_match_prefix } }
             in_acl_dst = { 'ipProtoPort': { 'ip': dst_match_prefix } } if dst_match_prefix else None
             acl_user_attr = fw_acl_command_helpers.build_acl_user_attributes (in_action_id)
-            cmd = fw_acl_command_helpers.add_acl_rule(in_acl_id, in_acl_src, in_acl_dst,
-                                                      0, 1, 0, acl_user_attr)
-            cmd_list.append (cmd)
+            cmd_list.extend(fw_acl_command_helpers.generate_add_acl_rule_commands(
+                acl_id=in_acl_id,
+                source=in_acl_src,
+                destination=in_acl_dst,
+                permit=0,
+                is_ingress=1,
+                acl_user_attr=acl_user_attr
+            ))
 
             out_acl_dst = { 'ipProtoPort': { 'ip': src_nat_prefix } }
             out_acl_src = { 'ipPort': { 'ip': dst_nat_prefix } } if dst_nat_prefix else None
             acl_user_attr = fw_acl_command_helpers.build_acl_user_attributes (out_action_id)
-            cmd = fw_acl_command_helpers.add_acl_rule (out_acl_id, out_acl_src, out_acl_dst,
-                                                       0, 1, 0, acl_user_attr)
-            cmd_list.append (cmd)
+            cmd_list.extend(fw_acl_command_helpers.generate_add_acl_rule_commands(
+                acl_id=out_acl_id,
+                source=out_acl_src,
+                destination=out_acl_dst,
+                permit=0,
+                is_ingress=1,
+                acl_user_attr=acl_user_attr
+            ))
 
             # Maintain the ACL ids in the per interface context - Later to be used in attachment
             interface = rule['source']['interface']
