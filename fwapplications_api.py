@@ -107,13 +107,13 @@ class FWAPPLICATIONS_API(FwCfgRequestHandler):
         self.call_hook('start')
         self.start_applications_thread()
 
-    def call(self, request):
+    def call(self, request, dont_revert_on_failure=False):
         req    = request['message']
         # Try first to get getter handler
         handler = fwappliation_getters.get(req, None)
         # If not found call parent conf handler
         if not handler:
-            return FwCfgRequestHandler.call(self, request)
+            return FwCfgRequestHandler.call(self, request, dont_revert_on_failure)
 
         # Else call local getter
         params = request.get('params')

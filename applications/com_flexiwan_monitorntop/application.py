@@ -28,6 +28,9 @@ import requests
 from requests.models import PreparedRequest
 import urllib.request
 import tempfile
+import shutil
+import re
+import subprocess
 
 current_dir = os.path.dirname(os.path.realpath(__file__))
 applications_dir = os.path.join(current_dir, "../")
@@ -45,6 +48,7 @@ class Application(FwApplicationInterface):
         super(Application, self).__init__()
         self.server = 'http://admin:admin@localhost:9000'
         self.db_file = '/etc/ntopng/ntopng_db.json'
+        self.ntop_conf = '/etc/ntopng/ntopng.conf'
         self.api_to_url = {
             'get_active_interfaces': '/lua/rest/v2/get/ntopng/interfaces.lua',
             'get_active_flows': '/lua/rest/v2/get/flow/active.lua'
@@ -58,7 +62,7 @@ class Application(FwApplicationInterface):
         :returns: (True, None) tuple on success, (False, <error string>) on failure.
         """
         try:
-            installed = os.popen("dpkg -l | grep -E '^ii' | grep ntopng").read()
+            installed = os.popen("dpkg -l | grep -E '^ii' | grep -E 'ii\s+ntopng\s'").read()
             dir_is_empty = exists('/etc/ntopng') and len(os.listdir('/etc/ntopng')) == 0
             if installed and not dir_is_empty:
                 self.log.info(f'NTOP-NG already installed, skipping')
@@ -71,17 +75,17 @@ class Application(FwApplicationInterface):
             urllib.request.urlretrieve(url, tmpfile)
 
             commands = [
-                'apt-get update && apt-get install -y software-properties-common',
-                'add-apt-repository universe',
-                f'apt install {tmpfile}',
+                # 'apt-get update && apt-get install -y software-properties-common',
+                # 'add-apt-repository universe',
+                # f'apt install {tmpfile}',
             ]
             fw_os_utils.run_linux_commands(commands)
 
             # Installing ntop packages
             commands = [
-                'apt-get clean all',
-                'apt-get update',
-                'apt-get install -y pfring-dkms nprobe ntopng n2disk cento',
+                # 'apt-get clean all',
+                # 'apt-get update',
+                # 'apt-get install -y pfring-dkms nprobe ntopng n2disk cento',
             ]
             fw_os_utils.run_linux_commands(commands)
             self.stop()
@@ -94,6 +98,46 @@ class Application(FwApplicationInterface):
             self.uninstall()
             raise e
 
+    def _read_db_data(self):
+        if not exists(self.db_file):
+            return {}
+        with open(self.db_file, 'r') as json_file:
+            data = json.load(json_file)
+        return data
+
+    def _write_db_data(self, data):
+        with open(self.db_file, 'w') as json_file:
+            json.dump(data, json_file)
+
+    def _get_tap_name_from_if_name(self, if_name):
+        return f'tap_{if_name}_ntop'
+
+    def _provision_ntop_conf_file(self, params):
+        prev_file = self.ntop_conf + "~"
+        new_file = self.ntop_conf
+        shutil.copy(new_file, prev_file)
+        with open(prev_file, 'r') as orig_file:
+            lines = orig_file.readlines()
+
+        new_lines = []
+        for line in lines:
+            # Check tags to remove -i, -w, -l
+            if not re.match(r'^\s*-i=|^\s*-w=|^\s*-l=', line):
+                new_lines.append(line)
+
+        # At the end of the file include the relevant config
+        # Interfaces
+        for interface in params['interfaces']:
+            tap_name = self._get_tap_name_from_if_name(interface['ifName'])
+            new_lines.append(f'-i={tap_name}\n')
+        # Port
+        new_lines.append(f'-w={params["serverPort"]}\n')
+        # Login
+        new_lines.append('-l=1\n')
+
+        with open(new_file, 'w') as new_file:
+            new_file.writelines(new_lines)
+
     def configure(self, params):
         """Configure NTOPNG server on host.
 
@@ -104,14 +148,12 @@ class Application(FwApplicationInterface):
         try:
             self.log.info(f"NTOP-NG application configurations")
 
-            # TBD: Create databases of interfaces
+            # Create databases of interfaces
+            self._write_db_data({'interfaces':params.get('interfaces', [])})
 
-            # TBD: Modify ntopng.conf to listen to interfaces
+            # Modify ntopng.conf to listen to interfaces
+            self._provision_ntop_conf_file(params)
 
-            commands = [
-            ]
-
-            fw_os_utils.run_linux_commands(commands)
             self.start(restart=True)
 
         except Exception as e:
@@ -126,10 +168,12 @@ class Application(FwApplicationInterface):
         try:
             self.stop()
 
-            commands = [
-            ]
+            commands = []
             if not files_only:
-                commands.append('apt-get remove -y openvpn')
+                pass
+                # commands.append('sudo apt remove -y pfring-dkms nprobe ntopng n2disk cento')
+                # commands.append('sudo apt remove -y apt-ntop-stable')
+                # commands.append('sudo rm /etc/apt/sources.list.d/ntop.list')
 
             fw_os_utils.run_linux_commands(commands)
 
@@ -149,6 +193,27 @@ class Application(FwApplicationInterface):
     def on_router_is_stopping(self):
         return self.stop()
 
+    def _configure_tap_in_vpp(self, interface):
+        try:
+            host_name = self._get_tap_name_from_if_name(interface['ifName'])
+            dev_id = f'app_com.flexiwan.monitorntop_{interface["ifName"]}'
+            addr = 'NONE'
+            cmd = f'fwagent configure router interfaces create --type lan --host_if_name {host_name} --addr {addr} --no_vppsb --no_ospf --no_bgp --no_features --tap --dev_id {dev_id}'
+            response_data = json.loads(subprocess.check_output(cmd, shell=True, stderr=subprocess.STDOUT).decode())
+            vpp_name = response_data.get('tun_vpp_if_name')
+            if not vpp_name:
+                raise Exception(f'monitorntop: create_tap_in_vpp({addr}): The name of the interface created in VPP was not returned as expected. response_data={str(response_data)}')
+
+            self.log.info(f'TAP created in vpp. vpp_if_name={vpp_name}')
+            return vpp_name
+
+        except subprocess.CalledProcessError as exc:
+            self.log.error(f'monitorntop: create_tap_in_vpp({addr}): {str(exc.output)}')
+            raise exc
+        except Exception as e:
+            self.log.error(f'monitorntop: create_tun_in_vpp({addr}): {str(e)}')
+            raise e
+
     def start(self, restart=False):
         # don't start if vpp is down
         router_is_running = fw_os_utils.vpp_does_run()
@@ -162,6 +227,12 @@ class Application(FwApplicationInterface):
             self.stop()
 
         # TBD: Add tap interfaces to vpp
+        data = self._read_db_data()
+        interfaces = data.get('interfaces', [])
+
+        for interface in interfaces:
+            vpp_name = self._configure_tap_in_vpp(interface)
+            interface['vpp_tap_name'] = vpp_name
 
         os.system(f'sudo systemctl start ntopng')
         self.log.info(f'NTOP-NG is being started')
@@ -181,11 +252,12 @@ class Application(FwApplicationInterface):
         if not app_is_running and router_is_running:
             self.start()
 
-    def _ntopng_pid(self):
-        return fw_os_utils.pid_of('ntopng')
-
     def is_app_running(self):
-        return True if self._ntopng_pid() else False
+        try:
+            status = subprocess.check_output(['systemctl', 'is-active', 'ntopng']).decode().strip()
+            return True if status=='active' else False
+        except:
+            return False
 
     def get_log_filename(self):
         return '/var/log/ntopng.log'

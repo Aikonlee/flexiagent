@@ -4357,37 +4357,40 @@ def build_tunnel_bgp_neighbor(tunnel):
         'remoteAsn': bgp_remote_asn
     }
 
-def create_tun_in_vpp(addr, host_if_name, recreate_if_exists=False, no_vppsb=False):
+def create_tun_tap_in_vpp(addr, host_if_name, recreate_if_exists=False, no_vppsb=False, is_tap=False):
     # ensure that tun is not exists in case of down-script failed
-    tun_exists = os.popen(f'sudo vppctl show tun | grep -B 1 "{host_if_name}"').read().strip()
-    if tun_exists:
+    int_type = "tap" if is_tap else "tun"
+    tun_tap_exists = os.popen(f'sudo vppctl show {int_type} | grep -B 1 "{host_if_name}"').read().strip()
+    if tun_tap_exists:
         if not recreate_if_exists:
-            raise Exception(f'The tun "{host_if_name}" already exists in VPP. tun_exists={str(tun_exists)}')
+            raise Exception(f'The {int_type} "{host_if_name}" already exists in VPP. tun_tap_exists={str(tun_tap_exists)}')
 
         # root@flexiwan-zn1:/home/shneorp# sudo vppctl show tun | grep -B 1 "vpp_remotevpn"
         # Interface: tun0 (ifindex 7)
         #   name "vpp_remotevpn"
-        tun_name = tun_exists.splitlines()[0].split(' ')[1]
-        os.system(f'sudo vppctl delete tap {tun_name}')
+        tun_tap_name = tun_tap_exists.splitlines()[0].split(' ')[1]
+        os.system(f'sudo vppctl delete tap {tun_tap_name}')
 
     # configure the vpp interface
-    cmd = f'create tap host-if-name {host_if_name} tun'
+    cmd = f'create tap host-if-name {host_if_name}'
+    if not is_tap:
+        cmd += ' tun'
     if no_vppsb:
         cmd += ' no-vppsb'
-    tun_vpp_if_name = vpp_cli_execute_one(cmd)
-    if not tun_vpp_if_name:
-        raise Exception('Cannot create tun device in vpp')
+    tun_tap_vpp_if_name = vpp_cli_execute_one(cmd)
+    if not tun_tap_vpp_if_name:
+        raise Exception('Cannot create tun/tap device in vpp')
 
-    fwglobals.log.info(f'create_tun_in_vpp(): TUN created in vpp. vpp_if_name={tun_vpp_if_name}')
+    fwglobals.log.info(f'create_tun_tap_in_vpp(): {int_type} created in vpp. vpp_if_name={tun_tap_vpp_if_name}')
 
-    vpp_cmds = [
-        f'set interface ip address {tun_vpp_if_name} {addr}',
-        f'set interface state {tun_vpp_if_name} up'
-    ]
+    vpp_cmds = []
+    if addr != 'NONE':
+        vpp_cmds.append(f'set interface ip address {tun_tap_vpp_if_name} {addr}')
+    vpp_cmds.append(f'set interface state {tun_tap_vpp_if_name} up')
 
     vpp_cli_execute(vpp_cmds)
 
-    return tun_vpp_if_name
+    return tun_tap_vpp_if_name
 
 def delete_tun_tap_from_vpp(vpp_if_name, ignore_errors):
     vpp_cli_execute([f'delete tap {vpp_if_name}'], raise_exception_on_error=(not ignore_errors))
