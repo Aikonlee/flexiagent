@@ -75,17 +75,17 @@ class Application(FwApplicationInterface):
             urllib.request.urlretrieve(url, tmpfile)
 
             commands = [
-                # 'apt-get update && apt-get install -y software-properties-common',
-                # 'add-apt-repository universe',
-                # f'apt install {tmpfile}',
+                'apt-get update && apt-get install -y software-properties-common',
+                'add-apt-repository universe',
+                f'apt install {tmpfile}',
             ]
             fw_os_utils.run_linux_commands(commands)
 
             # Installing ntop packages
             commands = [
-                # 'apt-get clean all',
-                # 'apt-get update',
-                # 'apt-get install -y pfring-dkms nprobe ntopng n2disk cento',
+                'apt-get clean all',
+                'apt-get update',
+                'apt-get install -y pfring-dkms nprobe ntopng n2disk cento',
             ]
             fw_os_utils.run_linux_commands(commands)
             self.stop()
@@ -170,10 +170,11 @@ class Application(FwApplicationInterface):
 
             commands = []
             if not files_only:
-                pass
-                # commands.append('sudo apt remove -y pfring-dkms nprobe ntopng n2disk cento')
-                # commands.append('sudo apt remove -y apt-ntop-stable')
-                # commands.append('sudo rm /etc/apt/sources.list.d/ntop.list')
+                commands.append('sudo apt remove -y pfring-dkms nprobe ntopng n2disk cento')
+                commands.append('sudo apt remove -y ntopng-data')
+                commands.append('sudo apt remove -y apt-ntop-stable')
+                commands.append('sudo rm /etc/apt/sources.list.d/ntop.list')
+                commands.append('sudo apt remove -y ntop-license')
 
             fw_os_utils.run_linux_commands(commands)
 
@@ -195,8 +196,8 @@ class Application(FwApplicationInterface):
 
     def _configure_tap_in_vpp(self, interface):
         try:
-            host_name = self._get_tap_name_from_if_name(interface['ifName'])
-            dev_id = f'app_com.flexiwan.monitorntop_{interface["ifName"]}'
+            host_name = self._get_tap_name_from_if_name(interface)
+            dev_id = f'app_com.flexiwan.monitorntop_{interface}'
             addr = 'NONE'
             cmd = f'fwagent configure router interfaces create --type lan --host_if_name {host_name} --addr {addr} --no_vppsb --no_ospf --no_bgp --no_features --tap --dev_id {dev_id}'
             response_data = json.loads(subprocess.check_output(cmd, shell=True, stderr=subprocess.STDOUT).decode())
@@ -211,7 +212,50 @@ class Application(FwApplicationInterface):
             self.log.error(f'monitorntop: create_tap_in_vpp({addr}): {str(exc.output)}')
             raise exc
         except Exception as e:
-            self.log.error(f'monitorntop: create_tun_in_vpp({addr}): {str(e)}')
+            self.log.error(f'monitorntop: create_tap_in_vpp({addr}): {str(e)}')
+            raise e
+
+    def _remove_tap_from_vpp(self, interface):
+        try:
+            addr = 'NONE'
+            cmd = f'fwagent configure router interfaces delete --ignore_errors --type lan --vpp_if_name {interface} --addr {addr}'
+            subprocess.check_output(cmd, shell=True, stderr=subprocess.STDOUT)
+            self.log.info(f'TAP removed from vpp. vpp_if_name={interface}')
+
+        except subprocess.CalledProcessError as exc:
+            self.log.error(f'monitorntop: remove_tap_from_vpp({addr}): {str(exc.output)}')
+            raise exc
+        except Exception as e:
+            self.log.error(f'monitorntop: remove_tap_from_vpp({addr}): {str(e)}')
+            raise e
+
+    def _configure_span_in_vpp(self, src_dev_id, dst_tap):
+        try:
+            cmd = f'fwagent configure router span create --src_dev_id {src_dev_id} --dest_vpp_if_name {dst_tap}'
+            response_data = json.loads(subprocess.check_output(cmd, shell=True, stderr=subprocess.STDOUT).decode())
+            if not response_data['ok']==1:
+                raise Exception(f'monitorntop: create_span_in_vpp({src_dev_id}, {dst_tap}): response_data={str(response_data)}')
+
+            self.log.info(f'Span created in vpp. src_dev_id={src_dev_id}')
+
+        except subprocess.CalledProcessError as exc:
+            self.log.error(f'monitorntop: create_span_in_vpp({src_dev_id}, {dst_tap}): {str(exc.output)}')
+            raise exc
+        except Exception as e:
+            self.log.error(f'monitorntop: create_tun_in_vpp({src_dev_id}, {dst_tap}): {str(e)}')
+            raise e
+
+    def _remove_span_from_vpp(self, src_dev_id):
+        try:
+            cmd = f'fwagent configure router span delete --src_dev_id {src_dev_id} --ignore_errors'
+            subprocess.check_output(cmd, shell=True, stderr=subprocess.STDOUT)
+            self.log.info(f'Span removed from vpp. src_dev_id={src_dev_id}')
+
+        except subprocess.CalledProcessError as exc:
+            self.log.error(f'monitorntop: remove_span_from_vpp({src_dev_id}): {str(exc.output)}')
+            raise exc
+        except Exception as e:
+            self.log.error(f'monitorntop: remove_tun_from_vpp({src_dev_id}): {str(e)}')
             raise e
 
     def start(self, restart=False):
@@ -226,13 +270,16 @@ class Application(FwApplicationInterface):
             self.log.info(f'start({restart}): restarting NTOP-NG')
             self.stop()
 
-        # TBD: Add tap interfaces to vpp
+        # Add tap interfaces to vpp
         data = self._read_db_data()
         interfaces = data.get('interfaces', [])
 
         for interface in interfaces:
-            vpp_name = self._configure_tap_in_vpp(interface)
-            interface['vpp_tap_name'] = vpp_name
+            vpp_tap_name = self._configure_tap_in_vpp(interface['ifName'])
+            interface['vpp_tap_name'] = vpp_tap_name
+            self._configure_span_in_vpp(interface['devId'], vpp_tap_name)
+
+        self._write_db_data(data)
 
         os.system(f'sudo systemctl start ntopng')
         self.log.info(f'NTOP-NG is being started')
@@ -242,7 +289,13 @@ class Application(FwApplicationInterface):
         if self.is_app_running():
             os.system(f'sudo systemctl stop ntopng')
 
-            #TBD: Remove tap interfaces from vpp
+            # Remove tap interfaces from vpp
+            data = self._read_db_data()
+            interfaces = data.get('interfaces', [])
+
+            for interface in interfaces:
+                self._remove_span_from_vpp(interface['devId'])
+                self._remove_tap_from_vpp(interface['vpp_tap_name'])
 
             self.log.info(f'NTOP-NG is stopped')
 

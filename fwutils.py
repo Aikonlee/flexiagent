@@ -4395,6 +4395,33 @@ def create_tun_tap_in_vpp(addr, host_if_name, recreate_if_exists=False, no_vppsb
 def delete_tun_tap_from_vpp(vpp_if_name, ignore_errors):
     vpp_cli_execute([f'delete tap {vpp_if_name}'], raise_exception_on_error=(not ignore_errors))
 
+def create_span_in_vpp(src_dev_id, dest_vpp_if_name, recreate_if_exists=False):
+    # Convert src_dev_id to vpp interface name
+    src_vpp_if_name = dev_id_to_vpp_if_name(src_dev_id)
+    # ensure that span does not exists in case of down-script failed
+    span_exists = os.popen(f'sudo vppctl show interface span | grep -E "^{src_vpp_if_name}"').read().strip()
+    if span_exists:
+        if not recreate_if_exists:
+            raise Exception(f'Span from "{src_dev_id} {src_vpp_if_name}" already exists in VPP. span_exists={str(span_exists)}')
+        cmd = f'set int span {src_vpp_if_name} disable'
+        vpp_cli_execute_one(cmd)
+
+    # configure the span
+    cmd = f'set int span {src_vpp_if_name} destination {dest_vpp_if_name}'
+    out = vpp_cli_execute_one(cmd)
+    if out: # assume error
+        raise Exception('Cannot create span device in vpp: src={src_vpp_if_name} dest={dest_vpp_if_name}')
+
+    fwglobals.log.info(f'create_span_in_vpp(): src={src_vpp_if_name} dest={dest_vpp_if_name} created in vpp.')
+    return True
+
+def delete_span_from_vpp(src_dev_id, ignore_errors):
+    # Convert src_dev_id to vpp interface name
+    src_vpp_if_name = dev_id_to_vpp_if_name(src_dev_id)
+    cmd = f'set int span {src_vpp_if_name} disable'
+    out = vpp_cli_execute([cmd], raise_exception_on_error=(not ignore_errors))
+    return True
+
 def vpp_add_remove_nat_identity_mapping_from_wan_interfaces(is_add, port, protocol):
     """
     Configure VPP NAT identity mapping for all WAN interfaces.

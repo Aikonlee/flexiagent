@@ -25,6 +25,8 @@ import fw_os_utils
 import fwutils
 from fwagent import daemon_rpc
 from fwcfg_request_handler import FwCfgMultiOpsWithRevert
+# TBD: temporary solution until we fix taking CLI lock during start hook
+from fwwatchdog import FwRlock
 
 def argparse(configure_subparsers):
     configure_router_parser = configure_subparsers.add_parser('router', help='Configure router')
@@ -49,6 +51,17 @@ def argparse(configure_subparsers):
     remove_interfaces_cli.add_argument('--addr', dest='params.addr', metavar='ADDRESS', help="The IPv4 of VPP interface to remove, use NONE if no address is used", required=True)
     remove_interfaces_cli.add_argument('--vpp_if_name', dest='params.vpp_if_name', metavar='VPP_INTERFACE_NAME', help="VPP interface name", required=True)
     remove_interfaces_cli.add_argument('--ignore_errors', dest='params.ignore_errors', help="Ignore exceptions during removal", action='store_true')
+
+    span_parser = configure_router_subparsers.add_parser('span', help='Configure span')
+    router_span_subparsers = span_parser.add_subparsers(dest='span')
+
+    create_span_cli = router_span_subparsers.add_parser('create', help='Create VPP span')
+    create_span_cli.add_argument('--src_dev_id', dest='params.src_dev_id', metavar='SOURCE_DEV_ID', help="Source device id", required=True)
+    create_span_cli.add_argument('--dest_vpp_if_name', dest='params.dest_vpp_if_name', metavar='VPP_INTERFACE_NAME', help="Destination VPP interface name", required=True)
+
+    remove_span_cli = router_span_subparsers.add_parser('delete', help='Remove VPP span')
+    remove_span_cli.add_argument('--src_dev_id', dest='params.src_dev_id', metavar='SOURCE_DEV_ID', help="Source device id", required=True)
+    remove_span_cli.add_argument('--ignore_errors', dest='params.ignore_errors', help="Ignore exceptions during removal", action='store_true')
 
 def interfaces_create(type, addr, host_if_name, dev_id, no_vppsb=False,
                       no_features=False, no_ospf=False, no_bgp=False, tap=False):
@@ -81,7 +94,8 @@ def api_interface_create(type, addr, host_if_name, dev_id, no_vppsb, ospf=True, 
         return
 
     ret = {}
-    with FwCfgMultiOpsWithRevert(lock=fwglobals.g.handle_request_lock) as handler:
+    # TBD: temporary solution until we fix taking CLI lock during start hook
+    with FwCfgMultiOpsWithRevert(lock=FwRlock()) as handler:
         try:
             # create tun
             tun_vpp_if_name = handler.exec(
@@ -133,7 +147,8 @@ def api_interface_delete(vpp_if_name, type, addr, ospf=True, bgp=True, ignore_er
     if not fw_os_utils.vpp_does_run():
         return
 
-    with FwCfgMultiOpsWithRevert(lock=fwglobals.g.handle_request_lock) as handler:
+    # TBD: temporary solution until we fix taking CLI lock during start hook
+    with FwCfgMultiOpsWithRevert(lock=FwRlock()) as handler:
         try:
             if ospf:
                 ret, err_str = handler.exec(
@@ -171,4 +186,60 @@ def api_interface_delete(vpp_if_name, type, addr, ospf=True, bgp=True, ignore_er
 
         except Exception as e:
             fwglobals.log.error(f'api_interface_delete({vpp_if_name}, {type}, {addr}) failed. {str(e)}')
+            handler.revert(e)
+
+def span_create(src_dev_id, dest_vpp_if_name):
+    ret = daemon_rpc(
+        'api',
+        api_module='fwcli_configure_router',
+        api_name='api_span_create',
+        src_dev_id=src_dev_id, dest_vpp_if_name=dest_vpp_if_name
+    )
+    return ret
+
+def span_delete(src_dev_id, ignore_errors=False):
+    daemon_rpc(
+        'api',
+        api_module='fwcli_configure_router',
+        api_name='api_span_delete',
+        src_dev_id=src_dev_id
+    )
+
+def api_span_create(src_dev_id, dest_vpp_if_name):
+    if not fw_os_utils.vpp_does_run():
+        return
+
+    ret = {}
+    # TBD: temporary solution until we fix taking CLI lock during start hook
+    with FwCfgMultiOpsWithRevert(lock=FwRlock()) as handler:
+        try:
+            # create span
+            handler.exec(
+                func=fwutils.create_span_in_vpp,
+                params={ 'src_dev_id':src_dev_id, 'dest_vpp_if_name':dest_vpp_if_name, 'recreate_if_exists': True }
+            )
+            handler.add_revert_func(
+                revert_func=fwutils.delete_span_from_vpp,
+                revert_params={ 'src_dev_id':src_dev_id }
+            )
+
+            return {'ok': 1}
+        except Exception as e:
+            fwglobals.log.error(f'api_span_create({src_dev_id}, {dest_vpp_if_name}) failed. {str(e)}')
+            handler.revert(e)
+
+def api_span_delete(src_dev_id, ignore_errors=False):
+    if not fw_os_utils.vpp_does_run():
+        return
+
+    # TBD: temporary solution until we fix taking CLI lock during start hook
+    with FwCfgMultiOpsWithRevert(lock=FwRlock()) as handler:
+        try:
+            handler.exec(
+                func=fwutils.delete_span_from_vpp,
+                params={ 'src_dev_id':src_dev_id, 'ignore_errors': ignore_errors },
+            )
+
+        except Exception as e:
+            fwglobals.log.error(f'api_span_delete({src_dev_id }) failed. {str(e)}')
             handler.revert(e)
