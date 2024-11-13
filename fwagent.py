@@ -1042,6 +1042,11 @@ class FwagentDaemon(FwObject):
         on called functions. This is needed to avoid unfriendly exception prints.
         So just add checks here when you see exceptions on invoking daemon/agent functions.
         '''
+        # The daemon MUST have agent. If agent is in the middle of creation/initialization,
+        # disable pretty all API-s excepting the not hurting, like "show".
+        #
+        if not (fwglobals.g.agent_initialized or func in ['show', 'ping']):
+            raise Exception("agent is not initialized yet(?)")
         return getattr(self, func)(**kwargs)
 
     def start_agent(self, start_router=False, start_applications=False):
@@ -1287,8 +1292,15 @@ def daemon_rpc(func, ignore_exception=False, **kwargs):
         raise Exception("daemon does not respond") from _e
     except Exception as _e:
         if ignore_exception:
-            bt = Pyro4.util.getPyroTraceback()
-            fwglobals.log.debug(f"FwagentDaemon::{func}({arguments}) failed: {_e}: {bt}")
+            exception_str = str(_e)
+            fwglobals.log.debug(f"FwagentDaemon::{func}({arguments}) failed: {exception_str}")
+            if "not initialized" not in exception_str:
+                # Don't print traceback for RPC-s called during agent initialization.
+                # Note, we can't use custom exception to avoid ana;lysing exception string,
+                # as Pyro4 don't deserializes objects back into instances due to security reasons.
+                #
+                bt = Pyro4.util.getPyroTraceback()
+                fwglobals.log.debug(f"FwagentDaemon::{func}({arguments}) failed: {_e}: {bt}")
             return None
         raise _e
 
