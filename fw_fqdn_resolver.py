@@ -32,7 +32,7 @@ class FwFqdnResolver(FwObject):
         self.db = fwglobals.g.db
         self.db_prefix = 'fqdn_resolver'
         self.thread_monitor_fqdn = None
-        self.resolve = True
+        self.disable_resolution = False
 
     def __enter__(self):
         return self
@@ -91,7 +91,7 @@ class FwFqdnResolver(FwObject):
 
     def unset(self, fqdn, callback_id=None, keep_resolution=False):
         try:
-            self.resolve = False
+            self.disable_resolution = True
 
             db_key = f'{self.db_prefix}/{fqdn}'
             current_fqdn = self.db.fetch(db_key)
@@ -110,7 +110,7 @@ class FwFqdnResolver(FwObject):
                     self.log.error(f'The provided callback_id ({callback_id}) was not found')
                     raise Exception('The provided callback_id was not found')
         finally:
-            self.resolve = True
+            self.disable_resolution = False
 
     def _exec_dns_lookup(self, fqdn):
         try:
@@ -123,7 +123,7 @@ class FwFqdnResolver(FwObject):
             return []
 
     def monitor_thread_func(self, ticks):
-        if fwglobals.g.router_api.state_is_starting_stopping() or not self.resolve:
+        if fwglobals.g.router_api.state_is_starting_stopping() or self.disable_resolution:
             return
 
         if ticks % 3 != 0:

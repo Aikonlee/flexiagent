@@ -1834,7 +1834,9 @@ def add_tunnel(params):
         cmd['revert']['descr']  = f"remove {fqdn} from the FQDN resolver thread"
         cmd['revert']['params'] = {
             'fqdn'           : fqdn,
-            'keep_resolution': True, # we inject pair of remove and add tunnel. Keep the ips as the add-tunnel needs to use it
+            # When DNS resolution occurs, we inject pair of remove and add tunnel.
+            # keep IPs to prevent removal by "unset" in remove-tunnel, as add-tunnel requires these resolved IPs
+            'keep_resolution': True,
             'substs': [ { 'add_param':'callback_id', 'val_by_key':'callback_id'} ]
         }
         cmd_list.append(cmd)

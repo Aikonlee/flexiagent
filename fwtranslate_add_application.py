@@ -37,14 +37,21 @@ import fw_acl_command_helpers
 #            "category":"network",
 #            "serviceClass":"dns",
 #            "priority":3,
-#            "rules":[{
-#              "ip":"8.8.8.8/32",
-#              "ports":"53"
-#              },
-#              {
-#              "ip":"8.8.4.4/32",
-#              "ports":"53"}]
-#            }]
+#            "rules":[
+#                {
+#                   "ip":"8.8.8.8/32",
+#                   "ports":"53"
+#               },
+#               {
+#                   "ip":"8.8.4.4/32",
+#                   "ports":"53"
+#               },
+#               {
+#                   "fqdn": "domain.com",
+#                   "ports": []
+#               }
+#           ]
+#       }]
 # }
 
 def _add_traffic_identification(params, cmd_list):
@@ -58,17 +65,19 @@ def _add_traffic_identification(params, cmd_list):
     """
     cmd = {}
 
+    rules = [r for r in params['rules'] if 'fqdn' not in r]  # Exclude FQDN rules; they will be updated in the database upon resolution.
+
     cmd['cmd'] = {}
     cmd['cmd']['func']   = "add_traffic_identification"
     cmd['cmd']['object'] = "fwglobals.g.traffic_identifications"
-    cmd['cmd']['descr'] = "Add Traffic Identification %s" % (params['id'])
-    cmd['cmd']['params'] = { 'traffic': params }
+    cmd['cmd']['descr']  = f"Add Traffic Identification {params['id']}"
+    cmd['cmd']['params'] = { 'traffic': { **params, 'rules': rules }}
 
     cmd['revert'] = {}
     cmd['revert']['func']   = "remove_traffic_identification"
     cmd['revert']['object'] = "fwglobals.g.traffic_identifications"
-    cmd['revert']['descr'] = "Delete Traffic Identification %s" % (params['id'])
-    cmd['revert']['params'] = { 'traffic': params }
+    cmd['revert']['descr']  = f"Delete Traffic Identification {params['id']}"
+    cmd['revert']['params'] = { 'traffic': { **params, 'rules': rules }}
     cmd_list.append(cmd)
 
 
@@ -88,15 +97,28 @@ def _add_traffic_identification_acl(app, acl_key_list, cmd_list):
     service_class = app.get('serviceClass', 'default')
     importance    = app.get('importance', 'low')
     traffic_id    = app.get("id")
-    fqdn          = app.get('fqdn')
 
     acl_user_attr = fw_acl_command_helpers.build_acl_user_attributes(0, service_class, importance)
 
-    destination   = {}
-    if fqdn:
+    static_ips  = []
+    fqdns       = []
+
+    for rule in app['rules']:
+        if 'fqdn' in rule:
+            fqdns.append(rule)
+        else:
+            static_ips.append(rule)
+
+    destination = {}
+
+    if static_ips:
+        destination['ipProtoPort'] = static_ips
+
+    if fqdns:
+        # FQDN rules are unresolved at this point.
+        # Add the "trafficId" to the "Destination" to signal the next function ("_generate_acl_rules_vpp_params")
+        # to include IPs from the DB, in addition to the static IPs provided.
         destination['trafficId'] = traffic_id
-    else:
-        destination['ipProtoPort'] = app['rules']
 
     acl_id_1 = f'fw_app_rule_{traffic_id}'
     acl_id_2 = f'fw_app_rule_{traffic_id}_reverse'
@@ -130,7 +152,11 @@ def _add_traffic_identification_acl(app, acl_key_list, cmd_list):
     acl_key_list.append(acl_id_1)
     acl_key_list.append(acl_id_2)
 
-    if fqdn:
+    for fqdn_rule in fqdns:
+        ports     = fqdn_rule.get('ports')
+        protocols = fqdn_rule.get('protocols')
+        fqdn      = fqdn_rule.get('fqdn')
+
         cmd = {}
         cmd['cmd'] = {}
         cmd['cmd']['func']      = "set"
@@ -142,6 +168,8 @@ def _add_traffic_identification_acl(app, acl_key_list, cmd_list):
             'func_name'  : 'handle_app_fqdn_change',
             'func_params': {
                 'traffic_id': traffic_id,
+                'ports'     : ports,
+                'protocols' : protocols,
             }
         }
         cmd['cmd']['cache_ret_val'] = ('callback_id', 'callback_id')

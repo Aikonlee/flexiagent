@@ -1829,6 +1829,10 @@ class FWROUTER_API(FwCfgRequestHandler):
         # Reset saved VPP ACLs indexes
         fwglobals.g.traffic_identifications.reset_vpp_acl_indexes()
 
+        # Reset the DNS resolution for all FQDNs, as the features that depend on them (such as routing, security policies, etc.) are configured
+        # through callbacks which are triggered during the DNS resolution process.
+        fwglobals.g.fqdn_resolver.clean()
+
         # Connection recovery feature needs a Linux interface PCI-to-name mapping.
         # Save this mapping before VPP starts, as interfaces will then be under DPDK control.
         fwnetplan.save_dev_id_to_kernel_mapping()

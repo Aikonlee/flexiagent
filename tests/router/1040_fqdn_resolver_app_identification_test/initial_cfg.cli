@@ -34,9 +34,11 @@
         "serviceClass": "oam",
         "importance": "medium",
         "description": "Echo Protocol",
-        "fqdn": "fakedomainfakedomain.com",
         "rules": [
-
+          {
+            "fqdn": "fakedomainfakedomain.com",
+            "ports": []
+          }
         ],
         "modified": false
       }

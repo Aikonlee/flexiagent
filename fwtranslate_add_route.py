@@ -27,7 +27,7 @@
 #    {
 #       "message": "add-route",
 #       "params": {
-#           "addr":"10.0.0.4/24", (OR "10.0.0.4" OR "default")
+#           "addr":"10.0.0.4/24" (OR "10.0.0.4" OR "default")
 #           "via":"192.168.1.1",
 #           "dev_id":"0000:00:08.00",   (device, optional)
 #           "destinationType": "", (OR "fqdn")
