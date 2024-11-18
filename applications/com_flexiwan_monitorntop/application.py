@@ -42,6 +42,10 @@ sys.path.append(agent_dir)
 from applications.fwapplication_interface import FwApplicationInterface
 import fw_os_utils
 
+# TBD:
+# - allow to modify server port
+# - check that interface configured is assigned
+
 class Application(FwApplicationInterface):
 
     def __init__(self):
@@ -51,7 +55,10 @@ class Application(FwApplicationInterface):
         self.ntop_conf = '/etc/ntopng/ntopng.conf'
         self.api_to_url = {
             'get_active_interfaces': '/lua/rest/v2/get/ntopng/interfaces.lua',
-            'get_active_flows': '/lua/rest/v2/get/flow/active.lua'
+            'get_active_flows': '/lua/rest/v2/get/flow/active.lua',
+            'get_active_hosts': '/lua/rest/v2/get/host/active.lua',
+            'get_top_applications': '/lua/rest/v2/get/interface/l7/stats.lua', # ?ifid=14&ndpistats_mode=count
+            'get_host_applications': '/lua/rest/v2/get/host/l7/stats.lua', # ?ifid=14&host=192.168.21.1&breed=false&ndpi_category=false&collapse_stats=false
         }
 
     def install(self, params):
@@ -110,7 +117,7 @@ class Application(FwApplicationInterface):
             json.dump(data, json_file)
 
     def _get_tap_name_from_if_name(self, if_name):
-        return f'tap_{if_name}_ntop'
+        return f'tap_{if_name}.ntop'
 
     def _provision_ntop_conf_file(self, params):
         prev_file = self.ntop_conf + "~"
@@ -319,8 +326,19 @@ class Application(FwApplicationInterface):
          return []
 
     def get_statistics(self):
+        res, err = self.exec_server_request(
+            url='/lua/rest/v2/get/system/status.lua',
+            query={},
+            method='GET',
+            headers=[],
+            body=None
+        )
+        # TBD: Check error
         response = {
+            'version': res['license_info']['version'],
+            'ntopng_ram': res['resources_used']['ntopng']['ram']['bytes_used']
         }
+        return response
 
     def get_fwdump_files(self):
         return [
