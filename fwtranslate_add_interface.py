@@ -579,8 +579,13 @@ def add_interface(params):
             cmd_list.append(cmd)
 
     # Setup NAT config on WAN interface
-    if not int_type or int_type == 'wan':
-        cmd_list.extend(fw_nat_command_helpers.get_nat_wan_setup_config(dev_id))
+    if int_type == 'wan':
+        wan_nat_disabled = params.get('wanNatDisabled', False)
+        if not wan_nat_disabled:
+            cmd_list.extend(fw_nat_command_helpers.get_nat_wan_setup_config(dev_id))
+            nat_ip_list = params.get('wanNatAddresses')
+            if nat_ip_list:
+                cmd_list.extend(fw_nat_command_helpers.get_add_nat_address_command(dev_id, nat_ip_list))
 
     # Update ospfd configuration.
     routing = params.get('routing', [])

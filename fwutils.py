@@ -1256,6 +1256,23 @@ def dev_id_to_vpp_sw_if_index(dev_id, verbose=True):
         fwglobals.log.debug("dev_id_to_vpp_sw_if_index(%s): vpp_if_name: %s" % (dev_id, str(vpp_if_name)))
     return vpp_if_name_to_sw_if_index(vpp_if_name)
 
+
+def dev_id_to_vpp_sw_if_index_array(dev_id_array):
+    """
+    Function that takes in a list of device identifier (dev_id) and
+    maps it out as an array of sw_if_indexes
+
+    :param dev_id_array: Array of device identifier
+    :type dev_id_array: Array
+    :return: Array of sw_if_indexes
+    :rtype: Array
+    """
+    sw_if_index_array = []
+    for dev_id in dev_id_array:
+        sw_if_index_array.append(dev_id_to_vpp_sw_if_index (dev_id))
+    return sw_if_index_array
+
+
 def vpp_if_name_to_cached_sw_if_index(vpp_if_name, type):
     """Convert VPP interface name into the cached VPP sw_if_index.
 
