@@ -88,7 +88,7 @@ def add_lan_nat_policy(params):
         cmd['cmd']['params'] = {
             'api':  "create_loopback_instance",
             'args': {
-                'flexiwan_flags': (2), #TUN Mode
+                'setup_flags': (2), #TUN Mode
                 'is_specified': 1,
                 'user_instance' : fwglobals.g.LOOPBACK_ID_LAN_NAT,
             },
