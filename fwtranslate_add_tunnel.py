@@ -311,7 +311,7 @@ def _add_loopback(cmd_list, cache_key, iface_params, tunnel_params, bridge_cache
                     'args': {
                                 'mac_address':mac_bytes,
                                 'is_specified': 1,
-                                'flexiwan_flags': (no_vppsb|vppsb_tun),
+                                'setup_flags': (no_vppsb|vppsb_tun),
                                 'substs': [ { 'add_param':'user_instance', 'val_by_key':bridge_cache_key} ],
                     },
                     'ignore_retval': False,
