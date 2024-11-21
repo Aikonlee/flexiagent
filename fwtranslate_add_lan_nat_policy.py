@@ -178,25 +178,25 @@ def add_lan_nat_policy(params):
 
             in_acl_src = { 'ipPort': {'ip': src_match_prefix } }
             in_acl_dst = { 'ipProtoPort': { 'ip': dst_match_prefix } } if dst_match_prefix else None
-            acl_user_attr = fw_acl_command_helpers.build_acl_user_attributes (in_action_id)
+            acl_user_attr = fw_acl_command_helpers.build_acl_user_attributes (in_action_id, None, None)
             cmd_list.extend(fw_acl_command_helpers.generate_add_acl_rule_commands(
                 acl_id=in_acl_id,
                 source=in_acl_src,
                 destination=in_acl_dst,
-                permit=0,
-                is_ingress=1,
+                permit=False,
+                is_ingress=True,
                 acl_user_attr=acl_user_attr
             ))
 
             out_acl_dst = { 'ipProtoPort': { 'ip': src_nat_prefix } }
             out_acl_src = { 'ipPort': { 'ip': dst_nat_prefix } } if dst_nat_prefix else None
-            acl_user_attr = fw_acl_command_helpers.build_acl_user_attributes (out_action_id)
+            acl_user_attr = fw_acl_command_helpers.build_acl_user_attributes (out_action_id, None, None)
             cmd_list.extend(fw_acl_command_helpers.generate_add_acl_rule_commands(
                 acl_id=out_acl_id,
                 source=out_acl_src,
                 destination=out_acl_dst,
-                permit=0,
-                is_ingress=1,
+                permit=False,
+                is_ingress=True,
                 acl_user_attr=acl_user_attr
             ))
 

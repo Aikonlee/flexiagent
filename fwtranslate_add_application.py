@@ -98,7 +98,7 @@ def _add_traffic_identification_acl(app, acl_key_list, cmd_list):
     importance    = app.get('importance', 'low')
     traffic_id    = app.get("id")
 
-    acl_user_attr = fw_acl_command_helpers.build_acl_user_attributes(0, service_class, importance)
+    acl_user_attr = fw_acl_command_helpers.build_acl_user_attributes(None, service_class, importance)
 
     static_ips  = []
     fqdns       = []

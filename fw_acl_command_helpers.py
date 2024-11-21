@@ -138,7 +138,7 @@ def _generate_vpp_acl_rules_from_matches(source_match, dest_match, permit, is_in
             dport_from = dest_port_from
             dport_to = dest_port_to
 
-        if is_ingress is True or is_ingress is None:
+        if is_ingress is None or is_ingress:
             rules.append({'is_permit': int(permit is True),
                             'is_ipv6': 0,
                             'src_prefix': src_ip_with_prefix,
@@ -150,7 +150,7 @@ def _generate_vpp_acl_rules_from_matches(source_match, dest_match, permit, is_in
                             'dstport_or_icmpcode_last': dport_to,
                             'acl_user_attr': acl_user_attr})
 
-        if is_ingress is False or is_ingress is None:
+        if is_ingress is None or not is_ingress:
             rules.append({'is_permit': int(permit is True),
                             'is_ipv6': 0,
                             'src_prefix': dst_ip_with_prefix,
@@ -240,25 +240,30 @@ def _generate_acl_rules_vpp_params(source, destination, permit, is_ingress, acl_
     if source:
         traffic_id = source.get('trafficId')
         if traffic_id:
-            source_matches, app_ids = _get_traffic_rules(traffic_id)
+            source_matches, application_ids = _get_traffic_rules(traffic_id)
+            app_ids.extend(application_ids)
         else:
             custom_rule = source.get('ipPort')
             source_matches.append(custom_rule)
     else:
         source_matches.append(any_match)
 
+    used_rules = set()
     for dest_match in dest_matches:
         source_match_prev = None
         for source_match in source_matches:
             if _is_match_unique(source_match, source_match_prev):
                 rules = _generate_vpp_acl_rules_from_matches(source_match, dest_match, permit, is_ingress, acl_user_attr)
 
-                # Deduplicate rules using a linear search. This approach is sufficient given the assumption
-                # that the rules array will remain small. Prioritizing readability and clarity for maintainability (:
+                # Deduplicate rules using a "set()" for efficient lookups.
+                # Since "rule" is unhashable due to being a nested object, "repr" is used to create a consistent string representation,
+                # assuming "rules" have a consistent format and key order.
                 #
                 for rule in rules:
-                    if rule not in acl_rules:
+                    obj_str = repr(rule)
+                    if obj_str not in used_rules:
                         acl_rules.append(rule)
+                        used_rules.add(obj_str)
 
                 source_match_prev = source_match
 
@@ -276,7 +281,7 @@ def _generate_acl_rules_vpp_params(source, destination, permit, is_ingress, acl_
         acl_rules.extend(last_acl)
 
     # Convert rules back to list of dicts
-    return acl_rules, tags_based, app_ids
+    return acl_rules, tags_based, list(set(app_ids))
 
 
 def handle_app_fqdn_change(traffic_id, ports, protocols, prev_ip_addresses, ip_addresses):
@@ -414,17 +419,17 @@ def generate_add_acl_rule_commands(
     return cmd_list
 
 
-def build_acl_user_attributes (user_value, service_class='telephony', importance='low'): #TBD: why default of "service_class" is 0/telephony
+def build_acl_user_attributes (user_value, service_class, importance):
     """
     Build user attributes structure that can be attached to ACL rule.
     The attributes can be used to encode additional user values to be associated with this rule.
 
     :param user_value: User value to be attached to the rule
     :type user_value: Integer
-    :param service_class: Service class attribute to be attached to the rule, defaults to 0
-    :type service_class: string, optional
-    :param importance: Importance attribute to be attached to the rule, defaults to 0
-    :type importance: string, optional
+    :param service_class: Service class attribute to be attached to the rule
+    :type service_class: string
+    :param importance: Importance attribute to be attached to the rule
+    :type importance: string
     :return: user attribute structure that can be passed to the VPP add acl API
     :rtype: dict
     """

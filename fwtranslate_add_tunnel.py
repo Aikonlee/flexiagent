@@ -1792,14 +1792,22 @@ def _add_peer(cmd_list, params, peer_loopback_cache_key, bridge_cache_key):
 
     _add_ikev2(cmd_list, params, params['dst'], tunnel_cache_key, auth_method, None)
 
-def handle_fqdn_tunnel(params, prev_ip_addresses, ip_addresses):
+def handle_fqdn_tunnel(tunnel_params, dst_ip, prev_ip_addresses, ip_addresses):
+    used_ip   = tunnel_params.get('dst')
+    tunnel_id = tunnel_params.get('tunnel-id')
+
+    # if the used IP exists  in the new IP list, avoid reconstruction as it impacts tunnel connectivity
+    if dst_ip and dst_ip in ip_addresses:
+        fwglobals.log.debug(f'handle_fqdn_tunnel(): Skipping tunnel {tunnel_id} reconstruction as {used_ip} is in the new list {ip_addresses}')
+        return
+
     fwglobals.g.handle_request({
         'message': 'remove-tunnel',
-        'params': params
+        'params': tunnel_params
     })
     fwglobals.g.handle_request({
         'message': 'add-tunnel',
-        'params': params
+        'params': tunnel_params
     })
 
 def add_tunnel(params):
@@ -1816,6 +1824,9 @@ def add_tunnel(params):
 
     if params.get('dst-type') == 'fqdn':
         fqdn = params.get('dst')
+        resolved = fwglobals.g.fqdn_resolver.get(fqdn)
+        dst_ip = resolved[0] if resolved else None
+
         cmd = {}
         cmd['cmd'] = {}
         cmd['cmd']['func']      = "set"
@@ -1825,7 +1836,7 @@ def add_tunnel(params):
             'fqdn'       : fqdn,
             'func_module': 'fwtranslate_add_tunnel',
             'func_name'  : 'handle_fqdn_tunnel',
-            'func_params': { 'params': copy.deepcopy(params) }
+            'func_params': { 'tunnel_params': copy.deepcopy(params), 'dst_ip': dst_ip }
         }
         cmd['cmd']['cache_ret_val'] = ('callback_id', 'callback_id')
         cmd['revert'] = {}
@@ -1841,10 +1852,9 @@ def add_tunnel(params):
         }
         cmd_list.append(cmd)
 
-        resolved = fwglobals.g.fqdn_resolver.get(fqdn)
-        if not resolved:
+        if not dst_ip:
             return cmd_list
-        params['dst'] = resolved[0]
+        params['dst'] = dst_ip
 
     loop0_ip = ''
     remote_loop0_ip = None
