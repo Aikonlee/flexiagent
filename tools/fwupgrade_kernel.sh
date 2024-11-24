@@ -27,7 +27,14 @@ export DEBIAN_FRONTEND=noninteractive
 AGENT_SERVICE_FILE='/lib/systemd/system/flexiwan-router.service'
 AGENT_SERVICE='flexiwan-router'
 SCRIPT_NAME="$(basename $BASH_SOURCE)"
-KERNEL_HWE_APT_PKG_NAME="linux-generic-hwe-$(lsb_release -rs)"
+KERNEL_BASE_VERSION="5.15.0-124"
+KERNEL_FULL_VERSION="${KERNEL_BASE_VERSION}-generic"
+KERNEL_HWE_APT_METAPKG_NAME="linux-generic-hwe-$(lsb_release -rs)"
+KERNEL_HWE_APT_PKGS_LIST="linux-headers-$KERNEL_FULL_VERSION linux-image-$KERNEL_FULL_VERSION"
+KERNEL_HWE_APT_PKGS_LIST="$KERNEL_HWE_APT_PKGS_LIST linux-modules-$KERNEL_FULL_VERSION"
+KERNEL_HWE_APT_PKGS_LIST="$KERNEL_HWE_APT_PKGS_LIST linux-modules-extra-$KERNEL_FULL_VERSION linux-firmware"
+KERNEL_HWE_APT_PKGS_LIST="$KERNEL_HWE_APT_PKGS_LIST intel-microcode amd64-microcode"
+
 
 # Constants passed to the script by fwagent
 AGENT_LOG_FILE="$1"
@@ -82,10 +89,17 @@ clean_and_reboot() {
 }
 
 check_installed_kernel_hwe() {
-    dpkg-query -W -f='${Status}\n' $KERNEL_HWE_APT_PKG_NAME 2>/dev/null | grep -q "install ok installed"
+    dpkg-query -W -f='${Status}\n' $KERNEL_HWE_APT_METAPKG_NAME 2>/dev/null | grep -q "install ok installed"
     kernel_hwe_installed=${PIPESTATUS[0]}
     if [ $kernel_hwe_installed -eq 0 ] ; then
-        log "INFO: $KERNEL_HWE_APT_PKG_NAME already installed."
+        log "INFO: $KERNEL_HWE_APT_METAPKG_NAME already installed."
+        return 1
+    fi
+
+    ls /lib/modules | grep -q "${KERNEL_BASE_VERSION%%-*}"
+    kernel_hwe_installed=${PIPESTATUS[0]}
+    if [ $kernel_hwe_installed -eq 0 ] ; then
+        log "INFO: HWE kernel already installed (currently running $(uname -r))."
         return 1
     fi
 }
@@ -143,8 +157,8 @@ kernel_hwe_upgrade() {
         fi
     done
 
-    log "INFO: Running apt install -y $KERNEL_HWE_APT_PKG_NAME ..."
-    apt install -y $KERNEL_HWE_APT_PKG_NAME
+    log "INFO: Running apt install -y $KERNEL_HWE_APT_PKGS_LIST ..."
+    apt install -y $KERNEL_HWE_APT_PKGS_LIST
 }
 
 
