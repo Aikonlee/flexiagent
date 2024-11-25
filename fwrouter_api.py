@@ -1950,7 +1950,7 @@ class FWROUTER_API(FwCfgRequestHandler):
                     # Subsequent interface update (add/remove) flow disables and enables NAT on the
                     # interface and this requires reconfiguration of tunnel port in the NAT module.
                     config, revert_config = fw_nat_command_helpers.get_vpp_identity_nat_params\
-                        (add, sw_if_index, 'udp', fwutils.get_vxlan_port())
+                        (add, sw_if_index, None, 'udp', fwutils.get_vxlan_port())
                     handler.exec(
                         func = fw_nat_command_helpers.exec_vpp_nat_api,
                         params = { 'config': config },

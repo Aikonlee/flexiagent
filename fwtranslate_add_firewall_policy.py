@@ -22,8 +22,8 @@ Translates firewall request to a set of commands
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 ################################################################################
 import copy
+import socket
 
-import fwfirewall
 import fwglobals
 import fwutils
 import fw_acl_command_helpers
@@ -74,8 +74,8 @@ def setup_wan_nat_rules (is_add, inbound_rules=None, dev_id=None, handler=None):
         :type handler: FwCfgMultiOpsWithRevert instance
         :raises Exception: Raises exception on invalid input
         """
+        ip4_address = destination.get('ip4Address')
         port_from, port_to = fwutils.ports_str_to_range(destination['ports'])
-        sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id)
         protocols = destination['protocols']
         if not protocols:
             protocols = ['tcp', 'udp']
@@ -86,14 +86,19 @@ def setup_wan_nat_rules (is_add, inbound_rules=None, dev_id=None, handler=None):
 
         for port in range(port_from, (port_to + 1)):
             for proto in protocols:
+                external_ip_address = socket.inet_pton(socket.AF_INET, ip4_address) \
+                    if ip4_address else None
+                sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id) \
+                    if not ip4_address else 0xFFFFFFFF
                 config, revert_config = fw_nat_command_helpers.get_vpp_identity_nat_params \
-                    (is_add, sw_if_index, proto, port)
+                    (is_add, sw_if_index, external_ip_address, proto, port)
                 handler.exec(
                     func = fw_nat_command_helpers.exec_vpp_nat_api,
                     params = { 'config': config },
                     revert_func = fw_nat_command_helpers.exec_vpp_nat_api if is_add else None,
                     revert_params= { 'config' : revert_config }
                 )
+
 
     def exec_port_mapping_rules (is_add, dev_id, destination, action, handler):
         """
@@ -110,8 +115,10 @@ def setup_wan_nat_rules (is_add, inbound_rules=None, dev_id=None, handler=None):
         :param handler: Instance handling the multi-config execution and revert
         :type handler: FwCfgMultiOpsWithRevert instance
         """
-        sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id)
-        local_ip_address, _ = fwutils.ip_str_to_bytes(action['internalIP'])
+        ip4_address = destination.get('ip4Address')
+        sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id) if not ip4_address else 0xFFFFFFFF
+        external_ip_address = socket.inet_pton(socket.AF_INET, ip4_address) if ip4_address else None
+        local_ip_address = socket.inet_pton(socket.AF_INET, action['internalIP'])
         local_port = action['internalPortStart']
         port_from, port_to = fwutils.ports_str_to_range(destination['ports'])
         port_iter = 0
@@ -126,7 +133,8 @@ def setup_wan_nat_rules (is_add, inbound_rules=None, dev_id=None, handler=None):
         for port in range(port_from, (port_to + 1)):
             for proto in protocols:
                 config, revert_config = fw_nat_command_helpers.get_vpp_port_mapping_nat_params \
-                    (is_add, sw_if_index, proto, port, local_ip_address, local_port + port_iter)
+                    (is_add, sw_if_index, external_ip_address, proto, port,
+                     local_ip_address, local_port + port_iter)
                 handler.exec(
                     func = fw_nat_command_helpers.exec_vpp_nat_api,
                     params = { 'config': config },
@@ -135,7 +143,8 @@ def setup_wan_nat_rules (is_add, inbound_rules=None, dev_id=None, handler=None):
                 )
             port_iter += 1
 
-    def exec_1to1_nat_rules (is_add, dev_id, action, handler):
+
+    def exec_1to1_nat_rules (is_add, dev_id, destination, action, handler):
         """
         Setup VPP 1to1 NAT rule based on the given configuration parameters
 
@@ -143,21 +152,26 @@ def setup_wan_nat_rules (is_add, inbound_rules=None, dev_id=None, handler=None):
         :type is_add: bool
         :param dev_id: Unique device identifier of the interface
         :type dev_id: String
+        :param destination: Configuration in the 'destination' section of the 1to1 NAT rule
+        :type destination: dict
         :param action: Configuration in the 'action' section of the 1to1 NAT rule
         :type action: dict
         :param handler: Instance handling the multi-config execution and revert
         :type handler: FwCfgMultiOpsWithRevert instance
         """
-        sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id)
-        local_ip_address, _ = fwutils.ip_str_to_bytes(action['internalIP'])
+        ip4_address = destination.get('ip4Address')
+        sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id) if not ip4_address else 0xFFFFFFFF
+        external_ip_address = socket.inet_pton(socket.AF_INET, ip4_address) if ip4_address else None
+        local_ip_address = socket.inet_pton(socket.AF_INET, action['internalIP'])
         config, revert_config = fw_nat_command_helpers.get_vpp_1to1_nat_params \
-            (is_add, sw_if_index, local_ip_address)
+            (is_add, sw_if_index, external_ip_address, local_ip_address)
         handler.exec(
             func = fw_nat_command_helpers.exec_vpp_nat_api,
             params = { 'config': config },
             revert_func = fw_nat_command_helpers.exec_vpp_nat_api if is_add else None,
             revert_params={'config' : revert_config }
         )
+
 
     def process_inbound_nat_rules(is_add, rules, handler, match_dev_id=None):
         """
@@ -190,7 +204,7 @@ def setup_wan_nat_rules (is_add, inbound_rules=None, dev_id=None, handler=None):
                         elif rule_name == "portForward":
                             exec_port_mapping_rules (is_add, dev_id, destination, action, handler)
                         elif rule_name == "nat1to1":
-                            exec_1to1_nat_rules (is_add, dev_id, action, handler)
+                            exec_1to1_nat_rules (is_add, dev_id, destination, action, handler)
                 else:
                     if rule_name != "edgeAccess":
                         raise Exception ('Invalid - Global rule allowed only for EdgeAccess rule')
