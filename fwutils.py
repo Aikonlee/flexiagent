@@ -25,6 +25,7 @@ import ctypes
 import datetime
 import glob
 import hashlib
+import importlib
 import inspect
 import ipaddress
 import json
@@ -61,6 +62,7 @@ from fwapplications_api import FWAPPLICATIONS_API, call_applications_hook
 from fwapplications_cfg import FwApplicationsCfg
 from fwcfg_request_handler import FwCfgMultiOpsWithRevert
 from fwdhcp_server import FwDhcpServer, restore_config_safe as restore_dhcp_server_config_safe
+from fw_fqdn_resolver import FwFqdnResolver
 from fwfrr import FwFrr
 from fwikev2 import FwIKEv2
 from fwjobs import FwJobs
@@ -1905,6 +1907,9 @@ def reset_router_cfg():
     with FwDhcpServer() as dhcp_server:
         dhcp_server.restore_config()
 
+    with FwFqdnResolver() as fqdn_resolver:
+        fqdn_resolver.clean()
+
     reset_device_config_signature("empty_router_cfg")
 
 def reset_system_cfg(reset_linux_config=True):
@@ -2556,7 +2561,7 @@ def remove_linux_bridges():
         return True
 
 def vpp_multilink_update_policy_rule(add, links, policy_id, fallback, order,
-                                     acl_id=None, priority=None, override_default_route=False,
+                                     acl_index=None, priority=None, override_default_route=False,
                                      attach_to_wan=False):
     """Updates VPP with flexiwan policy rules.
     In general, policy rules instruct VPP to route packets to specific interface,
@@ -2616,10 +2621,10 @@ def vpp_multilink_update_policy_rule(add, links, policy_id, fallback, order,
     order    = 'select_group random' if re.match(order, 'load-balancing') else ''
     override_dr = 'override_default_route' if override_default_route else ''
 
-    if acl_id is None:
+    if acl_index is None:
         vppctl_cmd = 'fwabf policy %s id %d %s action %s %s' % (op, policy_id, override_dr, fallback, order)
     else:
-        vppctl_cmd = 'fwabf policy %s id %d acl %d %s action %s %s' % (op, policy_id, acl_id, override_dr, fallback, order)
+        vppctl_cmd = 'fwabf policy %s id %d acl %d %s action %s %s' % (op, policy_id, acl_index, override_dr, fallback, order)
 
     group_id = 1
     for link in links:
@@ -4877,3 +4882,12 @@ def set_cpu_info(vpp_cores, power_saving):
     except Exception as e:
         reply = (False, str(e))
     return reply
+
+def call_function_by_names(module_name, function_name, **kwargs):
+    try:
+        module = importlib.import_module(module_name)
+        function = getattr(module, function_name)
+        return function(**kwargs)
+    except Exception as e:
+        fwglobals.log.info(f"call_function_by_names({module_name}, {function_name}, {kwargs}) failed: {e}")
+        raise e

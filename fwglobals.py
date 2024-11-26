@@ -46,6 +46,7 @@ from fwsqlitedict import FwSqliteDict
 from fwagent import FwAgent
 from fwmessage_handler import FwMessageHandler
 from fwdhcp_server import FwDhcpServer
+from fw_fqdn_resolver import FwFqdnResolver
 from fwobject import FwObject
 from fwrouter_api import FWROUTER_API
 from fwsystem_api import FWSYSTEM_API
@@ -398,6 +399,7 @@ class Fwglobals(FwObject):
         self.POLICY_REC_DB_FILE  = self.DATA_PATH + '.policy.sqlite'
         self.MULTILINK_DB_FILE   = self.DATA_PATH + '.multilink.sqlite'
         self.FIREWALL_DB_FILE    = self.DATA_PATH + '.firewall.sqlite'
+        self.FQDN_RESOLVER       = self.DATA_PATH + '.fqdn_resolver.sqlite'
         self.DATA_DB_FILE        = self.DATA_PATH + '.data.sqlite'
         self.TRAFFIC_ID_DB_FILE  = self.DATA_PATH + '.traffic_identification.sqlite'
         self.QOS_DB_FILE         = self.DATA_PATH + '.qos.sqlite'
@@ -571,6 +573,7 @@ class Fwglobals(FwObject):
 
         self.notifications    = FwNotifications()
         self.dhcp_server      = FwDhcpServer()
+        self.fqdn_resolver    = FwFqdnResolver()
         self.fwagent          = FwAgent(handle_signals=False)
         self.router_cfg       = FwRouterCfg(self.ROUTER_CFG_FILE) # IMPORTANT! Initialize database at the first place!
         self.system_cfg       = FwSystemCfg(self.SYSTEM_CFG_FILE)
@@ -650,6 +653,7 @@ class Fwglobals(FwObject):
         self.fwagent.initialize()
         self.router_cfg.initialize()
         self.pppoe.initialize()
+        self.fqdn_resolver.initialize()
         self.stun_wrapper.initialize()
         self.modems.initialize(restore_lte_configuration=True)
 
@@ -684,6 +688,8 @@ class Fwglobals(FwObject):
                 self.routes.finalize()
             if self.pppoe.initialized:
                 self.pppoe.finalize()
+            if self.fqdn_resolver.initialized:
+                self.fqdn_resolver.finalize()
             if self.statistics.initialized:
                 self.statistics.finalize()
             if self.wan_monitor.initialized:
@@ -1027,6 +1033,8 @@ class Fwglobals(FwObject):
                 func = getattr(self.modems, func_name)
             elif object_name == 'fwglobals.g.dhcp_server':
                 func = getattr(self.dhcp_server, func_name)
+            elif object_name == 'fwglobals.g.fqdn_resolver':
+                func = getattr(self.fqdn_resolver, func_name)
             else:
                 return None
         except Exception as e:
