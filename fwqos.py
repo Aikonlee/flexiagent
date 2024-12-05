@@ -2204,7 +2204,7 @@ class FwQoS(FwObject):
                 ##
                 ## Inbound QoS Setup
                 ##
-                if policy['inbound']['enabled']:
+                if policy['inbound'].get('enabled'):
                     rx_Bps = self.get_interface_rx_bandwidth_Bps (interface_params)
                     classifier_policer_name = self.__CLASSIFIER_POLICER_NAME_PREFIX + dev_id
                     policer_params = policy['inbound']['policerBandwidthLimitPercent']
