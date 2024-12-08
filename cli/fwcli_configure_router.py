@@ -26,7 +26,7 @@ import fwutils
 from fwagent import daemon_rpc
 from fwcfg_request_handler import FwCfgMultiOpsWithRevert
 # TBD: temporary solution until we fix taking CLI lock during start hook
-from fwwatchdog import FwRlock
+#from fwwatchdog import FwRlock
 
 def argparse(configure_subparsers):
     configure_router_parser = configure_subparsers.add_parser('router', help='Configure router')
@@ -95,7 +95,7 @@ def api_interface_create(type, addr, host_if_name, dev_id, no_vppsb, ospf=True, 
 
     ret = {}
     # TBD: temporary solution until we fix taking CLI lock during start hook
-    with FwCfgMultiOpsWithRevert(lock=FwRlock()) as handler:
+    with FwCfgMultiOpsWithRevert(lock=fwglobals.g.handle_request_lock) as handler:
         try:
             # create tun
             tun_vpp_if_name = handler.exec(
@@ -148,7 +148,7 @@ def api_interface_delete(vpp_if_name, type, addr, ospf=True, bgp=True, ignore_er
         return
 
     # TBD: temporary solution until we fix taking CLI lock during start hook
-    with FwCfgMultiOpsWithRevert(lock=FwRlock()) as handler:
+    with FwCfgMultiOpsWithRevert(lock=fwglobals.g.handle_request_lock) as handler:
         try:
             if ospf:
                 ret, err_str = handler.exec(
@@ -211,7 +211,7 @@ def api_span_create(src_dev_id, dest_vpp_if_name):
 
     ret = {}
     # TBD: temporary solution until we fix taking CLI lock during start hook
-    with FwCfgMultiOpsWithRevert(lock=FwRlock()) as handler:
+    with FwCfgMultiOpsWithRevert(lock=fwglobals.g.handle_request_lock) as handler:
         try:
             # create span
             handler.exec(
@@ -233,7 +233,7 @@ def api_span_delete(src_dev_id, ignore_errors=False):
         return
 
     # TBD: temporary solution until we fix taking CLI lock during start hook
-    with FwCfgMultiOpsWithRevert(lock=FwRlock()) as handler:
+    with FwCfgMultiOpsWithRevert(lock=fwglobals.g.handle_request_lock) as handler:
         try:
             handler.exec(
                 func=fwutils.delete_span_from_vpp,

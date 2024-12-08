@@ -31,6 +31,7 @@ import tempfile
 import shutil
 import re
 import subprocess
+import concurrent.futures
 
 current_dir = os.path.dirname(os.path.realpath(__file__))
 applications_dir = os.path.join(current_dir, "../")
@@ -45,6 +46,7 @@ import fw_os_utils
 # TBD:
 # - allow to modify server port
 # - check that interface configured is assigned
+# - Add white and black box tests
 
 class Application(FwApplicationInterface):
 
@@ -60,6 +62,7 @@ class Application(FwApplicationInterface):
             'get_top_applications': '/lua/rest/v2/get/interface/l7/stats.lua', # ?ifid=14&ndpistats_mode=count
             'get_host_applications': '/lua/rest/v2/get/host/l7/stats.lua', # ?ifid=14&host=192.168.21.1&breed=false&ndpi_category=false&collapse_stats=false
         }
+        self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
 
     def install(self, params):
         """Install NTOP-NG on host.
@@ -156,7 +159,9 @@ class Application(FwApplicationInterface):
             self.log.info(f"NTOP-NG application configurations")
 
             # Create databases of interfaces
-            self._write_db_data({'interfaces':params.get('interfaces', [])})
+            data = self._read_db_data()
+            data['interfaces'] = params.get('interfaces', [])
+            self._write_db_data(data)
 
             # Modify ntopng.conf to listen to interfaces
             self._provision_ntop_conf_file(params)
@@ -266,6 +271,22 @@ class Application(FwApplicationInterface):
             raise e
 
     def start(self, restart=False):
+        def _start(self):
+            # Add tap interfaces to vpp
+            data = self._read_db_data()
+            interfaces = data.get('interfaces', [])
+            data['taps'] = []
+
+            for interface in interfaces:
+                vpp_tap_name = self._configure_tap_in_vpp(interface['ifName'])
+                self._configure_span_in_vpp(interface['devId'], vpp_tap_name)
+                data['taps'].append({'devId':interface['devId'], 'vpp_tap_name':vpp_tap_name})
+
+            self._write_db_data(data)
+
+            os.system(f'sudo systemctl restart ntopng')
+            self.log.info(f'NTOP-NG is being started')
+
         # don't start if vpp is down
         router_is_running = fw_os_utils.vpp_does_run()
         if not router_is_running:
@@ -277,34 +298,24 @@ class Application(FwApplicationInterface):
             self.log.info(f'start({restart}): restarting NTOP-NG')
             self.stop()
 
-        # Add tap interfaces to vpp
-        data = self._read_db_data()
-        interfaces = data.get('interfaces', [])
-
-        for interface in interfaces:
-            vpp_tap_name = self._configure_tap_in_vpp(interface['ifName'])
-            interface['vpp_tap_name'] = vpp_tap_name
-            self._configure_span_in_vpp(interface['devId'], vpp_tap_name)
-
-        self._write_db_data(data)
-
-        os.system(f'sudo systemctl start ntopng')
-        self.log.info(f'NTOP-NG is being started')
+        self.executor.submit(_start, self)
 
     def stop(self):
-        self.log.info(f'Stopping NTOPNG')
-        if self.is_app_running():
-            os.system(f'sudo systemctl stop ntopng')
+        def _stop(self):
+            self.log.info(f'Stopping NTOPNG')
+            if self.is_app_running():
+                os.system(f'sudo systemctl stop ntopng')
 
-            # Remove tap interfaces from vpp
-            data = self._read_db_data()
-            interfaces = data.get('interfaces', [])
+                # Remove tap interfaces from vpp
+                data = self._read_db_data()
+                interfaces = data.get('taps', [])
 
-            for interface in interfaces:
-                self._remove_span_from_vpp(interface['devId'])
-                self._remove_tap_from_vpp(interface['vpp_tap_name'])
+                for interface in interfaces:
+                    self._remove_span_from_vpp(interface['devId'])
+                    self._remove_tap_from_vpp(interface['vpp_tap_name'])
 
-            self.log.info(f'NTOP-NG is stopped')
+                self.log.info(f'NTOP-NG is stopped')
+        self.executor.submit(_stop, self)
 
     def on_watchdog(self):
         app_is_running = self.is_app_running()
