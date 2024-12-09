@@ -59,7 +59,7 @@ class Application(FwApplicationInterface):
             'get_active_interfaces': '/lua/rest/v2/get/ntopng/interfaces.lua',
             'get_active_flows': '/lua/rest/v2/get/flow/active.lua',
             'get_active_hosts': '/lua/rest/v2/get/host/active.lua',
-            'get_top_applications': '/lua/rest/v2/get/interface/l7/stats.lua', # ?ifid=14&ndpistats_mode=count
+            'get_top_applications': '/lua/rest/v2/get/interface/l7/stats.lua',
             'get_host_applications': '/lua/rest/v2/get/host/l7/stats.lua', # ?ifid=14&host=192.168.21.1&breed=false&ndpi_category=false&collapse_stats=false
         }
         self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
@@ -344,10 +344,18 @@ class Application(FwApplicationInterface):
             headers=[],
             body=None
         )
+        ifres, iferr = self.exec_server_request(
+            url='/lua/rest/v2/get/system/health/interfaces.lua',
+            query={},
+            method='GET',
+            headers=[],
+            body=None
+        )
         # TBD: Check error
         response = {
             'version': res['license_info']['version'],
-            'ntopng_ram': res['resources_used']['ntopng']['ram']['bytes_used']
+            'ntopng_ram': res['resources_used']['ntopng']['ram']['bytes_used'],
+            'interfaces': ifres['interfaces_stats']
         }
         return response
 
