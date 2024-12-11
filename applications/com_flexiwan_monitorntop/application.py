@@ -31,6 +31,7 @@ import tempfile
 import shutil
 import re
 import subprocess
+import time
 import concurrent.futures
 
 current_dir = os.path.dirname(os.path.realpath(__file__))
@@ -44,7 +45,6 @@ from applications.fwapplication_interface import FwApplicationInterface
 import fw_os_utils
 
 # TBD:
-# - allow to modify server port
 # - check that interface configured is assigned
 # - Add white and black box tests
 
@@ -52,7 +52,7 @@ class Application(FwApplicationInterface):
 
     def __init__(self):
         super(Application, self).__init__()
-        self.server = 'http://admin:admin@localhost:9000'
+        self.server = 'http://localhost:'
         self.db_file = '/etc/ntopng/ntopng_db.json'
         self.ntop_conf = '/etc/ntopng/ntopng.conf'
         self.api_to_url = {
@@ -62,6 +62,8 @@ class Application(FwApplicationInterface):
             'get_top_applications': '/lua/rest/v2/get/interface/l7/stats.lua',
             'get_host_applications': '/lua/rest/v2/get/host/l7/stats.lua', # ?ifid=14&host=192.168.21.1&breed=false&ndpi_category=false&collapse_stats=false
         }
+        data = self._read_db_data()
+        self.serverPort = data.get('serverPort', 9000)
         self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
 
     def install(self, params):
@@ -98,7 +100,6 @@ class Application(FwApplicationInterface):
                 'apt-get install -y pfring-dkms nprobe ntopng n2disk cento',
             ]
             fw_os_utils.run_linux_commands(commands)
-            self.stop()
 
             self.log.info(f'NTOP-NG application installed successfully')
 
@@ -141,9 +142,9 @@ class Application(FwApplicationInterface):
             tap_name = self._get_tap_name_from_if_name(interface['ifName'])
             new_lines.append(f'-i={tap_name}\n')
         # Port
-        new_lines.append(f'-w={params["serverPort"]}\n')
+        new_lines.append(f'-w={params.get("serverPort", 9000)}\n')
         # Login
-        new_lines.append('-l=1\n')
+        new_lines.append('-l=0\n')
 
         with open(new_file, 'w') as new_file:
             new_file.writelines(new_lines)
@@ -161,10 +162,15 @@ class Application(FwApplicationInterface):
             # Create databases of interfaces
             data = self._read_db_data()
             data['interfaces'] = params.get('interfaces', [])
+            data['serverPort'] = params.get('serverPort', 9000)
+            self.serverPort = data['serverPort']
             self._write_db_data(data)
 
             # Modify ntopng.conf to listen to interfaces
             self._provision_ntop_conf_file(params)
+
+            password = params.get('adminPassword', None)
+            if password: self.set_password(password)
 
             self.start(restart=True)
 
@@ -284,6 +290,8 @@ class Application(FwApplicationInterface):
 
             self._write_db_data(data)
 
+            # Sleep a bit before restarting the service to make sure everything configured
+            time.sleep(5)
             os.system(f'sudo systemctl restart ntopng')
             self.log.info(f'NTOP-NG is being started')
 
@@ -341,14 +349,14 @@ class Application(FwApplicationInterface):
             url='/lua/rest/v2/get/system/status.lua',
             query={},
             method='GET',
-            headers=[],
+            headers={},
             body=None
         )
         ifres, iferr = self.exec_server_request(
             url='/lua/rest/v2/get/system/health/interfaces.lua',
             query={},
             method='GET',
-            headers=[],
+            headers={},
             body=None
         )
         # TBD: Check error
@@ -359,6 +367,20 @@ class Application(FwApplicationInterface):
         }
         return response
 
+    def set_password(self, password):
+        res, err = self.exec_server_request(
+            url='/lua/rest/v2/edit/ntopng/user.lua',
+            query={},
+            method='POST',
+            headers={'accept': 'application/json', 'Content-Type': 'application/json'},
+            body = {
+                'username': 'admin',
+                'password': password,
+                'confirm_password': password
+            }
+        )
+        self.log.info(f'{res}');
+
     def get_fwdump_files(self):
         return [
             '/var/log/ntopng.log',
@@ -368,21 +390,20 @@ class Application(FwApplicationInterface):
         networks = []
         return networks
 
-    def exec_server_request(self, query, url, method, headers=[], body=None):
+    def exec_server_request(self, query, url, method, headers={}, body=None):
         req = PreparedRequest()
-        # TBD: Get port from configuration
-        url = self.server + url
+        url = self.server + self.serverPort + url
         req.prepare_url(url, query)
-        # TBD: Set headers
-        if (method=='GET'):      resp = requests.get(req.url)
-        elif (method=='POST'):   resp = requests.post(req.url, json=body)
-        elif (method=='PUT'):    resp = requests.put(req.url, json=body)
-        elif (method=='DELETE'): resp = requests.delete(req.url,json=body)
+        if (method=='GET'):      resp = requests.get(req.url, headers=headers)
+        elif (method=='POST'):   resp = requests.post(req.url, json=body, headers=headers)
+        elif (method=='PUT'):    resp = requests.put(req.url, json=body, headers=headers)
+        elif (method=='DELETE'): resp = requests.delete(req.url,json=body, headers=headers)
 
-        if resp.status_code != 200: return (None, 'Bad response')
-        if resp.headers['Content-Type'] != 'application/json': return (None, 'Wrong response type')
+        if resp.status_code != 200 and not '"rc_str":"OK"' in resp.text: return ('', 'Bad response')
+        if resp.headers['Content-Type'] != 'application/json': return ('', 'Wrong response type')
 
-        parsed = json.loads(resp.text)
+        # Some responses (such as in password change) has some text before the real response
+        parsed = json.loads(resp.text.splitlines()[-1])
         return (parsed['rsp'], None)
 
     def get_application_info(self, **params):
@@ -403,7 +424,7 @@ class Application(FwApplicationInterface):
             url=url,
             query=params.get('applicationQueries',{}),
             method='GET',
-            headers=[],
+            headers={},
             body=None
         )
 

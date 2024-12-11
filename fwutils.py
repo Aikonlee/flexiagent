@@ -4378,6 +4378,9 @@ def create_tun_tap_in_vpp(addr, host_if_name, recreate_if_exists=False, no_vppsb
     if no_vppsb:
         cmd += ' no-vppsb'
     tun_tap_vpp_if_name = vpp_cli_execute_one(cmd)
+    # Last non space chars, sometimes we get VPP logo before the response
+    last_chars = re.search('\S+$', tun_tap_vpp_if_name)
+    if last_chars: tun_tap_vpp_if_name = last_chars.group(0)
     if not tun_tap_vpp_if_name:
         raise Exception('Cannot create tun/tap device in vpp')
 
