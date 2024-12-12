@@ -4472,7 +4472,10 @@ def get_wan_tunnel_ports():
 
 def get_version(version_str):
     source_version = version_str.split('-')[0].split('.')
-    return (int(source_version[0]), int(source_version[1]), int(source_version[2]))
+    major = int(source_version[0])
+    minor = int(source_version[1]) if len(source_version) > 1 else 0
+    fixes = int(source_version[2]) if len(source_version) > 2 else 0
+    return (major, minor, fixes)
 
 def version_less_than(version_a, version_b):
     a_major, a_minor, a_patch = get_version(version_a)
