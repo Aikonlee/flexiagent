@@ -98,6 +98,7 @@ class Application(FwApplicationInterface):
                 'apt-get clean all',
                 'apt-get update',
                 'apt-get install -y pfring-dkms nprobe ntopng n2disk cento',
+                #'sudo systemctl start ntopng'
             ]
             fw_os_utils.run_linux_commands(commands)
 
@@ -166,11 +167,11 @@ class Application(FwApplicationInterface):
             self.serverPort = data['serverPort']
             self._write_db_data(data)
 
-            # Modify ntopng.conf to listen to interfaces
-            self._provision_ntop_conf_file(params)
-
             password = params.get('adminPassword', None)
             if password: self.set_password(password)
+
+            # Modify ntopng.conf to listen to interfaces
+            self._provision_ntop_conf_file(params)
 
             self.start(restart=True)
 
@@ -193,6 +194,8 @@ class Application(FwApplicationInterface):
                 commands.append('sudo apt remove -y apt-ntop-stable')
                 commands.append('sudo rm /etc/apt/sources.list.d/ntop.list')
                 commands.append('sudo apt remove -y ntop-license')
+                commands.append('sudo rm -rf /etc/ntopng/')
+                commands.append('sudo dpkg -P ntopng')
 
             fw_os_utils.run_linux_commands(commands)
 
@@ -368,6 +371,16 @@ class Application(FwApplicationInterface):
         return response
 
     def set_password(self, password):
+        # To configure password, setup the conf with no interfaces
+        # Assuming that after setting the password, the conf will be initialized properly
+        # In the configure function
+        self._provision_ntop_conf_file({
+            'serverPort':self.serverPort,
+            'interfaces': []
+        })
+        os.system(f'sudo systemctl restart ntopng')
+        # TBD: wait unti the service is running
+        time.sleep(10)
         res, err = self.exec_server_request(
             url='/lua/rest/v2/edit/ntopng/user.lua',
             query={},
@@ -379,7 +392,7 @@ class Application(FwApplicationInterface):
                 'confirm_password': password
             }
         )
-        self.log.info(f'{res}');
+        os.system(f'sudo systemctl stop ntopng')
 
     def get_fwdump_files(self):
         return [
