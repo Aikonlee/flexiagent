@@ -10,6 +10,7 @@ pytestdebug.log
 
 # Docs build
 /docs/_build
+/docs/_autosummary
 
 
 # Packages
