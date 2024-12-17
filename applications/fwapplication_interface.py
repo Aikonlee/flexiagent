@@ -143,7 +143,7 @@ class FwApplicationInterface(ABC, FwObject):
         """
         return []
 
-    def get_application_info(self, **params) -> dict:
+    def exec_application_action(self, **params) -> dict:
         """Get real-time information from the application
 
         :returns: Dictionary

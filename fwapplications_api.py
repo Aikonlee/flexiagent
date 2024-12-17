@@ -39,7 +39,7 @@ fwapplication_translators = {
 }
 
 fwappliation_getters = {
-    'get-app-info':           '_get_application_info',
+    'exec-app-action':           '_exec_application_action',
 }
 
 class FWAPPLICATIONS_API(FwCfgRequestHandler):
@@ -126,7 +126,7 @@ class FWAPPLICATIONS_API(FwCfgRequestHandler):
             raise Exception(reply['message'])
         return reply
 
-    def _get_application_info(self, params):
+    def _exec_application_action(self, params):
         '''
         {
             "params": {
@@ -137,7 +137,7 @@ class FWAPPLICATIONS_API(FwCfgRequestHandler):
         }
         '''
         identifier = params.get('identifier')
-        return self._call_application_api_safe(identifier, 'get_application_info',
+        return self._call_application_api_safe(identifier, 'exec_application_action',
                                                params=params, default_ret={'ok':0, 'message':'Application api not found'})
 
     def _build_app_instances(self):

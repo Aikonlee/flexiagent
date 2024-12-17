@@ -419,7 +419,7 @@ class Application(FwApplicationInterface):
         parsed = json.loads(resp.text.splitlines()[-1])
         return (parsed['rsp'], None)
 
-    def get_application_info(self, **params):
+    def exec_application_action(self, **params):
         '''
         {
             "params": {
@@ -430,7 +430,7 @@ class Application(FwApplicationInterface):
             }
         }
         '''
-        self.log.info(f'get_application_info called with {params}')
+        self.log.info(f'exec_application_action called with {params}')
         url = self.api_to_url.get(params['applicationApi'])
         if not url: return {'ok':0, 'message':'API not found'}
         res, err = self.exec_server_request(
