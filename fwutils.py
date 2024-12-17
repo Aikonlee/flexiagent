@@ -1887,7 +1887,7 @@ def reset_router_cfg():
 
     fwnetplan.restore_linux_netplan_files_created_by_vpp()
     # restore also the interfaces modified by edgeUI
-    fwnetplan.restore_linux_netplan_files_created_by_flexiEdgeUI()
+    fwnetplan.restore_linux_netplan_files_created_by_edge_ui()
     with FwIKEv2() as ike:
         ike.clean()
     with FwApplicationsCfg() as applications_cfg:
@@ -3387,7 +3387,7 @@ def frr_setup_config():
     ]
 
     # Setup route redistribution, so the static routes configured by 'add-route'
-    # requests will be propagated over tunnels to other flexiEdges.
+    # requests will be propagated over tunnels to other devices.
     #
     # When we add a static route, OSPF sees it as a kernel route, not a static one.
     # That is why we are forced to set in OSPF/BGP - redistribution of *kernel* routes.
@@ -3754,7 +3754,7 @@ def fwdump(filename=None, path=None, clean_log=False, normal_dump=True, full_dum
 
     :returns: generated dump file name
     '''
-    def _fwdump(filename=None, path=None, full_dump=False):
+    def _dump(filename=None, path=None, full_dump=False):
         try:
             cmd = 'fwdump --full' if full_dump else 'fwdump'
             if filename:
@@ -3777,7 +3777,7 @@ def fwdump(filename=None, path=None, clean_log=False, normal_dump=True, full_dum
                 else:
                     m = re.match(r'([^_]+_[^_]+_).*', file_name)
                     if not m:
-                        fwglobals.g.log(f"_fwdump: not supported type of dump: {file_name}")
+                        fwglobals.g.log(f"_dump: not supported type of dump: {file_name}")
                         continue
                     prefix = m.group(1)
                     files = dump_files.get(prefix, [])
@@ -3810,9 +3810,9 @@ def fwdump(filename=None, path=None, clean_log=False, normal_dump=True, full_dum
 
     dump_filename = None
     if (normal_dump):
-        dump_filename = _fwdump(filename=filename, path=path, full_dump=False)
+        dump_filename = _dump(filename=filename, path=path, full_dump=False)
     if (full_dump):
-        dump_filename = _fwdump(filename=filename, path=path, full_dump=True)
+        dump_filename = _dump(filename=filename, path=path, full_dump=True)
     if clean_log:
         os.system("echo '' > %s" % fwglobals.g.ROUTER_LOG_FILE)
         os.system("echo '' > %s" % fwglobals.g.APPLICATION_IDS_LOG_FILE)

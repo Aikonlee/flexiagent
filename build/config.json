@@ -1,0 +1,52 @@
+{
+    "company": "flexiwan",
+    "prefix": "fw",
+    "gitlab_repository_name": "flexiwangroup",
+    "debian_repository_url": "https://deb.flexiwan.com/flexiWAN",
+    "components": {
+        "management": "management system",
+        "agent": "agent",
+        "edge": "edge",
+        "edgeUI": "edgeUI"
+    },
+    "service": {
+        "name": "flexiwan-router"
+    },
+
+    "folders": {
+        "data": "/etc/flexiwan/agent",
+        "logs": "/var/log/flexiwan"
+    },
+    "filenames": {
+        "agent_conf": "fwagent_conf.yaml",
+        "device_token": "fwagent_info.txt"
+    },
+    "commands": {
+        "agent": {
+            "cmd": "fwagent",
+            "file": "fwagent.py"
+        },
+        "kill": {
+            "cmd": "fwkill",
+            "file": "tools/common/fwkill.py"
+        },
+        "dump": {
+            "cmd": "fwdump",
+            "file": "tools/fwdump.py"
+        }
+    },
+    "exec_file_suffix": "fwrun",
+    "pppoe": {
+        "provider_filename": "flexiwan-dsl-provider"
+    },
+    "netplan": {
+        "edge_ui_backup_extension": "fworig",
+        "filename_prefix": "flexiwan"
+    },
+    "dhcp_server": {
+        "backup_extension": "fworig"
+    },
+    "frr": {
+        "config_prefix": "fw"
+    }
+}

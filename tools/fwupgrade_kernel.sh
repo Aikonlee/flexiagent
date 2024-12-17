@@ -44,20 +44,20 @@ log() {
     echo `date +'%b %e %R:%S'`" $HOSTNAME $SCRIPT_NAME:" "$@" >> "$AGENT_LOG_FILE" 2>&1
 }
 
-update_fwjob() {
+update_jobs_db() {
     log "$1": "$2"
     fwagent configure jobs update --job_id $JOB_ID --request 'upgrade-linux-sw' --command "$1" --job_error "$2"
 }
 
 handle_upgrade_failure() {
     log "Kernel upgrade failed"
-    update_fwjob "$1" "$2"
+    update_jobs_db "$1" "$2"
     systemctl restart "$AGENT_SERVICE"
 }
 
 update_service_conf_file() {
     if [ ! -f "$AGENT_SERVICE_FILE" ]; then
-        update_fwjob "update service.unit file" "${AGENT_SERVICE_FILE} not found"
+        update_jobs_db "update service.unit file" "${AGENT_SERVICE_FILE} not found"
         return 1
     fi
 
@@ -83,7 +83,7 @@ clean_and_reboot() {
     update_service_conf_file restore
     ret=${PIPESTATUS[0]}
     if [ ${ret} != 0 ]; then
-        update_fwjob "upgrade linux" "update_service_conf_file failed: ${ret}"
+        update_jobs_db "upgrade linux" "update_service_conf_file failed: ${ret}"
     fi
     reboot
 }

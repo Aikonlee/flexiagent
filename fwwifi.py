@@ -160,7 +160,7 @@ def configure_hostapd(dev_id, configuration):
                 data['wpa_pairwise']   = 'TKIP CCMP'
                 data['rsn_pairwise']   = 'CCMP'
 
-            with open(fwglobals.g.HOSTAPD_CONFIG_DIRECTORY + 'hostapd_%s_fwrun.conf' % band, 'w+') as f:
+            with open(fwglobals.g.HOSTAPD_CONFIG_DIRECTORY + f'hostapd_{band}_{fwglobals.config.exec_file_suffix}.conf', 'w+') as f:
                 txt = ''
                 for key in data:
                     txt += '%s=%s\n' % (key, data[key])
@@ -238,8 +238,8 @@ def start_hostapd(remove_files_on_error=True, ensure_hostapd_enabled=False):
         if fw_os_utils.pid_of('hostapd'):
             return (True, None)
 
-        files = glob.glob("%s*fwrun.conf" % fwglobals.g.HOSTAPD_CONFIG_DIRECTORY)
-        fwglobals.log.debug("get_hostapd_filenames: %s" % files)
+        files = glob.glob(f"{fwglobals.g.HOSTAPD_CONFIG_DIRECTORY}*{fwglobals.config.exec_file_suffix}.conf")
+        fwglobals.log.debug(f"get_hostapd_filenames: {files}")
 
         if not files:
             raise Exception('Error in activating your access point. No configuration files was found')
@@ -285,7 +285,7 @@ def stop_hostapd(remove_files_on_error=True):
             os.system('killall hostapd')
 
         if remove_files_on_error:
-            files = glob.glob("%s*fwrun.conf" % fwglobals.g.HOSTAPD_CONFIG_DIRECTORY)
+            files = glob.glob(f"{fwglobals.g.HOSTAPD_CONFIG_DIRECTORY}*{fwglobals.config.exec_file_suffix}.conf")
             for filePath in files:
                 try:
                     os.remove(filePath)
