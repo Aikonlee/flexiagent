@@ -25,7 +25,9 @@ AGENT_SERVICE="flexiwan-router"
 AGENT_SERVICE_FILE="/lib/systemd/system/${AGENT_SERVICE}.service"
 APT_SOURCE_FILES="/etc/apt/sources.list.d/flexiwan*"
 APT_SOURCE_REGEXP="^deb[ \t]+\[[ \t]*arch=(.+)[ \t]*\][ \t]+(http.*)/(.+)[ \t]+(.+)[ \t]+(.+)$"
+APT_URL_REGEXP="(http|https)://[a-zA-Z0-9./?=_%:-]*"
 SW_REPOSITORY="$(grep -Eoh "$APT_SOURCE_REGEXP" $APT_SOURCE_FILES | head -1 | cut -d '/' -f3 )"
+SW_REPOSITORY_GPG_KEY="$(grep -Eoh "$APT_SOURCE_REGEXP" $APT_SOURCE_FILES | head -1 | grep -Eoh "$APT_URL_REGEXP")/gpgkey/flexiwan.ng.source.gpg.key"
 AGENT_CHECK_TIMEOUT=360
 SCRIPT_NAME="$(basename $BASH_SOURCE)"
 
@@ -153,6 +155,14 @@ check_connection_to_sw_repo() {
     return 0
 }
 
+apt_key_add() {
+    if [ -x /usr/bin/curl ]; then
+        curl -s $SW_REPOSITORY_GPG_KEY | apt-key add - 2>/dev/null
+    else
+        wget -qO $SW_REPOSITORY_GPG_KEY | apt-key add - 2>/dev/null
+    fi
+}
+
 #######################################
 # Installs requested version using apt-get.
 # Arguments:
@@ -267,6 +277,12 @@ log "Installing new software..."
 check_connection_to_sw_repo
 if [ ${PIPESTATUS[0]} != 0 ]; then
     handle_upgrade_failure 'check connection to repository' "Failed to connect to software repository $SW_REPOSITORY"
+fi
+
+# Add repository GPG key
+apt_key_add
+if [ ${PIPESTATUS[0]} != 0 ]; then
+    handle_upgrade_failure 'add apt repository GPG key' "Failed to add repository's GPG key from $SW_REPOSITORY_GPG_KEY"
 fi
 
 # Update debian repositories
