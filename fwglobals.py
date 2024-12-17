@@ -418,7 +418,7 @@ class Fwglobals(FwObject):
         self.NETPLAN_RECOVERY_FILE_STANDBY= f'/etc/netplan/{self.config.netplan.filename_prefix}.yaml.recovery'
         self.NETPLAN_RECOVERY_FILE_ACTIVE = f'/etc/netplan/{self.config.netplan.filename_prefix}.recovery.yaml'
         self.NETPLAN_RECOVERY_FILE_SILENCED = f'/etc/netplan/{self.config.netplan.filename_prefix}.recovery.silenced'
-        self.NETPLAN_RECOVERY_BAD_FILE_EXT= '.disabled'
+        self.NETPLAN_RECOVERY_BAD_FILE_EXT= '.disabled_by_recovery'
         self.WS_STATUS_NOT_APPROVED       = 403
         self.WS_TIMEOUT                   = 180 # seconds, if no requests were received in X seconds - reconnect
         self.fwagent = None

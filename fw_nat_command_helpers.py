@@ -476,6 +476,7 @@ def get_add_nat_address_command(dev_id, nat_ip_list):
                 'first_ip_address' : ip_str_start,
                 'last_ip_address' : ip_str_end,
                 'is_add': True,
+                'vrf_id': 0xFFFFFFFF, #not tied to any vrf id
                 'sw_if_index_count': 1,
                 'substs': [
                     {
@@ -496,6 +497,7 @@ def get_add_nat_address_command(dev_id, nat_ip_list):
                 'first_ip_address' : ip_str_start,
                 'last_ip_address' : ip_str_end,
                 'is_add': False,
+                'vrf_id': 0xFFFFFFFF,
                 'sw_if_index_count': 1,
                 'substs': [
                     {
