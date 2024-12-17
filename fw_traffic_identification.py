@@ -112,6 +112,94 @@ class FwTrafficIdentifications(FwObject):
             values.remove(traffic_id)
             dict_store[key] = values
 
+    def reset_vpp_acl_indexes(self):
+        for traffic_id in self.traffic_id_map:
+            if 'vpp_acl_indexes' in self.traffic_id_map:
+                self.traffic_id_map[traffic_id]['vpp_acl_indexes'] = []
+
+    def get_traffic_vpp_acl_indexes(self, traffic_id):
+        """
+        Retrieves the VPP ACL indexes for a specific application.
+
+        :param traffic_id: String representing the ID of the application whose ACL indexes are to be retrieved.
+        :return: Dictionary with VPP ACL indexes as keys and their corresponding parameters as values.
+        """
+        if not traffic_id in self.traffic_id_map:
+            return {}
+        return self.traffic_id_map[traffic_id].get('vpp_acl_indexes', {})
+
+    def add_remove_app_vpp_acl_index(self, is_add, traffic_id, acl_index, acl_parameters=None):
+        """
+        Updates the ACL index for a specific application.
+
+        This method either adds or removes an ACL index associated with a traffic application,
+        based on the `is_add` flag. If adding, it also updates the parameters associated with
+        the ACL index.
+
+        :param is_add: Boolean flag indicating whether to add or remove the `acl_index`.
+        :param traffic_id: String representing the ID of the application to be updated.
+        :param acl_index: String representing the ACL index to be added or removed.
+        :param acl_parameters: Dictionary of parameters associated with the ACL.
+        """
+        if not traffic_id in self.traffic_id_map:
+            return
+
+        traffic = self.traffic_id_map[traffic_id]
+        if 'vpp_acl_indexes' not in traffic:
+            traffic['vpp_acl_indexes'] = {}
+
+        if acl_index not in traffic['vpp_acl_indexes']:
+            traffic['vpp_acl_indexes'][acl_index] = {}
+
+        if is_add:
+            traffic['vpp_acl_indexes'][acl_index].update(acl_parameters or {})
+        else:
+            del traffic['vpp_acl_indexes'][acl_index]
+
+        # SqlDict can't handle in-memory modifications, so we have to replace whole top level dict
+        self.traffic_id_map[traffic_id] = traffic
+
+    def update_traffic_identification_ips(self, traffic_id, ip_rules, old_ip_rules):
+        """
+        Updates the IP rules for a specific application.
+
+        This method modifies the set of IP rules associated with a given traffic identifier.
+        It removes the specified `old_ip_rules` and adds the new `ip_rules` on top of the
+        existing ones.
+
+        :param traffic_id: String identifier for the traffic to be updated.
+        :param ip_rules: List of new IP rules to be added. These will be appended to the
+                        existing rules, avoiding duplicates.
+        :param old_ip_rules: List of IP rules to be removed from the existing set.
+        """
+        if not traffic_id in self.traffic_id_map:
+            return
+
+        traffic = self.traffic_id_map[traffic_id]
+        updated = list(traffic['rules'])
+
+        for ip_rule in old_ip_rules:
+            if ip_rule in updated:
+                updated.remove(ip_rule)
+        for ip_rule in ip_rules:
+            if ip_rule not in updated:
+                updated.append(ip_rule)
+
+        traffic['rules'] = updated
+        # SqlDict can't handle in-memory modifications, so we have to replace whole top level dict
+        self.traffic_id_map[traffic_id] = traffic
+
+    def get_app_attributes(self, traffic_id):
+        """Looks up the traffic identification database and returns application attributes
+
+        :param traffic_id: String identifier representing a traffic
+        :return: Tuple of three items: category, service_class, importance
+        """
+        if not traffic_id in self.traffic_id_map:
+            return None, None, None
+        traffic = self.traffic_id_map[traffic_id]
+        return traffic.get('category'), traffic.get('serviceClass'), traffic.get('importance')
+
     def add_traffic_identification(self, traffic):
         """ Adds traffic identification to the traffic identifier database
 
@@ -187,4 +275,4 @@ class FwTrafficIdentifications(FwObject):
                                      "importance": traffic.get('importance')})
             rules.extend(traffic_rules)
 
-        return rules
+        return rules, list(traffic_id_set)

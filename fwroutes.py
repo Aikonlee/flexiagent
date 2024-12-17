@@ -23,7 +23,6 @@ import socket
 import subprocess
 import time
 import traceback
-import threading
 
 import fwglobals
 import fwpppoe
@@ -31,6 +30,7 @@ import fwthread
 import fwtunnel_stats
 import fwutils
 
+from fwcfg_request_handler import FwCfgMultiOpsWithRevert
 from fwobject import FwObject
 from pyroute2 import IPRoute
 from pyroute2.netlink.exceptions import NetlinkError
@@ -357,8 +357,44 @@ class FwRoutes(FwObject):
             self._check_reconnect_on_default_route_change()
 
     def _check_reinstall_static_routes(self):
-        routes           = fwglobals.g.router_cfg.get_conditional_routes() + \
-                           fwglobals.g.router_cfg.get_unconditional_routes()
+        def _get_route_obj(route):
+            route_params = {
+                'prefix'  : route.get('addr'),
+                'via'     : route.get('via'),
+                'dev'     : route.get('dev'),
+                'proto'   : 'static',
+                'metric'  : int(route.get('metric', '0')),
+                'on_link' : route.get('onLink', False),
+                'dev_id'  : route.get('dev_id')
+            }
+
+            condition = route.get('condition')
+            if condition:
+                route_params['condition'] = condition
+                return FwConditionalRoute(**route_params)
+            else:
+                return FwRoute(**route_params)
+
+        def _get_routes():
+            routes = []
+            for route in fwglobals.g.router_cfg.get_requests('add-route'):
+                addr      = route.get('addr')
+                dest_type = route.get('destinationType')
+
+                if dest_type == 'fqdn':
+                    addresses = fwglobals.g.fqdn_resolver.get(addr)
+                    if not addresses:
+                        continue
+                    for address in addresses:
+                        route_params = dict(route)
+                        route_params['addr'] = f'{address}/32'
+                        routes.append(_get_route_obj(route_params))
+                    continue
+
+                routes.append(_get_route_obj(route))
+            return routes
+
+        routes           = _get_routes()
         linux_routes     = FwLinuxRoutes()
         tunnel_addresses = fwtunnel_stats.get_tunnel_info()
 
@@ -668,3 +704,79 @@ def add_remove_static_routes(via, is_add):
         success, err_str = add_remove_route(addr, via, metric, not is_add, dev_id, 'static', on_link=on_link)
         if not success:
             fwglobals.log.error(f"failed to add/remove static route ({str(route)}): {err_str}")
+
+def handle_fqdn_static_routes(params, prev_ip_addresses, ip_addresses):
+    for ip_addr in prev_ip_addresses:
+        try:
+            route_params = dict(params)
+            route_params['addr'] = f'{ip_addr}/32'
+            install_uninstall_route(is_add=False, params=route_params)
+        except Exception as e:
+            fwglobals.log.error(f"failed to remove FQDN static route ({ip_addr}, {params}): {e}")
+
+    for ip_addr in ip_addresses:
+        try:
+            route_params = dict(params)
+            route_params['addr'] = f'{ip_addr}/32'
+            install_uninstall_route(is_add=True, params=route_params)
+        except Exception as e:
+            fwglobals.log.error(f"failed to add FQDN static route ({ip_addr}, {params}): {e}")
+
+def install_uninstall_route(is_add, params):
+    addr      = params.get('addr')
+    via       = params.get('via')
+    dev_id    = params.get('dev_id')
+    metric    = params.get('metric')
+    on_link   = params.get('onLink')
+    condition = params.get('condition')
+
+    add_remove_route_params = {
+        'addr': addr,
+        'via': via,
+        'metric': metric,
+        'dev_id': dev_id,
+        'on_link': on_link,
+        'condition': condition
+    }
+
+    with FwCfgMultiOpsWithRevert() as handler:
+        success, error = handler.exec(
+            func=add_remove_route,
+            params={**add_remove_route_params, 'remove': not is_add},
+            revert_func=add_remove_route,
+            revert_params={**add_remove_route_params, 'remove': is_add}
+        )
+
+        if not success:
+            raise Exception(error)
+
+        redistribute_ospf = params.get('redistributeViaOSPF')
+        redistribute_bgp  = params.get('redistributeViaBGP')
+
+        if redistribute_ospf:
+            add_cmd    = f"access-list {fwglobals.g.FRR_OSPF_ACL} permit {addr}"
+            remove_cmd = f"no access-list {fwglobals.g.FRR_OSPF_ACL} permit {addr}"
+
+            success, error = handler.exec(
+                func=fwutils.frr_vtysh_run,
+                params={ 'commands': [add_cmd if is_add else remove_cmd ] },
+                revert_func=fwutils.frr_vtysh_run,
+                revert_params={ 'commands': [remove_cmd if is_add else add_cmd ] },
+            )
+            if not success:
+                raise Exception(error)
+
+        if redistribute_bgp:
+            add_cmd    = f"access-list {fwglobals.g.FRR_BGP_ACL} permit {addr}"
+            remove_cmd = f"no access-list {fwglobals.g.FRR_BGP_ACL} permit {addr}"
+
+            success, error = handler.exec(
+                func=fwutils.frr_vtysh_run,
+                params={ 'commands': [add_cmd if is_add else remove_cmd ] },
+                revert_func=fwutils.frr_vtysh_run,
+                revert_params={ 'commands': [remove_cmd if is_add else add_cmd ] },
+            )
+
+            if not success:
+                raise Exception(error)
+

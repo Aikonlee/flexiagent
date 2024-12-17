@@ -46,6 +46,7 @@ from fwsqlitedict import FwSqliteDict
 from fwagent import FwAgent
 from fwmessage_handler import FwMessageHandler
 from fwdhcp_server import FwDhcpServer
+from fw_fqdn_resolver import FwFqdnResolver
 from fwobject import FwObject
 from fwrouter_api import FWROUTER_API
 from fwsystem_api import FWSYSTEM_API
@@ -399,6 +400,7 @@ class Fwglobals(FwObject):
         self.POLICY_REC_DB_FILE  = self.DATA_PATH + '.policy.sqlite'
         self.MULTILINK_DB_FILE   = self.DATA_PATH + '.multilink.sqlite'
         self.FIREWALL_DB_FILE    = self.DATA_PATH + '.firewall.sqlite'
+        self.FQDN_RESOLVER       = self.DATA_PATH + '.fqdn_resolver.sqlite'
         self.DATA_DB_FILE        = self.DATA_PATH + '.data.sqlite'
         self.TRAFFIC_ID_DB_FILE  = self.DATA_PATH + '.traffic_identification.sqlite'
         self.QOS_DB_FILE         = self.DATA_PATH + '.qos.sqlite'
@@ -408,7 +410,7 @@ class Fwglobals(FwObject):
         self.NETPLAN_RECOVERY_FILE_STANDBY= '/etc/netplan/flexiwan.yaml.recovery'
         self.NETPLAN_RECOVERY_FILE_ACTIVE = '/etc/netplan/flexiwan.recovery.yaml'
         self.NETPLAN_RECOVERY_FILE_SILENCED = '/etc/netplan/flexiwan.recovery.silenced'
-        self.NETPLAN_RECOVERY_BAD_FILE_EXT= '.disabled'
+        self.NETPLAN_RECOVERY_BAD_FILE_EXT= '.disabled_by_recovery'
         self.WS_STATUS_NOT_APPROVED       = 403
         self.WS_TIMEOUT                   = 180 # seconds, if no requests were received in X seconds - reconnect
         self.fwagent = None
@@ -435,6 +437,7 @@ class Fwglobals(FwObject):
         self.default_vxlan_port            = 4789
         self.DEADLOCK_PROBE_INTERVAL       = 5   # seconds, between snapshot-ing thread frames
         self.DEADLOCK_THRESHOLD_PROBES     = 60  # number of probes before deadlock recovery is triggered
+        self.agent_initialized             = False
 
         # Config limit for QoS scheduler memory usage (limits to 'x' % of configured VPP memory)
         self.QOS_SCHED_MAX_MEMORY_PERCENT = 5
@@ -571,6 +574,7 @@ class Fwglobals(FwObject):
 
         self.notifications    = FwNotifications()
         self.dhcp_server      = FwDhcpServer()
+        self.fqdn_resolver    = FwFqdnResolver()
         self.fwagent          = FwAgent(handle_signals=False)
         self.router_cfg       = FwRouterCfg(self.ROUTER_CFG_FILE) # IMPORTANT! Initialize database at the first place!
         self.system_cfg       = FwSystemCfg(self.SYSTEM_CFG_FILE)
@@ -592,7 +596,6 @@ class Fwglobals(FwObject):
         self.traffic_identifications = FwTrafficIdentifications(self.TRAFFIC_ID_DB_FILE, logger=self.logger_add_application)
         self.message_handler  = FwMessageHandler()
         self.watchdog         = FwWatchdog()
-        self.agent_initialized = False
 
         fwutils.set_default_linux_reverse_path_filter(2)  # RPF set to Loose mode
         fwutils.disable_ipv6()
@@ -651,6 +654,7 @@ class Fwglobals(FwObject):
         self.fwagent.initialize()
         self.router_cfg.initialize()
         self.pppoe.initialize()
+        self.fqdn_resolver.initialize()
         self.stun_wrapper.initialize()
         self.modems.initialize(restore_lte_configuration=True)
 
@@ -674,6 +678,7 @@ class Fwglobals(FwObject):
     def finalize_agent(self):
         self.log.debug('finalize_agent: started')
         self.router_threads.teardown = True   # Stop all threads in parallel to speedup gracefull exit
+        self.agent_initialized       = False
         try:
             self.watchdog.stop()
             if self.message_handler.initialized:
@@ -684,6 +689,8 @@ class Fwglobals(FwObject):
                 self.routes.finalize()
             if self.pppoe.initialized:
                 self.pppoe.finalize()
+            if self.fqdn_resolver.initialized:
+                self.fqdn_resolver.finalize()
             if self.statistics.initialized:
                 self.statistics.finalize()
             if self.wan_monitor.initialized:
@@ -704,7 +711,6 @@ class Fwglobals(FwObject):
                 self.router_cfg.finalize() # IMPORTANT! Finalize database at the last place!
         except Exception as e:
             self.log.excep(f"finalize_agent: {str(e)}: {traceback.format_exc()}")
-        self.agent_initialized = False
         self.log.debug('finalize_agent: completed')
 
     def __str__(self):
@@ -1028,6 +1034,8 @@ class Fwglobals(FwObject):
                 func = getattr(self.modems, func_name)
             elif object_name == 'fwglobals.g.dhcp_server':
                 func = getattr(self.dhcp_server, func_name)
+            elif object_name == 'fwglobals.g.fqdn_resolver':
+                func = getattr(self.fqdn_resolver, func_name)
             else:
                 return None
         except Exception as e:

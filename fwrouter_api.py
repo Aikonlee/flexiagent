@@ -1826,6 +1826,13 @@ class FWROUTER_API(FwCfgRequestHandler):
         # Reset Flexiwan Firewall contexts on VPP start
         fwfirewall.clean_db(reset_vxlan_nat_processed=True)
 
+        # Reset saved VPP ACLs indexes
+        fwglobals.g.traffic_identifications.reset_vpp_acl_indexes()
+
+        # Reset the DNS resolution for all FQDNs, as the features that depend on them (such as routing, security policies, etc.) are configured
+        # through callbacks which are triggered during the DNS resolution process.
+        fwglobals.g.fqdn_resolver.clean()
+
         # Connection recovery feature needs a Linux interface PCI-to-name mapping.
         # Save this mapping before VPP starts, as interfaces will then be under DPDK control.
         fwnetplan.save_dev_id_to_kernel_mapping()
@@ -1950,7 +1957,7 @@ class FWROUTER_API(FwCfgRequestHandler):
                     # Subsequent interface update (add/remove) flow disables and enables NAT on the
                     # interface and this requires reconfiguration of tunnel port in the NAT module.
                     config, revert_config = fw_nat_command_helpers.get_vpp_identity_nat_params\
-                        (add, sw_if_index, 'udp', fwutils.get_vxlan_port())
+                        (add, sw_if_index, None, 'udp', fwutils.get_vxlan_port())
                     handler.exec(
                         func = fw_nat_command_helpers.exec_vpp_nat_api,
                         params = { 'config': config },

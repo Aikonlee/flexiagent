@@ -25,6 +25,7 @@ Helper functions to convert NAT configurations into VPP NAT commands
 import copy
 import fwutils
 import fwglobals
+import ipaddress
 
 def get_nat_forwarding_config(enable):
     """
@@ -331,7 +332,7 @@ def get_nat_identity_config(dev_id, protocols, ports):
     return cmd_list
 
 
-def get_vpp_identity_nat_params (is_add, sw_if_index, protocol, port):
+def get_vpp_identity_nat_params (is_add, sw_if_index, external_ip_address, protocol, port):
     """
     Get the VPP API's configuration parameters for setting identity NAT
 
@@ -341,6 +342,8 @@ def get_vpp_identity_nat_params (is_add, sw_if_index, protocol, port):
     :type sw_if_index: Integer
     :param protocol: Variable indicating 'tcp' or 'udp'
     :type protocol: String
+    :param external_ip_address: IP address to be used in the rule
+    :type external_ip_address: Byte array of the IP address
     :param port: Port address to be configured in the identity NAT
     :type port: Integer
     :return: Configuration parameter for setup and revert
@@ -351,8 +354,9 @@ def get_vpp_identity_nat_params (is_add, sw_if_index, protocol, port):
         'params' : {
             'is_add'      : is_add,
             'sw_if_index' : sw_if_index,
+            'ip_address'  : external_ip_address,
             'protocol'    : fwutils.proto_map[protocol],
-            'port'        : port
+            'port'        : port,
         }
     }
     revert_config = copy.deepcopy(config)
@@ -360,7 +364,7 @@ def get_vpp_identity_nat_params (is_add, sw_if_index, protocol, port):
     return config, revert_config
 
 
-def get_vpp_port_mapping_nat_params (is_add, external_sw_if_index, protocol,
+def get_vpp_port_mapping_nat_params (is_add, external_sw_if_index, external_ip_address, protocol,
                                      external_port, local_ip_address, local_port):
     """
     Get the VPP API's configuration parameters for setting Port Mapping NAT
@@ -369,6 +373,8 @@ def get_vpp_port_mapping_nat_params (is_add, external_sw_if_index, protocol,
     :type is_add: bool
     :param external_sw_if_index:  VPP identifier of the interface
     :type external_sw_if_index: Integer
+    :param external_ip_address: IP address to be used in the rule
+    :type external_ip_address: Byte array of the IP address
     :param protocol: Variable indicating 'tcp' or 'udp'
     :type protocol: String
     :param external_port: External port address
@@ -385,17 +391,19 @@ def get_vpp_port_mapping_nat_params (is_add, external_sw_if_index, protocol,
         'params' : {
             'is_add'               : is_add,
             'external_sw_if_index' : external_sw_if_index,
+            'external_ip_address'  : external_ip_address,
             'protocol'             : fwutils.proto_map[protocol],
             'external_port'        : external_port,
             'local_ip_address'     : local_ip_address,
-            'local_port'           : local_port
+            'local_port'           : local_port,
+            'flags'                : 4 #[IS_OUT2IN_ONLY(0x4)]
         }
     }
     revert_config = copy.deepcopy(config)
     revert_config['params']['is_add'] = not is_add
     return config, revert_config
 
-def get_vpp_1to1_nat_params (is_add, sw_if_index, local_ip_address):
+def get_vpp_1to1_nat_params (is_add, sw_if_index, external_ip_address, local_ip_address):
     """
     Get the VPP API's configuration parameters for setting 1to1 NAT
 
@@ -403,6 +411,8 @@ def get_vpp_1to1_nat_params (is_add, sw_if_index, local_ip_address):
     :type is_add: bool
     :param sw_if_index:  VPP identifier of the interface
     :type sw_if_index: Integer
+    :param external_ip_address: IP address to be used in the rule
+    :type external_ip_address: Byte array of the IP address
     :param local_ip_address: Local IP address to which external address is to be mapped
     :type local_ip_address: Bytes array
     :return: Configuration parameter for setup and revert
@@ -413,6 +423,7 @@ def get_vpp_1to1_nat_params (is_add, sw_if_index, local_ip_address):
         'params' : {
             'is_add'               : is_add,
             'external_sw_if_index' : sw_if_index,
+            'external_ip_address'  : external_ip_address,
             'local_ip_address'     : local_ip_address,
             'flags'                : 12 #[IS_OUT2IN_ONLY(0x4) | IS_ADDR_ONLY (0x8)]
         }
@@ -435,3 +446,67 @@ def exec_vpp_nat_api (config):
     if retval and retval != 0:
         raise Exception (f'Executing VPP NAT API failed {rv} - {str(config)}')
     fwglobals.log.debug(f'Executed VPP NAT API {rv} - {str(config)}')
+
+
+def get_add_nat_address_command(dev_id, nat_ip_list):
+    """
+    Generate VPP command to add the given IP addresses to the interface's NAT address pool
+
+    :param dev_id: device identifier of the WAN interface
+    :type dev_id: String
+    :param nat_ip_list: List of IP addresses or subnets to be added as NAT addresses
+    :type nat_ip_list: list
+    :return: Command params carrying the generated config
+    :rtype: list
+    """
+    cmd_list = []
+    for ip_str in nat_ip_list:
+        net_address = ipaddress.ip_network(ip_str)
+        ip_str_start = ip_str.split('/')[0] if '/' in ip_str else ip_str
+        ip_end = int(ipaddress.ip_address(ip_str_start)) + net_address.num_addresses - 1
+        ip_str_end = str(ipaddress.ip_address(ip_end))
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']   = "call_vpp_api"
+        cmd['cmd']['object'] = "fwglobals.g.router_api.vpp_api"
+        cmd['cmd']['descr']  = f'Add NAT IP address {ip_str} to interface {dev_id}'
+        cmd['cmd']['params'] = {
+            'api': "nat44_add_del_address_range",
+            'args': {
+                'first_ip_address' : ip_str_start,
+                'last_ip_address' : ip_str_end,
+                'is_add': True,
+                'vrf_id': 0xFFFFFFFF, #not tied to any vrf id
+                'sw_if_index_count': 1,
+                'substs': [
+                    {
+                        'add_param'  : 'sw_if_index_array',
+                        'val_by_func': 'dev_id_to_vpp_sw_if_index_array',
+                        'arg'        : { 'dev_id_array': [dev_id] }
+                    },
+                ],
+            }
+        }
+        cmd['revert'] = {}
+        cmd['revert']['func']   = "call_vpp_api"
+        cmd['revert']['object'] = "fwglobals.g.router_api.vpp_api"
+        cmd['revert']['descr']  = f'Delete NAT IP address {ip_str} from interface {dev_id}'
+        cmd['revert']['params'] = {
+            'api': "nat44_add_del_address_range",
+            'args': {
+                'first_ip_address' : ip_str_start,
+                'last_ip_address' : ip_str_end,
+                'is_add': False,
+                'vrf_id': 0xFFFFFFFF,
+                'sw_if_index_count': 1,
+                'substs': [
+                    {
+                        'add_param'  : 'sw_if_index_array',
+                        'val_by_func': 'dev_id_to_vpp_sw_if_index_array',
+                        'arg'        : { 'dev_id_array': [dev_id] }
+                    },
+                ],
+            }
+        }
+        cmd_list.append(cmd)
+    return cmd_list

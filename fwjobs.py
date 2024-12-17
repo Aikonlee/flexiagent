@@ -91,6 +91,13 @@ class FwJobs(FwObject):
         """
         self.db.close()
 
+    def clean(self):
+        """Clean DB
+
+        :returns: None.
+        """
+        self.db.clear()
+
     def start_recording(self, job_id, request, activity=""):
         """Adds received job record into database.
 

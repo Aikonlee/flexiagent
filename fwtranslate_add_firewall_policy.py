@@ -22,8 +22,8 @@ Translates firewall request to a set of commands
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 ################################################################################
 import copy
+import socket
 
-import fwfirewall
 import fwglobals
 import fwutils
 import fw_acl_command_helpers
@@ -74,8 +74,8 @@ def setup_wan_nat_rules (is_add, inbound_rules=None, dev_id=None, handler=None):
         :type handler: FwCfgMultiOpsWithRevert instance
         :raises Exception: Raises exception on invalid input
         """
+        ip4_address = destination.get('ip4Address')
         port_from, port_to = fwutils.ports_str_to_range(destination['ports'])
-        sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id)
         protocols = destination['protocols']
         if not protocols:
             protocols = ['tcp', 'udp']
@@ -86,14 +86,19 @@ def setup_wan_nat_rules (is_add, inbound_rules=None, dev_id=None, handler=None):
 
         for port in range(port_from, (port_to + 1)):
             for proto in protocols:
+                external_ip_address = socket.inet_pton(socket.AF_INET, ip4_address) \
+                    if ip4_address else None
+                sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id) \
+                    if not ip4_address else 0xFFFFFFFF
                 config, revert_config = fw_nat_command_helpers.get_vpp_identity_nat_params \
-                    (is_add, sw_if_index, proto, port)
+                    (is_add, sw_if_index, external_ip_address, proto, port)
                 handler.exec(
                     func = fw_nat_command_helpers.exec_vpp_nat_api,
                     params = { 'config': config },
                     revert_func = fw_nat_command_helpers.exec_vpp_nat_api if is_add else None,
                     revert_params= { 'config' : revert_config }
                 )
+
 
     def exec_port_mapping_rules (is_add, dev_id, destination, action, handler):
         """
@@ -110,8 +115,10 @@ def setup_wan_nat_rules (is_add, inbound_rules=None, dev_id=None, handler=None):
         :param handler: Instance handling the multi-config execution and revert
         :type handler: FwCfgMultiOpsWithRevert instance
         """
-        sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id)
-        local_ip_address, _ = fwutils.ip_str_to_bytes(action['internalIP'])
+        ip4_address = destination.get('ip4Address')
+        sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id) if not ip4_address else 0xFFFFFFFF
+        external_ip_address = socket.inet_pton(socket.AF_INET, ip4_address) if ip4_address else None
+        local_ip_address = socket.inet_pton(socket.AF_INET, action['internalIP'])
         local_port = action['internalPortStart']
         port_from, port_to = fwutils.ports_str_to_range(destination['ports'])
         port_iter = 0
@@ -126,7 +133,8 @@ def setup_wan_nat_rules (is_add, inbound_rules=None, dev_id=None, handler=None):
         for port in range(port_from, (port_to + 1)):
             for proto in protocols:
                 config, revert_config = fw_nat_command_helpers.get_vpp_port_mapping_nat_params \
-                    (is_add, sw_if_index, proto, port, local_ip_address, local_port + port_iter)
+                    (is_add, sw_if_index, external_ip_address, proto, port,
+                     local_ip_address, local_port + port_iter)
                 handler.exec(
                     func = fw_nat_command_helpers.exec_vpp_nat_api,
                     params = { 'config': config },
@@ -135,7 +143,8 @@ def setup_wan_nat_rules (is_add, inbound_rules=None, dev_id=None, handler=None):
                 )
             port_iter += 1
 
-    def exec_1to1_nat_rules (is_add, dev_id, action, handler):
+
+    def exec_1to1_nat_rules (is_add, dev_id, destination, action, handler):
         """
         Setup VPP 1to1 NAT rule based on the given configuration parameters
 
@@ -143,21 +152,26 @@ def setup_wan_nat_rules (is_add, inbound_rules=None, dev_id=None, handler=None):
         :type is_add: bool
         :param dev_id: Unique device identifier of the interface
         :type dev_id: String
+        :param destination: Configuration in the 'destination' section of the 1to1 NAT rule
+        :type destination: dict
         :param action: Configuration in the 'action' section of the 1to1 NAT rule
         :type action: dict
         :param handler: Instance handling the multi-config execution and revert
         :type handler: FwCfgMultiOpsWithRevert instance
         """
-        sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id)
-        local_ip_address, _ = fwutils.ip_str_to_bytes(action['internalIP'])
+        ip4_address = destination.get('ip4Address')
+        sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id) if not ip4_address else 0xFFFFFFFF
+        external_ip_address = socket.inet_pton(socket.AF_INET, ip4_address) if ip4_address else None
+        local_ip_address = socket.inet_pton(socket.AF_INET, action['internalIP'])
         config, revert_config = fw_nat_command_helpers.get_vpp_1to1_nat_params \
-            (is_add, sw_if_index, local_ip_address)
+            (is_add, sw_if_index, external_ip_address, local_ip_address)
         handler.exec(
             func = fw_nat_command_helpers.exec_vpp_nat_api,
             params = { 'config': config },
             revert_func = fw_nat_command_helpers.exec_vpp_nat_api if is_add else None,
             revert_params={'config' : revert_config }
         )
+
 
     def process_inbound_nat_rules(is_add, rules, handler, match_dev_id=None):
         """
@@ -190,7 +204,7 @@ def setup_wan_nat_rules (is_add, inbound_rules=None, dev_id=None, handler=None):
                         elif rule_name == "portForward":
                             exec_port_mapping_rules (is_add, dev_id, destination, action, handler)
                         elif rule_name == "nat1to1":
-                            exec_1to1_nat_rules (is_add, dev_id, action, handler)
+                            exec_1to1_nat_rules (is_add, dev_id, destination, action, handler)
                 else:
                     if rule_name != "edgeAccess":
                         raise Exception ('Invalid - Global rule allowed only for EdgeAccess rule')
@@ -695,8 +709,14 @@ def add_firewall_policy(params):
                     ingress_id = 'fw_wan_ingress__type_%s_rule_%d' % (
                         rule_name, rule_index)
                     dest_rule_params = convert_dest_to_acl_rule_params(destination)
-                    cmd_list.append(fw_acl_command_helpers.add_acl_rule(
-                        ingress_id, source, dest_rule_params, True, True, True))
+                    cmd_list.extend(fw_acl_command_helpers.generate_add_acl_rule_commands(
+                        acl_id=ingress_id,
+                        source=source,
+                        destination=dest_rule_params,
+                        permit=True,
+                        is_ingress=True,
+                        add_last_deny_all_src=True
+                    ))
                     firewall.add_acl_key (ingress_id)
 
                 if dev_ids:
@@ -736,7 +756,7 @@ def add_firewall_policy(params):
 
             action = rule['action']
             permit = action['permit']
-            ingress_id = 'fw_lan_ingress_rule_%d' % rule_index
+            ingress_id = f'fw_lan_ingress_rule_{rule_index}'
 
             # interfaces ['Array of LAN device ids] received from flexiManage
             dev_ids = action.get('interfaces', [])
@@ -750,21 +770,32 @@ def add_firewall_policy(params):
             if loopback_interface:
                 continue
 
-            cmd1 = fw_acl_command_helpers.add_acl_rule(ingress_id, source, destination,
-                    permit, True, False)
+            commands1 = fw_acl_command_helpers.generate_add_acl_rule_commands(
+                acl_id=ingress_id,
+                source=source,
+                destination=destination,
+                permit=permit,
+                is_ingress=True
+            )
             firewall.add_acl_key (ingress_id)
-            if cmd1:
-                egress_id = 'fw_lan_egress_rule_%d' % rule_index
-                cmd2 = fw_acl_command_helpers.add_acl_rule(egress_id, source, destination,
-                        permit, False, False)
-                firewall.add_acl_key (egress_id)
-            if cmd1 and cmd2:
-                cmd_list.append(cmd1)
-                cmd_list.append(cmd2)
-            else:
+
+            egress_id = f'fw_lan_egress_rule_{rule_index}'
+            commands2 = fw_acl_command_helpers.generate_add_acl_rule_commands(
+                acl_id=egress_id,
+                source=source,
+                destination=destination,
+                permit=permit,
+                is_ingress=False
+            )
+            firewall.add_acl_key (egress_id)
+
+            if not commands1 or not commands2:
                 fwglobals.log.warning('Outbound firewall: Match conditions ' +
-                    'do not exist for rule index: %d' % rule_index)
+                    f'do not exist for rule index: {rule_index}')
                 continue
+
+            cmd_list.extend(commands1)
+            cmd_list.extend(commands2)
 
             if dev_ids:
                 for dev_id in dev_ids:
@@ -828,8 +859,13 @@ def add_firewall_policy(params):
 
         # Add default Allow all ACLs
         # Traffic with no static/identity mapping shall get dropped by NAT lookup failure
-        cmd_list.append(fw_acl_command_helpers.add_acl_rule(DEFAULT_ALLOW_ID,
-                                                            None, None, True, True, False))
+        cmd_list.extend(fw_acl_command_helpers.generate_add_acl_rule_commands(
+            acl_id=DEFAULT_ALLOW_ID,
+            source=None,
+            destination=None,
+            permit=True,
+            is_ingress=True
+        ))
         firewall.add_acl_key (DEFAULT_ALLOW_ID)
 
         outbound_rules = params.get('outbound')

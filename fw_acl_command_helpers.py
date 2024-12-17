@@ -27,7 +27,7 @@ import ctypes
 
 import fwglobals
 import fwutils
-
+from fw_traffic_identification import TRAFFIC_IMPORTANCE_VALUES, TRAFFIC_SERVICE_CLASS_VALUES
 
 def get_vpp_acl_attach_params (sw_if_index, ingress_acls, egress_acls):
     """
@@ -92,8 +92,23 @@ def convert_match_to_acl_param(rule):
     return ip_with_prefix, port_from, port_to, protocols_map if protocols_map else None
 
 
-def build_vpp_acl_params(source_match, dest_match, permit,  is_ingress, acl_user_attr):
+def _generate_vpp_acl_rules_from_matches(source_match, dest_match, permit, is_ingress, acl_user_attr):
+    """
+    Generates a list of VPP ACL rules from given source and destination match parameters.
 
+    :param source_match: A dictionary representing the source match criteria, including IP, port, and protocol information.
+    :type source_match: dict
+    :param dest_match: A dictionary representing the destination match criteria, including IP, port, and protocol information.
+    :type dest_match: dict
+    :param permit: Boolean flag indicating whether the traffic should be allowed (True) or denied (False).
+    :type permit: bool
+    :param is_ingress: Boolean flag indicating if the rule applies to ingress traffic. If None, rules are generated for both directions.
+    :type is_ingress: bool
+    :param acl_user_attr: A dictionary of user-defined attributes to be attached to the generated VPP ACL rules.
+    :type acl_user_attr: dict
+    :return: A list of dictionaries, each representing a VPP ACL rule.
+    :rtype: list
+    """
     rules = []
     src_ip_with_prefix, src_port_from, src_port_to, src_proto =\
         convert_match_to_acl_param(source_match)
@@ -123,7 +138,7 @@ def build_vpp_acl_params(source_match, dest_match, permit,  is_ingress, acl_user
             dport_from = dest_port_from
             dport_to = dest_port_to
 
-        if is_ingress:
+        if is_ingress is None or is_ingress:
             rules.append({'is_permit': int(permit is True),
                             'is_ipv6': 0,
                             'src_prefix': src_ip_with_prefix,
@@ -134,7 +149,8 @@ def build_vpp_acl_params(source_match, dest_match, permit,  is_ingress, acl_user
                             'dstport_or_icmpcode_first': dport_from,
                             'dstport_or_icmpcode_last': dport_to,
                             'acl_user_attr': acl_user_attr})
-        else:
+
+        if is_ingress is None or not is_ingress:
             rules.append({'is_permit': int(permit is True),
                             'is_ipv6': 0,
                             'src_prefix': dst_ip_with_prefix,
@@ -148,7 +164,7 @@ def build_vpp_acl_params(source_match, dest_match, permit,  is_ingress, acl_user
     return rules
 
 
-def is_match_unique(match1, match2):
+def _is_match_unique(match1, match2):
 
     if match1 and match2:
         ip_with_prefix1, port_from1, port_to1, _ =\
@@ -161,80 +177,204 @@ def is_match_unique(match1, match2):
     return 1
 
 
-def generate_acl_params(source, destination, permit, is_ingress, acl_user_attr):
+def _generate_acl_rules_vpp_params(source, destination, permit, is_ingress, acl_user_attr, add_last_deny_all_src=False):
+    """
+    Generates VPP ACL rules based on source and destination match criteria.
 
-    acl_rules = []
-    dest_matches = []
+    :param source: The source definition for traffic rules. Can include traffic IDs, static IP/port, or any match.
+    :type source: dict or None
+    :param destination: The destination definition for traffic rules. Can include traffic IDs, traffic tags,
+                        static IP/port, or any match.
+    :type destination: dict or None
+    :param permit: Flag to indicate whether traffic should be permitted or denied.
+    :type permit: bool
+    :param is_ingress: Flag to specify whether the rules apply to ingress traffic.
+    :type is_ingress: bool
+    :param acl_user_attr: Metadata or attributes to associate with the ACL rules.
+    :type acl_user_attr: dict
+    :param add_last_deny_all_src: Flag to add a final deny-all rule for unmatched traffic at the end of the ACL list.
+    :type add_last_deny_all_src: bool
+    :return: A tuple containing:
+             - `acl_rules`: List of ACL rules in VPP-compatible format.
+             - `tags_based`: Boolean indicating whether rules were generated based on traffic tags.
+             - `app_ids`: List of application IDs associated with the rules.
+    :rtype: tuple[list[dict], bool, list]
+    """
+    def _get_traffic_rules(traffic_id=None, traffic_tags=None):
+        if traffic_id:
+            return fwglobals.g.traffic_identifications.get_traffic_rules(traffic_id, None, None, None)
+        elif traffic_tags:
+            category      = traffic_tags.get('category')
+            service_class = traffic_tags.get('serviceClass')
+            importance    = traffic_tags.get('importance')
+            return fwglobals.g.traffic_identifications.get_traffic_rules(None, category, service_class, importance)
+        return [], []
+
+    acl_rules      = []
+    dest_matches   = []
     source_matches = []
-    any_match = {}
-    tags_based = False
+    any_match      = {}
+    tags_based     = False
+    app_ids        = []
 
     if destination:
+        # Combination of "trafficId" and "trafficTags" is not allowed, as well as the combination of
+        # "trafficTags" and "ipProtoPort" (static IPs).
+        # However, the combination of "trafficId" and "ipProtoPort" (static IPs) is allowed.
+        # This allows the possibility of duplication, as the query
+        # for "trafficId" rules may return the same IPs that are already included in the static IPs list.
+        # This potential duplication is addressed later in the function.
+        #
         traffic_id = destination.get('trafficId')
-        if traffic_id is None:
-            traffic_tags = destination.get('trafficTags')
-            if traffic_tags is None:
-                custom_rule = destination.get('ipProtoPort')
-                if isinstance(custom_rule, list):
-                    dest_matches.extend(custom_rule)
-                else:
-                    dest_matches.append(custom_rule)
-            else:
-                category = traffic_tags.get('category')
-                service_class = traffic_tags.get('serviceClass')
-                importance = traffic_tags.get('importance')
-                dest_matches = fwglobals.g.traffic_identifications.get_traffic_rules(
-                    None, category, service_class, importance)
-                tags_based = True
-        else:
-            dest_matches = fwglobals.g.traffic_identifications.get_traffic_rules(
-                traffic_id, None, None, None)
+        traffic_tags = destination.get('trafficTags')
+        rules, application_ids = _get_traffic_rules(traffic_id, traffic_tags)
+        dest_matches.extend(rules)
+        app_ids.extend(application_ids)
+
+        static_rules = destination.get('ipProtoPort')
+        if static_rules:
+            dest_matches.extend(static_rules if isinstance(static_rules, list) else [static_rules])
     else:
         dest_matches.append(any_match)
 
     if source:
         traffic_id = source.get('trafficId')
-        if traffic_id is None:
+        if traffic_id:
+            source_matches, application_ids = _get_traffic_rules(traffic_id)
+            app_ids.extend(application_ids)
+        else:
             custom_rule = source.get('ipPort')
             source_matches.append(custom_rule)
-        else:
-            source_matches = fwglobals.g.traffic_identifications.get_traffic_rules(
-                traffic_id, None, None, None)
     else:
         source_matches.append(any_match)
 
+    used_rules = set()
     for dest_match in dest_matches:
         source_match_prev = None
         for source_match in source_matches:
-            if is_match_unique(source_match, source_match_prev):
-                rules = build_vpp_acl_params(
-                    source_match, dest_match, permit, is_ingress, acl_user_attr)
-                acl_rules.extend(rules)
+            if _is_match_unique(source_match, source_match_prev):
+                rules = _generate_vpp_acl_rules_from_matches(source_match, dest_match, permit, is_ingress, acl_user_attr)
+
+                # Deduplicate rules using a "set()" for efficient lookups.
+                # Since "rule" is unhashable due to being a nested object, "repr" is used to create a consistent string representation,
+                # assuming "rules" have a consistent format and key order.
+                #
+                for rule in rules:
+                    obj_str = repr(rule)
+                    if obj_str not in used_rules:
+                        acl_rules.append(rule)
+                        used_rules.add(obj_str)
+
                 source_match_prev = source_match
 
-    return acl_rules, tags_based
+    if add_last_deny_all_src:
+        last_acl, _, _ = _generate_acl_rules_vpp_params(
+            source=None,
+            destination=destination,
+            permit=False,
+            is_ingress=is_ingress,
+            acl_user_attr=acl_user_attr,
+            add_last_deny_all_src=False  # Prevent recursion
+        )
+        if not last_acl:
+            raise Exception(f"Generated default deny ACL rule is empty for destination: {destination}")
+        acl_rules.extend(last_acl)
+
+    # Convert rules back to list of dicts
+    return acl_rules, tags_based, list(set(app_ids))
 
 
-def generate_acl_rule(acl_id, acl_rules):
+def handle_app_fqdn_change(traffic_id, ports, protocols, prev_ip_addresses, ip_addresses):
+    # 1. update the ips in the applications database
+    new_app_ip_addresses = list(map(lambda ip: { 'ip': f'{ip}/32', 'ports': ports, 'protocols': protocols }, ip_addresses))
+    old_app_ip_addresses = list(map(lambda ip: { 'ip': f'{ip}/32', 'ports': ports, 'protocols': protocols }, prev_ip_addresses))
+    fwglobals.g.traffic_identifications.update_traffic_identification_ips(traffic_id, new_app_ip_addresses, old_app_ip_addresses)
+
+    # 2. get all acl indexes for the given application
+    acl_indexes = fwglobals.g.traffic_identifications.get_traffic_vpp_acl_indexes(traffic_id)
+    if not acl_indexes:
+        fwglobals.log.error(f'It is not expected to call this function without ACL indexes in the DB for {traffic_id}')
+        raise Exception('Failed to handle FQDN App identification change')
+
+    # 3. update each acl with the updated IPs
+    for acl_index, acl_parameters in acl_indexes.items():
+        acl_rules, _, _ = _generate_acl_rules_vpp_params(**acl_parameters)
+        fwglobals.g.router_api.vpp_api.vpp.call(
+            'acl_add_replace',
+            acl_index=ctypes.c_uint(acl_index).value,
+            count=len(acl_rules),
+            r=acl_rules,
+            tag=''
+        )
+
+def generate_add_acl_rule_commands(
+        acl_id,
+        source,
+        destination,
+        permit,
+        is_ingress,
+        add_last_deny_all_src=False,
+        acl_user_attr=None,
+        app_id=None
+    ):
+    """ Function that encapsulates call to generation of ACL command and its params
+
+    :param acl_id: String identifier representing the ACL
+    :param source: json/dict message representing the source
+    :param destination: json/dict message representing the destination
+    :param permit: Boolean representing the action
+    :param is_ingress: Boolean representing is ingress or not
+    :param add_last_deny_all_src: Flag to indicate if a last deny all sources rule to be auto added
+    :param acl_user_attr: User attributes to be attached to this rule
+    :param app_id: String representing the application ID of the ACL
+    :return: Dict representing the command. None can be returned if the given
+             traffic tags based match does not have a valid match in the app/traffic ID DB
+    """
+
+    cmd_list = []
+
+    acl_rules, tags_based, app_ids = _generate_acl_rules_vpp_params(
+        source=source,
+        destination=destination,
+        permit=permit,
+        is_ingress=is_ingress,
+        acl_user_attr=acl_user_attr,
+        add_last_deny_all_src=add_last_deny_all_src
+    )
+
+    if app_id and app_id not in app_ids:
+        app_ids.append(app_id)
+
+    if not acl_rules:
+        if app_ids:
+            # Application can be created with no rules in case of FQDN.
+            # Just log it and continue
+            fwglobals.log.info(f'ACL rules list is empty for application Ids: {app_ids}')
+        else:
+            fwglobals.log.warning('ACL rules list is empty. Check if traffic tags has a valid match.' +
+                                    f'Source: {source} Destination: {destination}')
+            if tags_based:
+                # It may not be fatal if traffic tags based classification does not exist
+                # Allow the caller to make the decision
+                return []
+            else:
+                raise Exception ('Generated ACL rule is empty')
 
     cmd = {}
-    add_params = {
-        'acl_index': ctypes.c_uint(-1).value,
-        'count': len(acl_rules),
-        'r': acl_rules,
-        'tag': ''
-    }
-
     cmd['cmd'] = {}
     cmd['cmd']['func']  = "call_vpp_api"
     cmd['cmd']['descr'] = "Add Firewall ACL"
     cmd['cmd']['object'] = "fwglobals.g.router_api.vpp_api"
     cmd['cmd']['params'] = {
                             'api': "acl_add_replace",
-                            'args': add_params
+                            'args': {
+                                'acl_index': ctypes.c_uint(-1).value,
+                                'count': len(acl_rules),
+                                'r': acl_rules,
+                                'tag': ''
                             }
+                        }
     cmd['cmd']['cache_ret_val'] = ('acl_index', acl_id)
-
     cmd['revert'] = {}
     cmd['revert']['func']  = "call_vpp_api"
     cmd['revert']['descr'] = "Remove Firewall ACL"
@@ -245,64 +385,51 @@ def generate_acl_rule(acl_id, acl_rules):
                 'substs': [ { 'add_param': 'acl_index', 'val_by_key': acl_id } ]
             }
     }
-    return cmd
+    cmd_list.append(cmd)
+
+    for app_id in app_ids:
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']   = "add_remove_app_vpp_acl_index"
+        cmd['cmd']['object'] = "fwglobals.g.traffic_identifications"
+        cmd['cmd']['descr']  = f"Save ACL index for {app_id} in the Traffic Identification DB"
+        cmd['cmd']['params'] = {
+            'is_add': True,
+            'traffic_id': app_id,
+            'acl_parameters': {
+                'source': source,
+                'destination': destination,
+                'permit': permit,
+                'is_ingress': is_ingress,
+                'acl_user_attr': acl_user_attr,
+                'add_last_deny_all_src': add_last_deny_all_src
+            },
+            'substs': [{ 'add_param': 'acl_index', 'val_by_key': acl_id }]
+        }
+        cmd['revert'] = {}
+        cmd['revert']['func']   = "add_remove_app_vpp_acl_index"
+        cmd['revert']['object'] = "fwglobals.g.traffic_identifications"
+        cmd['revert']['descr']  = f"Remove ACL index for {app_id} from the Traffic Identification DB"
+        cmd['revert']['params'] = {
+            'is_add': False,
+            'traffic_id': app_id,
+            'substs': [{ 'add_param': 'acl_index', 'val_by_key': acl_id }]
+        }
+        cmd_list.append(cmd)
+    return cmd_list
 
 
-def add_acl_rule(acl_id, source, destination, permit, is_ingress,
-                 add_last_deny_ace, acl_user_attr=None):
-    """ Function that encapsulates call to generation of ACL command and its params
-
-    :param id: String identifier representing the ACL
-    :param source: json/dict message representing the source
-    :param destination: json/dict message representing the destination
-    :param action: json/dict message representing the action
-    :param is_ingress: Boolean representing is ingress or not
-    :param add_last_deny_ace: Flag to indicate if a last deny rule to be auto added
-    :param acl_user_attr: User attributes to be attached to this rule
-    :return: Dict representing the command. None can be returned if the given
-             traffic tags based match does not have a valid match in the app/traffic ID DB
-    """
-
-    cmd = {}
-
-    acl_rules, tags_based = generate_acl_params\
-                            (source, destination, permit, is_ingress, acl_user_attr)
-
-    if not acl_rules:
-        fwglobals.log.warning('Generated ACL rule is empty. ' +
-            'Check if traffic tags has a valid match.' +
-            'Source: %s Destination: %s' % (source, destination))
-        if tags_based:
-            # It may not be fatal if traffic tags based classification does not exist
-            # Allow the caller to make the decision
-            return None
-        else:
-            raise Exception ('Generated ACL rule is empty')
-    else:
-        # Allow list ACL use case - At end of allow list, add the deny
-        # Append acl definition with a deny entry - Block all other sources
-        if add_last_deny_ace:
-            last_acl, __  = generate_acl_params\
-                            (None, destination, False, is_ingress, acl_user_attr)
-            if last_acl:
-                acl_rules.extend(last_acl)
-            else:
-                raise Exception ('Generated default last Deny ACL rule is empty')
-        cmd = generate_acl_rule(acl_id, acl_rules)
-    return cmd
-
-
-def build_acl_user_attributes (user_value, service_class=0, importance=0):
+def build_acl_user_attributes (user_value, service_class, importance):
     """
     Build user attributes structure that can be attached to ACL rule.
     The attributes can be used to encode additional user values to be associated with this rule.
 
     :param user_value: User value to be attached to the rule
     :type user_value: Integer
-    :param service_class: Service class attribute to be attached to the rule, defaults to 0
-    :type service_class: int, optional
-    :param importance: Importance attribute to be attached to the rule, defaults to 0
-    :type importance: int, optional
+    :param service_class: Service class attribute to be attached to the rule
+    :type service_class: string
+    :param importance: Importance attribute to be attached to the rule
+    :type importance: string
     :return: user attribute structure that can be passed to the VPP add acl API
     :rtype: dict
     """
@@ -311,6 +438,8 @@ def build_acl_user_attributes (user_value, service_class=0, importance=0):
             'user_value': user_value
         }
     else:
+        service_class = TRAFFIC_SERVICE_CLASS_VALUES.get(service_class)
+        importance = TRAFFIC_IMPORTANCE_VALUES.get(importance)
         acl_user_attr = {
             'attributes': {
                 'service_class': service_class,
@@ -423,7 +552,7 @@ def add_iptables_rule(if_address, source, destination, permit):
 
     cmd_list = []
 
-    acl_rules, tags_based = generate_acl_params\
+    acl_rules, tags_based, _ = _generate_acl_rules_vpp_params\
                             (source, destination, permit, False, None)
 
     if not acl_rules:

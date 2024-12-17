@@ -25,6 +25,7 @@ import ctypes
 import datetime
 import glob
 import hashlib
+import importlib
 import inspect
 import ipaddress
 import json
@@ -61,6 +62,7 @@ from fwapplications_api import FWAPPLICATIONS_API, call_applications_hook
 from fwapplications_cfg import FwApplicationsCfg
 from fwcfg_request_handler import FwCfgMultiOpsWithRevert
 from fwdhcp_server import FwDhcpServer, restore_config_safe as restore_dhcp_server_config_safe
+from fw_fqdn_resolver import FwFqdnResolver
 from fwfrr import FwFrr
 from fwikev2 import FwIKEv2
 from fwjobs import FwJobs
@@ -1260,6 +1262,23 @@ def dev_id_to_vpp_sw_if_index(dev_id, verbose=True):
         fwglobals.log.debug("dev_id_to_vpp_sw_if_index(%s): vpp_if_name: %s" % (dev_id, str(vpp_if_name)))
     return vpp_if_name_to_sw_if_index(vpp_if_name)
 
+
+def dev_id_to_vpp_sw_if_index_array(dev_id_array):
+    """
+    Function that takes in a list of device identifier (dev_id) and
+    maps it out as an array of sw_if_indexes
+
+    :param dev_id_array: Array of device identifier
+    :type dev_id_array: Array
+    :return: Array of sw_if_indexes
+    :rtype: Array
+    """
+    sw_if_index_array = []
+    for dev_id in dev_id_array:
+        sw_if_index_array.append(dev_id_to_vpp_sw_if_index (dev_id))
+    return sw_if_index_array
+
+
 def vpp_if_name_to_cached_sw_if_index(vpp_if_name, type):
     """Convert VPP interface name into the cached VPP sw_if_index.
 
@@ -1866,6 +1885,8 @@ def reset_router_cfg():
         traffic_db.clean()
     with fwqos.FwQoS() as qos:
         qos.reset()
+    with FwJobs(fwglobals.g.JOBS_FILE) as db_jobs:
+        db_jobs.clean()
     fwfirewall.clean_db(reset_vxlan_nat_processed=True)
 
     fwnetplan.restore_linux_netplan_files_created_by_vpp()
@@ -1889,6 +1910,9 @@ def reset_router_cfg():
 
     with FwDhcpServer() as dhcp_server:
         dhcp_server.restore_config()
+
+    with FwFqdnResolver() as fqdn_resolver:
+        fqdn_resolver.clean()
 
     reset_device_config_signature("empty_router_cfg")
 
@@ -2541,7 +2565,7 @@ def remove_linux_bridges():
         return True
 
 def vpp_multilink_update_policy_rule(add, links, policy_id, fallback, order,
-                                     acl_id=None, priority=None, override_default_route=False,
+                                     acl_index=None, priority=None, override_default_route=False,
                                      attach_to_wan=False):
     """Updates VPP with flexiwan policy rules.
     In general, policy rules instruct VPP to route packets to specific interface,
@@ -2601,10 +2625,10 @@ def vpp_multilink_update_policy_rule(add, links, policy_id, fallback, order,
     order    = 'select_group random' if re.match(order, 'load-balancing') else ''
     override_dr = 'override_default_route' if override_default_route else ''
 
-    if acl_id is None:
+    if acl_index is None:
         vppctl_cmd = 'fwabf policy %s id %d %s action %s %s' % (op, policy_id, override_dr, fallback, order)
     else:
-        vppctl_cmd = 'fwabf policy %s id %d acl %d %s action %s %s' % (op, policy_id, acl_id, override_dr, fallback, order)
+        vppctl_cmd = 'fwabf policy %s id %d acl %d %s action %s %s' % (op, policy_id, acl_index, override_dr, fallback, order)
 
     group_id = 1
     for link in links:
@@ -4485,7 +4509,10 @@ def get_wan_tunnel_ports():
 
 def get_version(version_str):
     source_version = version_str.split('-')[0].split('.')
-    return (int(source_version[0]), int(source_version[1]), int(source_version[2]))
+    major = int(source_version[0])
+    minor = int(source_version[1]) if len(source_version) > 1 else 0
+    fixes = int(source_version[2]) if len(source_version) > 2 else 0
+    return (major, minor, fixes)
 
 def version_less_than(version_a, version_b):
     a_major, a_minor, a_patch = get_version(version_a)
@@ -4895,3 +4922,12 @@ def set_cpu_info(vpp_cores, power_saving):
     except Exception as e:
         reply = (False, str(e))
     return reply
+
+def call_function_by_names(module_name, function_name, **kwargs):
+    try:
+        module = importlib.import_module(module_name)
+        function = getattr(module, function_name)
+        return function(**kwargs)
+    except Exception as e:
+        fwglobals.log.info(f"call_function_by_names({module_name}, {function_name}, {kwargs}) failed: {e}")
+        raise e
