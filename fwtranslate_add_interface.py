@@ -580,8 +580,8 @@ def add_interface(params):
 
     # Setup NAT config on WAN interface
     if int_type == 'wan':
-        wan_nat_disabled = params.get('wanNatDisabled', False)
-        if not wan_nat_disabled:
+        wan_nat_enabled = params.get('wanNatEnabled', True)
+        if wan_nat_enabled:
             cmd_list.extend(fw_nat_command_helpers.get_nat_wan_setup_config(dev_id))
             nat_ip_list = params.get('wanNatAddresses')
             if nat_ip_list:
