@@ -3,6 +3,7 @@
     "prefix": "fw",
     "gitlab_repository_name": "flexiwangroup",
     "debian_repository_url": "https://deb.flexiwan.com/flexiWAN",
+    "agent_server_url": "https://manage.flexiwan.com:443",
     "components": {
         "management": "management system",
         "agent": "agent",

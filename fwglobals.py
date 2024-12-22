@@ -353,7 +353,7 @@ class Fwglobals(FwObject):
         self.RETRY_INTERVAL_MAX  = 15
         self.RETRY_INTERVAL_LONG_MIN = 50
         self.RETRY_INTERVAL_LONG_MAX = 70
-        self.DATA_PATH           = self.config.folders.data
+        self.DATA_PATH           = self.config.folders.data + '/'
         self.FWAGENT_CONF_FILE   = self.DATA_PATH + self.config.filenames.agent_conf  # Optional, if not present, defaults are taken
         self.DEBUG_CONF_FILE     = self.DATA_PATH + 'debug_conf.yaml'
         self.DEVICE_TOKEN_FILE   = self.DATA_PATH + self.config.filenames.device_token
