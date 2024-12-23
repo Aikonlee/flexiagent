@@ -17,5 +17,7 @@ agent:
   message_transmission:
     # sets the delay between long-message chunk transmissions
     delay_between_chunks: 10            # default: 10 milliseconds
+  vrouter:
+    api_read_timeout: 30                # default: 30 sec
 edgeui:
   enabled: true                         # default or omit: true
