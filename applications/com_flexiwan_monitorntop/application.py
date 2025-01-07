@@ -44,8 +44,9 @@ sys.path.append(agent_dir)
 from applications.fwapplication_interface import FwApplicationInterface
 import fw_os_utils
 
+COUNT_TO_APPLY_WATCHDOG = 10
+
 # TBD:
-# - check that interface configured is assigned
 # - Add white and black box tests
 
 class Application(FwApplicationInterface):
@@ -65,6 +66,7 @@ class Application(FwApplicationInterface):
         data = self._read_db_data()
         self.serverPort = data.get('serverPort', 9000)
         self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
+        self.watchdog_counter = 0
 
     def install(self, params):
         """Install NTOP-NG on host.
@@ -298,6 +300,8 @@ class Application(FwApplicationInterface):
             os.system(f'sudo systemctl restart ntopng')
             self.log.info(f'NTOP-NG is being started')
 
+            self.watchdog_counter = 0
+
         # don't start if vpp is down
         router_is_running = fw_os_utils.vpp_does_run()
         if not router_is_running:
@@ -329,9 +333,14 @@ class Application(FwApplicationInterface):
         self.executor.submit(_stop, self)
 
     def on_watchdog(self):
+        # Sometimes after start, service is not running and it causes configuration loop (start /stop)
+        # Need to give enough time after start until we start watchdog checking
+        self.watchdog_counter += 1
+        if self.watchdog_counter < COUNT_TO_APPLY_WATCHDOG: return
         app_is_running = self.is_app_running()
         router_is_running = fw_os_utils.vpp_does_run()
         if not app_is_running and router_is_running:
+            self.log.debug("Starting NTOP-NG on watchdog")
             self.start()
 
     def is_app_running(self):
@@ -362,12 +371,14 @@ class Application(FwApplicationInterface):
             headers={},
             body=None
         )
-        # TBD: Check error
-        response = {
-            'version': res['license_info']['version'],
-            'ntopng_ram': res['resources_used']['ntopng']['ram']['bytes_used'],
-            'interfaces': ifres['interfaces_stats']
-        }
+        if (not err) and (not iferr):
+            response = {
+                'version': res['license_info']['version'],
+                'ntopng_ram': res['resources_used']['ntopng']['ram']['bytes_used'],
+                'interfaces': ifres['interfaces_stats']
+            }
+        else:
+            response = {}
         return response
 
     def set_password(self, password):
@@ -379,20 +390,31 @@ class Application(FwApplicationInterface):
             'interfaces': []
         })
         os.system(f'sudo systemctl restart ntopng')
-        # TBD: wait unti the service is running
-        time.sleep(10)
-        res, err = self.exec_server_request(
-            url='/lua/rest/v2/edit/ntopng/user.lua',
-            query={},
-            method='POST',
-            headers={'accept': 'application/json', 'Content-Type': 'application/json'},
-            body = {
-                'username': 'admin',
-                'password': password,
-                'confirm_password': password
-            }
-        )
+        # Try to execute an API with a timeout of 30 sec
+        SET_PASSWORD_TRIALS = 30
+        set_password_success = False
+        for t in range(SET_PASSWORD_TRIALS):
+            res, err = self.exec_server_request(
+                url='/lua/rest/v2/edit/ntopng/user.lua',
+                query={},
+                method='POST',
+                headers={'accept': 'application/json', 'Content-Type': 'application/json'},
+                body = {
+                    'username': 'admin',
+                    'password': password,
+                    'confirm_password': password
+                }
+            )
+            if not err:
+                # Success, break
+                set_password_success = True
+                break
+            # sleep 1 sec and try again
+            time.sleep(1)
         os.system(f'sudo systemctl stop ntopng')
+        if not set_password_success: # Not able to set password
+            self.log.error(f"Unable to set password for NTOP-NG after {t} trials")
+            raise Exception("Unable to set password for NTOP-NG")
 
     def get_fwdump_files(self):
         return [
@@ -404,20 +426,23 @@ class Application(FwApplicationInterface):
         return networks
 
     def exec_server_request(self, query, url, method, headers={}, body=None):
-        req = PreparedRequest()
-        url = self.server + self.serverPort + url
-        req.prepare_url(url, query)
-        if (method=='GET'):      resp = requests.get(req.url, headers=headers)
-        elif (method=='POST'):   resp = requests.post(req.url, json=body, headers=headers)
-        elif (method=='PUT'):    resp = requests.put(req.url, json=body, headers=headers)
-        elif (method=='DELETE'): resp = requests.delete(req.url,json=body, headers=headers)
+        try:
+            req = PreparedRequest()
+            url = self.server + self.serverPort + url
+            req.prepare_url(url, query)
+            if (method=='GET'):      resp = requests.get(req.url, headers=headers)
+            elif (method=='POST'):   resp = requests.post(req.url, json=body, headers=headers)
+            elif (method=='PUT'):    resp = requests.put(req.url, json=body, headers=headers)
+            elif (method=='DELETE'): resp = requests.delete(req.url,json=body, headers=headers)
 
-        if resp.status_code != 200 and not '"rc_str":"OK"' in resp.text: return ('', 'Bad response')
-        if resp.headers['Content-Type'] != 'application/json': return ('', 'Wrong response type')
+            if resp.status_code != 200 and not '"rc_str":"OK"' in resp.text: return ({}, 'Bad response')
+            if resp.headers['Content-Type'] != 'application/json': return ({}, 'Wrong response type')
 
-        # Some responses (such as in password change) has some text before the real response
-        parsed = json.loads(resp.text.splitlines()[-1])
-        return (parsed['rsp'], None)
+            # Some responses (such as in password change) has some text before the real response
+            parsed = json.loads(resp.text.splitlines()[-1])
+            return (parsed['rsp'], None)
+        except:
+            return ({}, "Exec Request Error")
 
     def exec_application_action(self, **params):
         '''
@@ -440,7 +465,9 @@ class Application(FwApplicationInterface):
             headers={},
             body=None
         )
-
-        # TBD: Check error
-        return {'identity':'com.flexiwan.monitorntop',
-                'ok':1, 'message':res}
+        if not err:
+            return {'identity':'com.flexiwan.monitorntop',
+                    'ok':1, 'message':res}
+        else:
+            return {'identity':'com.flexiwan.monitorntop',
+                    'ok':0, 'message':{'errors' : err}}
