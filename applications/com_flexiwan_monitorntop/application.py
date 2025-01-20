@@ -48,6 +48,7 @@ COUNT_TO_APPLY_WATCHDOG = 10
 
 # TBD:
 # - Add white and black box tests
+# - Change start/stop application scheme when application framework is completed
 
 class Application(FwApplicationInterface):
 
@@ -299,7 +300,6 @@ class Application(FwApplicationInterface):
             time.sleep(5)
             os.system(f'sudo systemctl restart ntopng')
             self.log.info(f'NTOP-NG is being started')
-
             self.watchdog_counter = 0
 
         # don't start if vpp is down
@@ -320,6 +320,7 @@ class Application(FwApplicationInterface):
             self.log.info(f'Stopping NTOPNG')
             if self.is_app_running():
                 os.system(f'sudo systemctl stop ntopng')
+                self.watchdog_counter = 0
 
                 # Remove tap interfaces from vpp
                 data = self._read_db_data()
