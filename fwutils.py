@@ -1641,6 +1641,9 @@ def vpp_tap_connect(linux_tap_if_name):
     subprocess.check_call("sudo vppctl %s" % vppctl_cmd, shell=True)
 
 def vpp_sw_if_index_to_dev_id(sw_if_index):
+    dev_id = fwglobals.g.db.get('router_api', {}).get('sw_if_index_to_dev_id', {}).get(sw_if_index)
+    if dev_id:
+        return dev_id
     vpp_if_name = vpp_sw_if_index_to_name(sw_if_index)
     return vpp_if_name_to_dev_id(vpp_if_name)
 
@@ -1969,6 +1972,8 @@ def reset_router_api_db(enforce=False):
         router_api_db['vpp_if_name_to_tap_if_name'] = {}
     if not 'sw_if_index_to_tap_if_name' in router_api_db or enforce:
         router_api_db['sw_if_index_to_tap_if_name'] = {}
+    if not 'sw_if_index_to_dev_id' in router_api_db or enforce:
+        router_api_db['sw_if_index_to_dev_id'] = {}
     if not 'dhcpd' in router_api_db or enforce:
         router_api_db['dhcpd'] = {}
     if not 'interfaces' in router_api_db['dhcpd'] or enforce:

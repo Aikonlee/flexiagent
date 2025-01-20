@@ -62,6 +62,7 @@ fwagent_api = {
     'upgrade-device-sw':             '_upgrade_device_sw',
     'upgrade-linux-sw':              '_upgrade_linux_sw',
     'get-bgp-status':                '_get_bgp_status',
+    'get-router-stats':              '_get_router_stats',
 }
 
 class FWAGENT_API(FwObject):
@@ -426,6 +427,29 @@ class FWAGENT_API(FwObject):
         """
         try:
             data = fwglobals.g.router_api.frr.get_bgp_summary_json()
+            return {'ok': 1, 'message': data }
+        except Exception as e:
+            return {'ok': 0, 'message': str(e) }
+
+    def _get_router_stats(self, params):
+        try:
+            if not fwglobals.g.router_api.state_is_started():
+                return {'ok': 0, 'message': 'device is not running' }
+
+            stats_type = params.get('type')
+            filters = params.get('filters', {})
+            pagination = params.get('pagination', {})
+            depth = params.get('depth')
+
+            if stats_type == 'nat':
+                data = fwglobals.g.nat_manager.get_sessions(pagination, depth, **filters)
+            elif stats_type == 'firewall':
+                data = {}
+            elif stats_type == 'path selection':
+                data = {}
+            else:
+                data = {}
+
             return {'ok': 1, 'message': data }
         except Exception as e:
             return {'ok': 0, 'message': str(e) }

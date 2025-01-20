@@ -1,0 +1,155 @@
+################################################################################
+# flexiWAN SD-WAN software - flexiEdge, flexiManage.
+# For more information go to https://flexiwan.com
+#
+# Copyright (C) 2025  flexiWAN Ltd.
+#
+# This program is free software: you can redistribute it and/or modify it under
+# the terms of the GNU Affero General Public License as published by the Free
+# Software Foundation, either version 3 of the License, or (at your option) any
+# later version.
+#
+# This program is distributed in the hope that it will be useful,
+# but WITHOUT ANY WARRANTY; without even the implied warranty of MERCHANTABILITY
+# or FITNESS FOR A PARTICULAR PURPOSE.
+# See the GNU Affero General Public License for more details.
+#
+# You should have received a copy of the GNU Affero General Public License
+# along with this program. If not, see <https://www.gnu.org/licenses/>.
+################################################################################
+
+import threading
+import json
+import time
+import operator
+import fwglobals
+
+class FwNatSessionsCache:
+    """Class to hold NAT sessions data and metadata"""
+    def __init__(self):
+        self.sessions = None
+        self.indexes = None
+        self.last_update_time = None
+        self.lock = threading.Lock()
+
+class FwNatSessionsManager:
+    def __init__(self, cache_timeout=120):
+        """
+        Initialize the NAT sessions manager
+
+        Args:
+            cache_timeout: Time in seconds after which cache should be invalidated
+        """
+        self.cache = FwNatSessionsCache()
+        self.cache_timeout = cache_timeout
+        self._cleanup_timer = None
+        self.order = [
+            "sw_if_index",
+            "source_ip",
+            "destination_ip",
+            "source_port",
+            "destination_port",
+            "protocol",
+            "translated_ip",
+            "translated_port",
+            "nat_type",
+            "packets"
+        ]
+
+    def _load_data(self):
+        """Load NAT sessions data from file and prepare indexes"""
+        # In real implementation, this would use vppctl show nat44 sessions
+        with open('/tmp/nat_sessions.json', 'r') as file:
+            data = json.load(file)
+
+        # Prepare indexes for filtering
+        indexes = {key: {} for key in data[0].keys()}
+        dev_id_cache = fwglobals.g.db.get('router_api', {}).get('sw_if_index_to_dev_id', {})
+        for idx, entry in enumerate(data):
+            for key, value in entry.items():
+                if key == 'sw_if_index': # value is VPP index for the interface
+                    value = dev_id_cache.get(value, value)
+                    data[idx][key] = value
+
+                if value not in indexes[key]:
+                    indexes[key][value] = set()
+                indexes[key][value].add(idx)
+
+        self.cache.sessions = data
+        self.cache.indexes = indexes
+        self.cache.last_update_time = time.time()
+
+    def _schedule_cleanup(self):
+        """Schedule a cleanup of the cache after timeout"""
+        def _clear_memory_data():
+            with self.cache.lock:
+                self.cache.sessions = None
+                self.cache.indexes = None
+                self.cache.last_update_time = None
+                self._cleanup_timer = None
+
+        if self._cleanup_timer:
+            self._cleanup_timer.cancel()
+
+        self._cleanup_timer = threading.Timer(self.cache_timeout, _clear_memory_data)
+        self._cleanup_timer.start()
+
+    def _is_cache_valid(self):
+        """Check if the cached data is still valid"""
+        return (
+            self.cache.last_update_time is not None and
+            time.time() - self.cache.last_update_time <= self.cache_timeout
+        )
+
+    def convert_to_int_if_numeric(self, value):
+        try:
+            return int(value)
+        except ValueError:
+            return value
+
+    def get_sessions(self, pagination=None, depth=None, **kwargs):
+        """
+        Get NAT sessions filtered by the provided criteria
+
+        Args:
+            **kwargs: Filter criteria as key-value pairs
+
+        Returns:
+            List of matching NAT session entries
+        """
+        def _handle_return(_entries):
+            total = len(_entries)
+            if pagination:
+                offset, limit = pagination['offset'], pagination['limit']
+                _entries = _entries[offset:(offset + limit)]
+
+            if depth:
+                keys_to_keep = self.order[:depth] + ['packets'] # always return the packets.
+                _entries = [{k: obj[k] for k in keys_to_keep} for obj in _entries]
+            return { 'total': total, 'entries': _entries }
+
+        with self.cache.lock:
+            if not self.cache.sessions or not self._is_cache_valid():
+                self._load_data()
+                self._schedule_cleanup()
+
+            if not kwargs:
+                return _handle_return(self.cache.sessions.copy())
+
+            selected_indexes = None
+            for key, value in kwargs.items():
+                value = self.convert_to_int_if_numeric(value)
+                if key not in self.cache.indexes or value not in self.cache.indexes[key]:
+                    continue
+                if selected_indexes is None:
+                    selected_indexes = self.cache.indexes[key][value].copy()
+                else:
+                    selected_indexes.intersection_update(self.cache.indexes[key][value])
+
+            if not selected_indexes:
+                return _handle_return([])
+
+            getter = operator.itemgetter(*selected_indexes)
+            selected_data = getter(self.cache.sessions)
+            entries = [selected_data] if isinstance(selected_data, dict) else list(selected_data)
+            return _handle_return(entries)
