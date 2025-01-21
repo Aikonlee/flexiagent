@@ -66,6 +66,7 @@ class Application(FwApplicationInterface):
         }
         data = self._read_db_data()
         self.serverPort = data.get('serverPort', 9000)
+        self.affinity = data.get('affinity', 0)
         self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         self.watchdog_counter = 0
 
@@ -101,7 +102,6 @@ class Application(FwApplicationInterface):
                 'apt-get clean all',
                 'apt-get update',
                 'apt-get install -y pfring-dkms nprobe ntopng n2disk cento',
-                #'sudo systemctl start ntopng'
             ]
             fw_os_utils.run_linux_commands(commands)
 
@@ -167,7 +167,9 @@ class Application(FwApplicationInterface):
             data = self._read_db_data()
             data['interfaces'] = params.get('interfaces', [])
             data['serverPort'] = params.get('serverPort', 9000)
+            data['affinity'] = params.get('affinity', 0)
             self.serverPort = data['serverPort']
+            self.affinity = data['affinity']
             self._write_db_data(data)
 
             password = params.get('adminPassword', None)
@@ -301,6 +303,7 @@ class Application(FwApplicationInterface):
             os.system(f'sudo systemctl restart ntopng')
             self.log.info(f'NTOP-NG is being started')
             self.watchdog_counter = 0
+            self.set_affinity(self.affinity)
 
         # don't start if vpp is down
         router_is_running = fw_os_utils.vpp_does_run()
@@ -332,6 +335,19 @@ class Application(FwApplicationInterface):
 
                 self.log.info(f'NTOP-NG is stopped')
         self.executor.submit(_stop, self)
+
+    def set_affinity(self, affinity_in):
+        # Convert affinity to number
+        try:
+            affinity = int(affinity_in)
+        except ValueError:
+            affinity = 0
+        # If affinity larger than number of CPUs, use 0 - could be if HW modified
+        if affinity >= os.cpu_count():
+            affinity = 0
+        ntop_pid = fw_os_utils.pid_of('ntopng-main')
+        if ntop_pid:
+            os.sched_setaffinity(int(ntop_pid), {affinity})
 
     def on_watchdog(self):
         # Sometimes after start, service is not running and it causes configuration loop (start /stop)
