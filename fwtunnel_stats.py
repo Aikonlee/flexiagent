@@ -65,6 +65,12 @@ def peer_stats_get_ping_time(tunnels):
         timeout = tunnel.get('ping_timeout', fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT)
         rows = None
 
+        # fping when it use with -q does not print anything to stderr if there is an error.
+        # errors could happen because of unresolved domain, invalid IP, etc.
+        # in case of such errors the "return_code" will be set to non-zero value.
+        # in errors, we will set the rtt to 0.0 which means no response.
+        return_code = None
+
         if not hosts:
             continue
 
@@ -73,13 +79,14 @@ def peer_stats_get_ping_time(tunnels):
         if tunnel_id in fping_processes:
             if fping_processes[tunnel_id].poll() is not None:
                 (output, errors) = fping_processes[tunnel_id].communicate()
+                return_code = fping_processes[tunnel_id].returncode
                 rows = errors.strip().splitlines()
                 fping_processes[tunnel_id] = start_fping_process(cmd)
         else:
             fping_processes[tunnel_id] = start_fping_process(cmd)
 
+        rtts = []
         if rows:
-            rtts = []
             for row in rows:
                 host_rtt = [x.strip() for x in row.strip().split(':')]
                 try:
@@ -87,6 +94,10 @@ def peer_stats_get_ping_time(tunnels):
                 except ValueError:
                     float_rtt = 0.0
                 rtts.append(float_rtt)
+        elif return_code and return_code != 0:
+            rtts.append(0.0)
+
+        if rtts:
             ret[tunnel_id] = sum(rtts) / len(rtts) if len(rtts) > 0 else 0
         else:
             ret[tunnel_id] = None
