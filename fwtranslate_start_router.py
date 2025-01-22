@@ -294,6 +294,19 @@ def start_router(params=None):
 
     cmd = {}
     cmd['cmd'] = {}
+    cmd['cmd']['func']    = "call_vpp_api"
+    cmd['cmd']['object']  = "fwglobals.g.router_api.vpp_api"
+    cmd['cmd']['descr']   = "Enable ACL Firewall counters"
+    cmd['cmd']['params']  = {
+                    'api':  "acl_stats_intf_counters_enable",
+                    'args': {
+                        'enable':   True
+                    }
+    }
+    cmd_list.append(cmd)
+
+    cmd = {}
+    cmd['cmd'] = {}
     cmd['cmd']['func']   = "exec"
     cmd['cmd']['module'] = "fwutils"
     cmd['cmd']['params'] = { 'cmd': "sudo vppctl ip route add 255.255.255.255/32 via punt" }

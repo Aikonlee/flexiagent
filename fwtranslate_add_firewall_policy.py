@@ -33,6 +33,12 @@ from fwcfg_request_handler import FwCfgMultiOpsWithRevert
 
 DEFAULT_ALLOW_ID = 'fw_default_allow_id'
 
+def get_ingress_acl_key(rule):
+    return rule['id'] + ':ingress'
+
+def get_egress_acl_key(rule):
+    return rule['id'] + ':egress'
+
 def get_firewall_map_acl_keys_command():
     """
     Generate command to map ACL keys to ACL index
@@ -546,8 +552,8 @@ def setup_interface_acl_rules(is_add, match_dev_id, sw_if_index, if_type, handle
             if not match_dev_id in wan_dev_id_list:
                 wan_dev_id_list.append(match_dev_id)
 
-            for rule_name, rules in inbound_rules.items():
-                for rule_index, rule in enumerate(rules['rules']):
+            for _, rules in inbound_rules.items():
+                for rule in rules['rules']:
                     classification = rule.get('classification')
                     source = classification.get('source')
                     if not source:
@@ -556,7 +562,7 @@ def setup_interface_acl_rules(is_add, match_dev_id, sw_if_index, if_type, handle
                     interface = destination.get('interface')
                     interfaces = [interface]\
                         if interface else destination.get('interfaces', wan_dev_id_list)
-                    ingress_id = 'fw_wan_ingress__type_%s_rule_%d' % (rule_name, rule_index)
+                    ingress_id = get_ingress_acl_key(rule)
                     for dev_id in interfaces:
                         if dev_id == match_dev_id:
                             ingress_ids.append(ingress_id)
@@ -577,11 +583,11 @@ def setup_interface_acl_rules(is_add, match_dev_id, sw_if_index, if_type, handle
             if not match_dev_id in lan_dev_id_list:
                 lan_dev_id_list.append(match_dev_id)
 
-            for rule_index, rule in enumerate(outbound_rules['rules']):
+            for rule in outbound_rules['rules']:
                 action = rule.get('action')
                 interfaces = action.get('interfaces', lan_dev_id_list)
-                ingress_id = 'fw_lan_ingress_rule_%d' % rule_index
-                egress_id = 'fw_lan_egress_rule_%d' % rule_index
+                ingress_id = get_ingress_acl_key(rule)
+                egress_id = get_egress_acl_key(rule)
                 for dev_id in interfaces:
                     if dev_id == match_dev_id:
                         ingress_ids.append(ingress_id)
@@ -696,8 +702,8 @@ def add_firewall_policy(params):
         attachments = {}
         global_ingress_ids = []
 
-        for rule_name, rules in inbound_rules.items():
-            for rule_index, rule in enumerate(rules['rules']):
+        for _, rules in inbound_rules.items():
+            for rule in rules['rules']:
                 ingress_id = None
                 classification = rule.get('classification')
                 destination = classification.get('destination')
@@ -706,8 +712,7 @@ def add_firewall_policy(params):
                 dev_ids = [interface] if interface else []
 
                 if source:
-                    ingress_id = 'fw_wan_ingress__type_%s_rule_%d' % (
-                        rule_name, rule_index)
+                    ingress_id = get_ingress_acl_key(rule)
                     dest_rule_params = convert_dest_to_acl_rule_params(destination)
                     cmd_list.extend(fw_acl_command_helpers.generate_add_acl_rule_commands(
                         acl_id=ingress_id,
@@ -744,7 +749,7 @@ def add_firewall_policy(params):
         global_ingress_ids = []
         global_egress_ids = []
 
-        for rule_index, rule in enumerate(outbound_rules['rules']):
+        for rule in outbound_rules['rules']:
 
             classification = rule.get('classification')
             if classification:
@@ -756,7 +761,7 @@ def add_firewall_policy(params):
 
             action = rule['action']
             permit = action['permit']
-            ingress_id = f'fw_lan_ingress_rule_{rule_index}'
+            ingress_id = get_ingress_acl_key(rule)
 
             # interfaces ['Array of LAN device ids] received from flexiManage
             dev_ids = action.get('interfaces', [])
@@ -779,7 +784,7 @@ def add_firewall_policy(params):
             )
             firewall.add_acl_key (ingress_id)
 
-            egress_id = f'fw_lan_egress_rule_{rule_index}'
+            egress_id = get_egress_acl_key(rule)
             commands2 = fw_acl_command_helpers.generate_add_acl_rule_commands(
                 acl_id=egress_id,
                 source=source,
@@ -791,7 +796,7 @@ def add_firewall_policy(params):
 
             if not commands1 or not commands2:
                 fwglobals.log.warning('Outbound firewall: Match conditions ' +
-                    f'do not exist for rule index: {rule_index}')
+                    f'do not exist for rule : {rule}')
                 continue
 
             cmd_list.extend(commands1)
