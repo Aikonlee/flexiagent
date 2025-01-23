@@ -3907,7 +3907,7 @@ def get_file(file_path, offset=0, size=1024*1024):
 
 
 def get_template_data_by_hw(template_fname):
-    system_info = subprocess.check_output('lshw -c system', shell=True).decode().strip()
+    system_info = subprocess.check_output('sudo lshw -c system', shell=True).decode().strip()
     match = re.findall('(?<=vendor: ).*?\\n|(?<=product: ).*?\\n', system_info)
     if len(match) > 0:
         product = match[0].strip()

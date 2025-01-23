@@ -47,7 +47,7 @@ import fw_os_utils
 COUNT_TO_APPLY_WATCHDOG = 10
 
 # TBD:
-# - Add white and black box tests
+# - Run installation commands with a timeout - to prevent stuck
 # - Change start/stop application scheme when application framework is completed
 
 class Application(FwApplicationInterface):
@@ -225,7 +225,7 @@ class Application(FwApplicationInterface):
             host_name = self._get_tap_name_from_if_name(interface)
             dev_id = f'app_com.flexiwan.monitorntop_{interface}'
             addr = 'NONE'
-            cmd = f'fwagent configure router interfaces create --type lan --host_if_name {host_name} --addr {addr} --no_vppsb --no_ospf --no_bgp --no_features --tap --dev_id {dev_id}'
+            cmd = f'sudo fwagent configure router interfaces create --type lan --host_if_name {host_name} --addr {addr} --no_vppsb --no_ospf --no_bgp --no_features --tap --dev_id {dev_id}'
             response_data = json.loads(subprocess.check_output(cmd, shell=True, stderr=subprocess.STDOUT).decode())
             vpp_name = response_data.get('tun_vpp_if_name')
             if not vpp_name:
@@ -244,7 +244,7 @@ class Application(FwApplicationInterface):
     def _remove_tap_from_vpp(self, interface):
         try:
             addr = 'NONE'
-            cmd = f'fwagent configure router interfaces delete --ignore_errors --type lan --vpp_if_name {interface} --addr {addr}'
+            cmd = f'sudo fwagent configure router interfaces delete --ignore_errors --type lan --vpp_if_name {interface} --addr {addr}'
             subprocess.check_output(cmd, shell=True, stderr=subprocess.STDOUT)
             self.log.info(f'TAP removed from vpp. vpp_if_name={interface}')
 
@@ -257,7 +257,7 @@ class Application(FwApplicationInterface):
 
     def _configure_span_in_vpp(self, src_dev_id, dst_tap):
         try:
-            cmd = f'fwagent configure router span create --src_dev_id {src_dev_id} --dest_vpp_if_name {dst_tap}'
+            cmd = f'sudo fwagent configure router span create --src_dev_id {src_dev_id} --dest_vpp_if_name {dst_tap}'
             response_data = json.loads(subprocess.check_output(cmd, shell=True, stderr=subprocess.STDOUT).decode())
             if not response_data['ok']==1:
                 raise Exception(f'monitorntop: create_span_in_vpp({src_dev_id}, {dst_tap}): response_data={str(response_data)}')
@@ -273,7 +273,7 @@ class Application(FwApplicationInterface):
 
     def _remove_span_from_vpp(self, src_dev_id):
         try:
-            cmd = f'fwagent configure router span delete --src_dev_id {src_dev_id} --ignore_errors'
+            cmd = f'sudo fwagent configure router span delete --src_dev_id {src_dev_id} --ignore_errors'
             subprocess.check_output(cmd, shell=True, stderr=subprocess.STDOUT)
             self.log.info(f'Span removed from vpp. src_dev_id={src_dev_id}')
 
