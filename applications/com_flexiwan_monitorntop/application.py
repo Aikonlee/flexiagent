@@ -46,10 +46,6 @@ import fw_os_utils
 
 COUNT_TO_APPLY_WATCHDOG = 10
 
-# TBD:
-# - Run installation commands with a timeout - to prevent stuck
-# - Change start/stop application scheme when application framework is completed
-
 class Application(FwApplicationInterface):
 
     def __init__(self):
@@ -67,6 +63,16 @@ class Application(FwApplicationInterface):
         data = self._read_db_data()
         self.serverPort = data.get('serverPort', 9000)
         self.affinity = data.get('affinity', 0)
+
+        # TBD: Executor is a temporary solution for the CLI command deadlock:
+        # 1. flexiManage calls an API to configure / start / stop that takes a global lock
+        # 2. application start / stop calls CLI command
+        # 3. CLI command takes again the global lock but as another process
+        # 4. CLI waits for the lock to release
+        # 5. API is waiting for CLI to finish -> deadlock
+        # To solve it, the start/stop are executed as a process without waiting for their response
+        # The API finishes and then the start/stop run after it
+        # At the moment the API is not providing the status of start/stop if they failed
         self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         self.watchdog_counter = 0
 
