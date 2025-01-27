@@ -10,13 +10,22 @@
         "edge": "edge",
         "edgeUI": "edgeUI"
     },
-    "service": {
-        "name": "flexiwan-router"
+    "services": {
+        "agent": {
+            "name": "flexiwan-router",
+            "description": "flexiWAN Router",
+            "documentation": "https://docs.flexiwan.com/"
+        },
+        "edgeui": {
+            "name": "flexiwan-router-ui",
+            "description": "flexiWAN Router UI",
+            "documentation": "https://docs.flexiwan.com/"
+	    }
     },
-
     "folders": {
         "data": "/etc/flexiwan/agent",
-        "logs": "/var/log/flexiwan"
+        "logs": "/var/log/flexiwan",
+        "installation": "/usr/share/flexiwan"
     },
     "filenames": {
         "agent_conf": "fwagent_conf.yaml",
@@ -34,11 +43,20 @@
         "dump": {
             "cmd": "fwdump",
             "file": "tools/fwdump.py"
+        },
+        "system_checker": {
+            "cmd": "fwsystem_checker",
+            "file": "tools/system_checker/fwsystem_checker.py"
+        },
+        "core_analyze": {
+            "cmd": "fwcore_analyze",
+            "file": "tools/common/fw_vpp_coredump_analyze.py"
         }
     },
     "exec_file_suffix": "fwrun",
     "pppoe": {
-        "provider_filename": "flexiwan-dsl-provider"
+        "provider_filename": "flexiwan-dsl-provider",
+        "usepeerdns_filename": "0000usepeerdns_flexiwan"
     },
     "netplan": {
         "edge_ui_backup_extension": "fworig",
@@ -47,7 +65,22 @@
     "dhcp_server": {
         "backup_extension": "fworig"
     },
+    "rsyslog": {
+        "conf_filename": "46-flexiwan-router.conf"
+    },
+    "logrotate": {
+        "conf_filename": "flexiwan"
+    },
     "frr": {
         "config_prefix": "fw"
+    },
+    "package": {
+        "name": "flexiwan-router",
+        "debug_name": "flexiwan-router-dbg",
+        "maintainer_name": "flexiWAN Support",
+        "maintainer_email": "support@flexiwan.com",
+        "homepage": "https://flexiwan.com/",
+        "description": "flexiWAN Router for Network Edge",
+        "debug_description": "flexiWAN Router for Network Edge Debugging Symbols"
     }
 }
