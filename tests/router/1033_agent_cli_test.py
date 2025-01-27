@@ -28,15 +28,19 @@ sys.path.append(test_root)
 sys.path.append(code_root)
 import fwtests
 import fwutils
+from build.config import config
 
 cli_path = __file__.replace('.py', '')
 cli_add_config_start_router_file = os.path.join(cli_path, 'cli_add_config_start_router_file.cli')
 
+kill_cmd  = config.commands.kill.cmd
+agent_cmd = config.commands.agent.cmd
+
 tests = [
-    { 'cmd': f'fwagent reset -q',   'expected_result': { 'vpp_runs': False, 'cfg_cleaned': True  } },
-    { 'cmd': f'fwagent reset -s',   'expected_result': { 'vpp_runs': True,  'cfg_cleaned': False } },
-    { 'cmd': f'fwkill',             'expected_result': { 'vpp_runs': False, 'cfg_cleaned': False } },
-    { 'cmd': f'fwkill --clean_cfg', 'expected_result': { 'vpp_runs': False, 'cfg_cleaned': True  } },
+    { 'cmd': f'{agent_cmd} reset -q',  'expected_result': { 'vpp_runs': False, 'cfg_cleaned': True  } },
+    { 'cmd': f'{agent_cmd} reset -s',  'expected_result': { 'vpp_runs': True,  'cfg_cleaned': False } },
+    { 'cmd': kill_cmd,                 'expected_result': { 'vpp_runs': False, 'cfg_cleaned': False } },
+    { 'cmd': f'{kill_cmd} --clean_cfg','expected_result': { 'vpp_runs': False, 'cfg_cleaned': True  } },
 ]
 
 def test():
@@ -45,10 +49,10 @@ def test():
             if idx == 0:
                 print("")
             cmd = test['cmd']
-            if 'fwagent' in cmd:
-                cmd = cmd.replace('fwagent', agent.fwagent_py)
-            elif 'fwkill' in cmd:
-                cmd = cmd.replace('fwkill', agent.fwkill_py)
+            if agent_cmd in cmd:
+                cmd = cmd.replace(agent_cmd, agent.agent_py)
+            elif kill_cmd in cmd:
+                cmd = cmd.replace(kill_cmd, agent.kill_py)
 
             print(f"   cmd: {cmd}")
 

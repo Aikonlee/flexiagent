@@ -46,14 +46,14 @@ log() {
     echo `date +'%b %e %R:%S'`" $HOSTNAME $SCRIPT_NAME:" "$@" >> "$AGENT_LOG_FILE" 2>&1
 }
 
-update_fwjob() {
+update_jobs_db() {
     log "$1": "$2"
     fwagent configure jobs update --job_id $JOB_ID --request 'upgrade-device-sw' --command "$1" --job_error "$2"
 }
 
 handle_upgrade_failure() {
     log "Software upgrade failed"
-    update_fwjob "$1" "$2"
+    update_jobs_db "$1" "$2"
 
     # Revert back to previous version if required
     if [ "$3" == 'revert' ]; then
@@ -62,10 +62,10 @@ handle_upgrade_failure() {
         apt_install "${AGENT_SERVICE}=${prev_ver}"
         ret=${PIPESTATUS[0]}
         if [ ${ret} == 1 ]; then
-            update_fwjob 'revert to previous version' "failed to revert to ${prev_ver} with ${ret}"
+            update_jobs_db 'revert to previous version' "failed to revert to ${prev_ver} with ${ret}"
             exit 1
         elif [ ${ret} == 2 ]; then
-            update_fwjob 'revert to previous version' "failed to revert to ${prev_ver} with ${ret}"
+            update_jobs_db 'revert to previous version' "failed to revert to ${prev_ver} with ${ret}"
             # Agent must be restarted if revert fails, or otherwise
             # it will remain stopped.
             systemctl restart "$AGENT_SERVICE"
@@ -97,7 +97,7 @@ handle_upgrade_failure() {
     res=$(fwagent start)
     if [ ${PIPESTATUS[0]} != 0 ]; then
         log $res
-        update_fwjob "revert to previous version" "failed to start agent connection loop"
+        update_jobs_db "revert to previous version" "failed to start agent connection loop"
     fi
     exit 4
 }
@@ -111,13 +111,13 @@ handle_upgrade_failure() {
 #######################################
 get_curr_version() {
     if [ ! -f "$VERSIONS_FILE" ]; then
-        update_fwjob "get current version" "${VERSIONS_FILE} not found"
+        update_jobs_db "get current version" "${VERSIONS_FILE} not found"
         return 1
     fi
 
     ver_entry=`grep device "$VERSIONS_FILE"`
     if [ -z "$ver_entry" ]; then
-        update_fwjob "get current version" "device version not found in ${VERSIONS_FILE} not found"
+        update_jobs_db "get current version" "device version not found in ${VERSIONS_FILE} not found"
         return 1
     fi
 
@@ -128,14 +128,14 @@ get_curr_version() {
     log "get current version: ${package_ver} package version installed"
 
     if [ "$curr_ver" != "$package_ver" ]; then
-        update_fwjob "get current version" "device version mismatch: ${curr_ver} in ${VERSIONS_FILE} vs ${package_ver} as installed package"
+        update_jobs_db "get current version" "device version mismatch: ${curr_ver} in ${VERSIONS_FILE} vs ${package_ver} as installed package"
         return 1
     fi
 }
 
 update_service_conf_file() {
     if [ ! -f "$AGENT_SERVICE_FILE" ]; then
-        update_fwjob "update service.unit file" "${AGENT_SERVICE_FILE} not found"
+        update_jobs_db "update service.unit file" "${AGENT_SERVICE_FILE} not found"
         return 1
     fi
 
@@ -184,7 +184,7 @@ apt_install() {
     update_service_conf_file
     ret=${PIPESTATUS[0]}
     if [ ${ret} != 0 ]; then
-        update_fwjob "install new/old version" "update_service_conf_file failed: ${ret}"
+        update_jobs_db "install new/old version" "update_service_conf_file failed: ${ret}"
         return 1
     fi
 
@@ -196,7 +196,7 @@ apt_install() {
         log "${check_cmd} Command succeeded, version $1 found"
     else
         log "${check_cmd} Command failed, version $1 not found"
-        update_fwjob "install new/old version" "${recover_cmd}: failed with ${ret}: ${out}"
+        update_jobs_db "install new/old version" "${recover_cmd}: failed with ${ret}: ${out}"
         return 1
     fi
 
@@ -219,7 +219,7 @@ apt_install() {
         recover_cmd="dpkg --configure -a"
         out=$(${recover_cmd} 2>&1); ret=${PIPESTATUS[0]}
         if [ ${ret} != 0 ]; then
-            update_fwjob "install new/old version" "${recover_cmd}: failed with ${ret}: ${out}"
+            update_jobs_db "install new/old version" "${recover_cmd}: failed with ${ret}: ${out}"
             return 2
         fi
         # retry installation
@@ -227,7 +227,7 @@ apt_install() {
         if [ ${ret} == 0 ]; then
             return 0   # return on success
         fi
-        update_fwjob "install new/old version" "${install_cmd}: failed with ${ret}: ${out}"
+        update_jobs_db "install new/old version" "${install_cmd}: failed with ${ret}: ${out}"
     fi
 
     return 100  # we totally failed

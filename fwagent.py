@@ -275,7 +275,7 @@ class FwAgent(FwObject):
         linux_version, codename = fwutils.get_linux_distro()
 
         data = {'token': self.token.rstrip(),
-                'fwagent_version' : self.versions['components']['agent']['version'],
+                'agent_version' : self.versions['components']['agent']['version'],
                 'router_version' : self.versions['components']['router']['version'],
                 'device_version' : self.versions['device'],
                 'machine_id' : machine_id,

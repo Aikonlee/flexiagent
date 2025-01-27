@@ -160,8 +160,8 @@ class FwPppoeConnection():
     def _is_open(self):
         """Check if connection is open.
         The information is parsed from the output similar to 'pgrep -a pppd'.
-        '14210 /usr/sbin/pppd call flexiwan-dsl-provider-0'
-        flexiwan-dsl-provider-X is compared with filename stored in DB.
+        '14210 /usr/sbin/pppd call dsl-provider-0'
+        dsl-provider-X is compared with filename stored in DB.
         """
         for proc in psutil.process_iter(attrs=['name', 'cmdline']):
             if proc.info['name'] != 'pppd':
