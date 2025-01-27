@@ -362,7 +362,7 @@ class FwStatistics(FwObject):
                 'bgp': {},
                 'lte_stats': {},
                 'wifi_stats': {},
-                'health': {},
+                'health': self._get_system_health(),
                 'period': 0,
                 'utc': time.time(),
                 'ikev2': ikev2_certificate_expiration,

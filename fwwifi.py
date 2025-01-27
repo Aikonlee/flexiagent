@@ -364,8 +364,8 @@ def collect_wifi_info(dev_id):
     return response
 
 def is_wifi_interface_by_dev_id(dev_id):
-    linux_if = fwutils.dev_id_to_linux_if(dev_id)
-    return is_wifi_interface(linux_if)
+    interface = fwutils.get_linux_interfaces(if_dev_id=dev_id)
+    return interface.get('deviceType') == 'wifi' if interface else False
 
 def is_wifi_interface(if_name):
     """Check if interface is WIFI.
@@ -386,12 +386,10 @@ def is_wifi_interface(if_name):
 
 def get_wifi_interfaces_dev_ids():
     out = {}
-    interfaces = psutil.net_if_addrs()
-    for nic_name, _ in list(interfaces.items()):
-        if is_wifi_interface(nic_name):
-            dev_id = fwutils.get_interface_dev_id(nic_name)
-            if dev_id:
-                out[dev_id] = nic_name
+    linux_interfaces = fwutils.get_linux_interfaces()
+    for dev_id in linux_interfaces:
+        if linux_interfaces[dev_id].get('deviceType') == 'wifi':
+            out[dev_id] = linux_interfaces[dev_id]['name']
     return out
 
 def get_stats():

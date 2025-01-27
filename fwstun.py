@@ -116,7 +116,7 @@ class FwStun(FwObject):
 
     def _initialize_stun_cache(self):
         self.stun_cache.clear()
-        ifaces, os_wan_ips = fwutils.get_all_interfaces()
+        ifaces, os_wan_ips = fwutils.get_wan_interfaces()
         if ifaces:
             self.log.debug(f"_initialize_stun_cache: WAN IP list from OS: {str(os_wan_ips)}")
             for dev_id in ifaces:
@@ -147,7 +147,7 @@ class FwStun(FwObject):
         """ Check the OS to find newly added/removed WAN interfaces and add/remove them
         to/from the cache
         """
-        os_dev_id_dict, os_wan_ips = fwutils.get_all_interfaces()
+        os_dev_id_dict, os_wan_ips = fwutils.get_wan_interfaces()
         cache_ip_list       = [self.stun_cache[dev_id].get('local_ip') for dev_id in self.stun_cache \
                                 if self.stun_cache[dev_id].get('local_ip') != '' and self.stun_cache[dev_id].get('gateway') != '']
 
@@ -401,7 +401,7 @@ class FwStun(FwObject):
         tun_dev_down_dict = {}
 
         # Get list of all IP addresses in the system
-        ifaces, os_wan_ips = fwutils.get_all_interfaces()
+        ifaces, os_wan_ips = fwutils.get_wan_interfaces()
         for tunnel in tunnels:
             tunnel_id = tunnel.get('tunnel-id')
             tunnel_stat = tunnel_stats.get(tunnel_id)

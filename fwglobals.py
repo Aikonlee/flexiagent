@@ -372,6 +372,7 @@ class Fwglobals(FwObject):
         self.FIREWALL_LOG_FILE        = self.config.folders.logs + '/firewall.log'
         self.AGENT_UI_LOG_FILE        = self.config.folders.logs + '/agentui.log'
         self.SYSTEM_CHECKER_LOG_FILE  = self.config.folders.logs + '/system_checker.log'
+        self.PROFILE_LOG_FILE         = self.config.folders.logs + '/profile.log'
         self.REPO_SOURCE_DIR     = '/etc/apt/sources.list.d/'
         self.HOSTAPD_LOG_FILE     = '/var/log/hostapd.log'
         self.HOSTAPD_LOG_FILE_BACKUP = '/var/log/hostapd.log.backup'
@@ -535,10 +536,15 @@ class Fwglobals(FwObject):
                         'ignored': [],
                     }
                 },
-                'interfaces': {
+                'network': {
                     'debugger_interface': {
                         'ethernets': {}
                     }
+                },
+                'profiling': {
+                    'enabled': False,
+                    'exec_timeout': 30,
+                    'print_lines': 10
                 }
             }
 
