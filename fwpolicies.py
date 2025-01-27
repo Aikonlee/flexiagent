@@ -39,6 +39,17 @@ class FwPolicies(FwObject):
         self.db_filename = db_file
         self.policies = SqliteDict(db_file, 'policies', autocommit=True)
 
+        self.quality_rules = 0
+        if not hasattr(fwglobals.g, 'router_cfg'):
+            return
+        policy = fwglobals.g.router_cfg.get_multilink_policy()
+        rules = policy.get('rules', []) if policy else []
+        for rule in rules:
+            links = rule['action']['links']
+            for link in links:
+                if link.get('order', 'None') == 'link-quality':
+                    self.set_quality_rule(True)
+
     def __enter__(self):
         return self
 
@@ -60,6 +71,8 @@ class FwPolicies(FwObject):
         :returns: None.
         """
         self.policies.clear()
+        self.quality_rules = 0
+        fwglobals.log.debug(f"Clean quality rules counter {self.quality_rules}")
 
     def add_policy(self, policy_id, priority):
         """Stores policy into database.
@@ -118,3 +131,14 @@ class FwPolicies(FwObject):
             except Exception as e:
                 fwglobals.log.error(f"vpp_attach_detach_policies({attach, vpp_if_name, if_type}) failed: {str(e)}")
                 handler.revert(e)
+
+    def set_quality_rule(self, add):
+        """Count rules with link quality order.
+
+        :returns: None.
+        """
+        if add:
+            self.quality_rules += 1
+        else:
+            self.quality_rules -= 1
+        fwglobals.log.debug(f"Set quality rules counter {self.quality_rules}")

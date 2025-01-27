@@ -287,8 +287,23 @@ def get_interface_gateway(if_name, if_dev_id=None):
 
     :returns: Gateway ip address.
     """
+    if not if_dev_id:
+        if_dev_id = get_interface_dev_id(if_name)
+
     if if_dev_id:
-        if_name = dev_id_to_tap(if_dev_id)
+        interface = get_linux_interfaces(if_dev_id=if_dev_id)
+        if interface:
+            return interface.get('gateway'), interface.get('metric')
+
+    return '', ''
+
+def _get_interface_gateway(if_name):
+    """Get gateway.
+
+    :param if_name:  name of the interface, gateway for which is returned
+
+    :returns: Gateway ip address.
+    """
 
     if fwpppoe.is_pppoe_interface(if_name=if_name):
         pppoe_iface = fwglobals.g.pppoe.get_interface(if_name=if_name)
@@ -340,45 +355,26 @@ def is_interface_assigned_to_vpp(dev_id):
 
     return is_assigned
 
-def get_all_interfaces():
-    """ Get all interfaces from linux. For dev id with address family of AF_INET,
+def get_wan_interfaces():
+    """ Get wan interfaces from linux. For dev id with address family of AF_INET,
         also store gateway, if exists.
         : return : Dictionary of dev_id->IP,GW
     """
     dev_id_ip_gw, wan_ips = {}, []
 
-    interfaces = psutil.net_if_addrs()
-    for nic_name, addrs in list(interfaces.items()):
-        dev_id = get_interface_dev_id(nic_name)
-        if not dev_id:
+    wan_list = fwglobals.g.router_cfg.get_interfaces(type='wan')
+
+    for wan in wan_list:
+        dev_id = wan.get('dev_id')
+        interface = get_linux_interfaces(if_dev_id=dev_id)
+
+        if not interface:
+            fwglobals.log.debug(f"DBG: Interface {dev_id} is not present in Linux")
             continue
 
-        if fwlte.is_lte_interface(nic_name):
-            tap_name = dev_id_to_tap(dev_id, check_vpp_state=True)
-            if tap_name:
-                nic_name = tap_name
-                addrs = interfaces.get(nic_name)
-
-        if fwpppoe.is_pppoe_interface(if_name=nic_name):
-            ppp_if_name = fwpppoe.pppoe_get_ppp_if_name(nic_name)
-            if not ppp_if_name:
-                continue
-            addrs = interfaces.get(ppp_if_name)
-
         dev_id_ip_gw[dev_id] = {}
-        dev_id_ip_gw[dev_id]['addr'] = ''
-        dev_id_ip_gw[dev_id]['gw']   = ''
-
-        if not addrs:
-            addrs = []
-
-        for addr in addrs:
-            if addr.family == socket.AF_INET:
-                ip = addr.address.split('%')[0]
-                dev_id_ip_gw[dev_id]['addr'] = ip
-                gateway, _ = get_interface_gateway(nic_name)
-                dev_id_ip_gw[dev_id]['gw'] = gateway if gateway else ''
-                break
+        dev_id_ip_gw[dev_id]['addr'] = interface.get('IPv4')
+        dev_id_ip_gw[dev_id]['gw']   = interface.get('gateway')
 
         if dev_id_ip_gw[dev_id]['addr'] and dev_id_ip_gw[dev_id]['gw']:
             wan_ips.append(dev_id_ip_gw[dev_id]['addr'])
@@ -604,7 +600,7 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
 
         linux_inf = psutil.net_if_addrs()
         linux_dns = get_linux_dns()
-        vpp_does_run = fw_os_utils.vpp_does_run()
+        vpp_does_run = fw_os_utils.vpp_does_run() and fwglobals.g.router_api.state_is_started()
         vpp_if_name_by_tap = vpp_get_tap_inject_mapping() if vpp_does_run else {}
 
         for (if_name, addrs) in list(linux_inf.items()):
@@ -685,7 +681,7 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
                     interface['tap_name'] = tap_name
 
 
-            interface['gateway'], interface['metric'] = get_interface_gateway(if_name)
+            interface['gateway'], interface['metric'] = _get_interface_gateway(if_name)
 
             dns_servers = linux_dns.get(if_name, {}).get('Current DNS Server')
             interface['dns_servers'] = [dns_servers] if dns_servers is not None else []
@@ -832,6 +828,11 @@ def get_interface_dev_id(if_name, vpp_if_name=None):
         dev_id = interface.get('dev_id')
         if dev_id != None:
             return dev_id
+
+        # for performance reasons we need to do this check ASAP to skip tunnel loopbacks
+        if vpp_if_name and re.match(r'^loop', vpp_if_name): # loopback interfaces have no dev id (bus id)
+            interface.update({'dev_id': ''})
+            return ''
 
         # First try to get dev id if interface is under linux control
         dev_id = build_interface_dev_id(if_name)
@@ -2633,6 +2634,8 @@ def vpp_multilink_update_policy_rule(add, links, policy_id, fallback, order,
             'load-balancing': 'random',
             'link-quality': 'quality'
         }.get(link.get('order', 'None'), '')
+        if order == 'quality':
+            fwglobals.g.policies.set_quality_rule(add)
         labels = link['pathlabels']
         ids_list = fwglobals.g.router_api.multilink.get_label_ids_by_names(labels)
         ids = ','.join(map(str, ids_list))
@@ -4220,7 +4223,7 @@ def dict_deep_update(dst, src):
         if isinstance(value, dict):
             if not key in dst:
                 dst[key] = copy.deepcopy(value)
-                return
+                continue
             dict_deep_update(dst[key], value)
         else:
             dst[key] = value

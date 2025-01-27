@@ -956,7 +956,7 @@ def generate_recovery_netplan():
     }
 
     # Add network interface that might be used for debugging (or management)
-    debug_devices = fwglobals.g.cfg.debug['interfaces']['debugger_interface']['ethernets']
+    debug_devices = fwglobals.g.cfg.debug['network']['debugger_interface']['ethernets']
     recover_yaml['network']['ethernets'].update(debug_devices)
 
     with open(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY, 'w', encoding="utf-8") as fd:
