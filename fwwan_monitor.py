@@ -161,7 +161,7 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
         elif abs(round(rtt) - round(old_rtt)) >= self.hysteresis_delay:
             update = True
 
-        if update:
+        if fwglobals.g.policies.quality_rules > 0 and update:
             vppctl_cmd = 'fwabf quality %s loss %s delay %s jitter %s' % (ifname, round(drop_rate), round(rtt), 0)
             fwutils.vpp_cli_execute([vppctl_cmd])
 

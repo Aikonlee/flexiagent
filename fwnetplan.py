@@ -35,6 +35,10 @@ import fwpppoe
 import fwroutes
 
 from fwwan_monitor import get_wan_failover_metric
+from build.config import config
+
+active_router_fn_extension = config.exec_file_suffix # .e.g "run"
+edge_ui_backup_extension = config.netplan.edge_ui_backup_extension
 
 def _copyfile(source_name, dest_name, buffer_size=1024*1024):
     with open(source_name, 'r') as source, open(dest_name, 'w') as dest:
@@ -48,7 +52,7 @@ def backup_linux_netplan_files():
     for values in list(fwglobals.g.NETPLAN_FILES.values()):
         fname = values.get('fname')
         fname_backup = fname + '.fw_run_orig'
-        fname_run = fname.replace('yaml', 'fwrun.yaml')
+        fname_run = fname.replace('yaml', f'{active_router_fn_extension}.yaml')
 
         fwglobals.log.debug('_backup_netplan_files: doing backup of %s' % fname)
         if not os.path.exists(fname_backup):
@@ -66,17 +70,17 @@ def backup_linux_netplan_files():
 def restore_linux_netplan_files_created_by_vpp():
     '''
     Restores netplan files modified by vpp.
-    Whenever vpp starts, the modified netplan files will receive fwrun prefix
-    (01-netcfg.fwrun.yaml) while the original netplan files have the backup
-    extension of fw_run_orig (01-netcfg.yaml.fworig)
+    Whenever vpp starts, the modified netplan files will receive the "run" (see "active_router_fn_extension") suffix
+    (e.g. 01-netcfg.run.yaml) while the original netplan files have the backup
+    extension of "run_orig" (01-netcfg.yaml.run_orig)
     '''
-    files = glob.glob("/etc/netplan/*.fwrun.yaml") + \
-            glob.glob("/lib/netplan/*.fwrun.yaml") + \
-            glob.glob("/run/netplan/*.fwrun.yaml")
+    files = glob.glob(f"/etc/netplan/*.{active_router_fn_extension}.yaml") + \
+            glob.glob(f"/lib/netplan/*.{active_router_fn_extension}.yaml") + \
+            glob.glob(f"/run/netplan/*.{active_router_fn_extension}.yaml")
 
     for fname in files:
         fname_run = fname
-        fname = fname_run.replace('fwrun.yaml', 'yaml')
+        fname = fname_run.replace(f'{active_router_fn_extension}.yaml', 'yaml')
         fname_backup = fname + '.fw_run_orig'
 
         if os.path.exists(fname_run):
@@ -95,12 +99,12 @@ def restore_linux_netplan_files_created_by_vpp():
         fwutils.netplan_apply('restore_linux_netplan_files_created_by_vpp')
     return files
 
-def restore_linux_netplan_files_created_by_flexiEdgeUI():
+def restore_linux_netplan_files_created_by_edge_ui():
     '''
     Restores netplan files modified by edgeUI.
     Whenever users modify Linux interfaces using edgeUI, the prefix is
-    baseline (01-netcfg.baseline.yaml) while the backup extension becomes fworig
-    (01-netcfg.yaml.fworig)
+    baseline (01-netcfg.baseline.yaml) while the backup extension becomes "orig"
+    (01-netcfg.yaml.orig)
     '''
     files = glob.glob("/etc/netplan/*.baseline.yaml") + \
             glob.glob("/lib/netplan/*.baseline.yaml") + \
@@ -109,7 +113,7 @@ def restore_linux_netplan_files_created_by_flexiEdgeUI():
     for fname in files:
         fname_run = fname
         fname = fname_run.replace('baseline.yaml', 'yaml')
-        fname_backup = fname + '.fworig'
+        fname_backup = fname + f'.{edge_ui_backup_extension}'
 
         if os.path.exists(fname_run):
             os.remove(fname_run)
@@ -119,7 +123,7 @@ def restore_linux_netplan_files_created_by_flexiEdgeUI():
             os.remove(fname_backup)
 
     if files:
-        fwutils.netplan_apply('restore_linux_netplan_files_created_by_flexiEdgeUI')
+        fwutils.netplan_apply('restore_linux_netplan_files_created_by_edge_ui')
     return files
 
 
@@ -133,9 +137,9 @@ def netplan_get_filepaths():
 def netplan_unload_assigned_ports(assigned_linux_interfaces):
     '''
     This function is called after the agent has backed up the netplan files and
-    created fwrun.yaml files that we will modify and work with during the router startup.
+    created "run.yaml" files that we will modify and work with during the router startup.
 
-    In the fwrun files, we keep the configurations of unassigned interfaces as they are.
+    In the "run" files, we keep the configurations of unassigned interfaces as they are.
     These files also include assigned interfaces with their Linux names, such as "eth0".
 
     In most cases, it's alright to have unconfigured assigned interfaces in netplan before the add-interface processes.
@@ -143,13 +147,13 @@ def netplan_unload_assigned_ports(assigned_linux_interfaces):
     the assigned interfaces (eth0) will no longer exist in Linux as they'll move to DPDK control.
     Therefore, "netplan apply" calls won't find those interfaces and won't make any changes.
 
-    However, having some interfaces in the fwrun files before the add-interface processing is problematic:
+    However, having some interfaces in the "run" files before the add-interface processing is problematic:
     - For "set-name", we must prevent interfaces from being renamed immediately after the creation of the Tap-inject module.
     - Non-DPDK interfaces (like WiFi) shouldn't have the old configuration now.
     In both cases, they'll be configured on the corresponding add-interface.
 
     Since we already have the old information in the backup files,
-    there is no need for it to be in the fwrun files.
+    there is no need for it to be in the "run" files.
     Hence, this function removes the assigned interfaces.
 
     params assigned_linux_interfaces: List of Linux interface names assigned to VPP
@@ -434,7 +438,7 @@ def add_remove_netplan_interface(is_add, dev_id, ip, gw, metric, dhcp, type, dns
     dev_id = fwutils.dev_id_to_full(dev_id)
     if dev_id in fwglobals.g.NETPLAN_FILES:
         fname = fwglobals.g.NETPLAN_FILES[dev_id].get('fname')
-        fname_run = fname.replace('yaml', 'fwrun.yaml')
+        fname_run = fname.replace('yaml', f'{active_router_fn_extension}.yaml')
         _add_netplan_file(fname_run)
 
         fname_backup = fname + '.fw_run_orig'
@@ -757,8 +761,8 @@ def create_baseline_if_not_exist(fname):
         return fname
 
     fname_baseline = fname.replace('yaml', 'baseline.yaml')
-    os.system('cp %s %s.fworig' % (fname, fname))
-    os.system('mv %s %s' % (fname, fname_baseline))
+    os.system(f'cp {fname} {fname}.{edge_ui_backup_extension}')
+    os.system(f'mv {fname} {fname_baseline}')
     return fname_baseline
 
 
@@ -823,7 +827,7 @@ def add_remove_netplan_vlan(is_add, dev_id, ip, gw, metric, dhcp, type):
 
     entry = fwglobals.g.NETPLAN_FILES.get(parent_dev_id, None)
     if entry:
-        fname_run = entry.get('fname').replace('yaml', 'fwrun.yaml')
+        fname_run = entry.get('fname').replace('yaml', f'{active_router_fn_extension}.yaml')
     else:
         fname_run = fwglobals.g.NETPLAN_FILE
     _add_netplan_file(fname_run)
