@@ -111,7 +111,7 @@ class FwFqdnResolver(FwObject):
 
             if callback_id in current_fqdn['callbacks']:
                 del current_fqdn['callbacks'][callback_id]
-                self.db.put(db_key, current_fqdn)
+                self.db.delete(f'{self.db_prefix}/{fqdn}/callbacks/{callback_id}')
             else:
                 self.log.error(f'The provided callback_id ({callback_id}) was not found')
                 raise Exception('The provided callback_id was not found')

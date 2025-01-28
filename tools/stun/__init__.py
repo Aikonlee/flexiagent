@@ -260,7 +260,7 @@ def get_nat_type(s, source_ip, source_port, stun_host, stun_port, idx_start):
                 return None, None, None
 
             stun_host_ = stun_servers_list[idx%list_len]
-            #FLEXIWAN_FIX: handle STUN server addresses in the form of ip:port
+            #MODIFICATION_FIX: handle STUN server addresses in the form of ip:port
             stun_info = stun_host_.split(':')
             stun_host_ = stun_info[0]
             if len (stun_info) == 2:
