@@ -49,6 +49,9 @@ def argparse(configure_subparsers):
     remove_interfaces_cli.add_argument('--addr', dest='params.addr', metavar='ADDRESS', help="The IPv4 of VPP interface to remove, use NONE if no address is used", required=True)
     remove_interfaces_cli.add_argument('--vpp_if_name', dest='params.vpp_if_name', metavar='VPP_INTERFACE_NAME', help="VPP interface name", required=True)
     remove_interfaces_cli.add_argument('--ignore_errors', dest='params.ignore_errors', help="Ignore exceptions during removal", action='store_true')
+    remove_interfaces_cli.add_argument('--no_features', dest='params.no_features', help="If provided, features are not removed from the interface", action='store_true')
+    remove_interfaces_cli.add_argument('--no_ospf', dest='params.no_ospf', help="If provided, OSPF is not removed from the interface", action='store_true')
+    remove_interfaces_cli.add_argument('--no_bgp', dest='params.no_bgp', help="If provided, BGP is not removed from the interface", action='store_true')
 
     span_parser = configure_router_subparsers.add_parser('span', help='Configure span')
     router_span_subparsers = span_parser.add_subparsers(dest='span')
@@ -76,14 +79,16 @@ def interfaces_create(type, addr, host_if_name, dev_id, no_vppsb=False,
     )
     return ret
 
-def interfaces_delete(vpp_if_name, type, addr, ignore_errors=False):
+def interfaces_delete(vpp_if_name, type, addr, ignore_errors=False,
+                      no_features=False, no_ospf=False, no_bgp=False):
     if addr != 'NONE' and not fwutils.is_ipv4(addr):
         raise Exception(f'addr {addr} is not valid IPv4 address')
     daemon_rpc(
         'api',
         api_module='fwcli_configure_router',
         api_name='api_interface_delete',
-        type=type, addr=addr, vpp_if_name=vpp_if_name, ignore_errors=ignore_errors
+        type=type, addr=addr, vpp_if_name=vpp_if_name, ignore_errors=ignore_errors,
+        features=not no_features, ospf=not no_ospf, bgp=not no_bgp
     )
 
 def api_interface_create(type, addr, host_if_name, dev_id, no_vppsb, ospf=True, bgp=True,
@@ -140,7 +145,7 @@ def api_interface_create(type, addr, host_if_name, dev_id, no_vppsb, ospf=True, 
             fwglobals.log.error(f'api_interface_create({type}, {addr}, {host_if_name}) failed. {str(e)}')
             handler.revert(e)
 
-def api_interface_delete(vpp_if_name, type, addr, ospf=True, bgp=True, ignore_errors=False):
+def api_interface_delete(vpp_if_name, type, addr, ospf=True, bgp=True, features=True, ignore_errors=False):
     if not fw_os_utils.vpp_does_run():
         return
 
@@ -171,10 +176,11 @@ def api_interface_delete(vpp_if_name, type, addr, ospf=True, bgp=True, ignore_er
                     else:
                         raise Exception(err_msg)
 
-            handler.exec(
-                func=fwglobals.g.router_api.apply_features_on_interface,
-                params={ 'add': False, 'vpp_if_name': vpp_if_name, 'if_type': type },
-            )
+            if features:
+                handler.exec(
+                    func=fwglobals.g.router_api.apply_features_on_interface,
+                    params={ 'add': False, 'vpp_if_name': vpp_if_name, 'if_type': type },
+                )
             handler.exec(
                 func=fwutils.delete_tun_tap_from_vpp,
                 params={ 'vpp_if_name': vpp_if_name, 'ignore_errors': ignore_errors},

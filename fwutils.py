@@ -1120,7 +1120,12 @@ def _build_dev_id_to_vpp_if_name_maps(dev_id, vpp_if_name):
             if bus:
                 fwglobals.g.cache.dev_id_to_vpp_if_name[bus] = vpp_tap
                 fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_tap] = bus
-        except: # Defined tap, not from tap-inject. Assume dev_id as the tap name
+        except:
+            # Some tap interfaces created in tap-inject for example tap_wwan0
+            # for them we want to find the corresonding Linux interface wwan0
+            # For direct tap created interfaces in vpp, we don't have dev id
+            # In this case the above /sys/class/net command doesn't found the interface
+            # So for defined tap, not coming from tap-inject we use dev_id as the tap name
             fwglobals.g.cache.dev_id_to_vpp_if_name[linux_tap] = vpp_tap
             fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_tap] = linux_tap
 
@@ -4428,6 +4433,8 @@ def delete_tun_tap_from_vpp(vpp_if_name, ignore_errors):
 def create_span_in_vpp(src_dev_id, dest_vpp_if_name, recreate_if_exists=False):
     # Convert src_dev_id to vpp interface name
     src_vpp_if_name = dev_id_to_vpp_if_name(src_dev_id)
+    if not src_vpp_if_name:
+        raise Exception(f'Unable to find interface for dev_id "{src_dev_id}"')
     # ensure that span does not exists in case of down-script failed
     span_exists = os.popen(f'sudo vppctl show interface span | grep -E "^{src_vpp_if_name}"').read().strip()
     if span_exists:
@@ -4440,7 +4447,7 @@ def create_span_in_vpp(src_dev_id, dest_vpp_if_name, recreate_if_exists=False):
     cmd = f'set int span {src_vpp_if_name} destination {dest_vpp_if_name}'
     out = vpp_cli_execute_one(cmd)
     if out: # assume error
-        raise Exception('Cannot create span device in vpp: src={src_vpp_if_name} dest={dest_vpp_if_name}')
+        raise Exception('Cannot create span device in vpp: src={src_vpp_if_name} dest={dest_vpp_if_name} output={out}')
 
     fwglobals.log.info(f'create_span_in_vpp(): src={src_vpp_if_name} dest={dest_vpp_if_name} created in vpp.')
     return True
@@ -4448,8 +4455,11 @@ def create_span_in_vpp(src_dev_id, dest_vpp_if_name, recreate_if_exists=False):
 def delete_span_from_vpp(src_dev_id, ignore_errors):
     # Convert src_dev_id to vpp interface name
     src_vpp_if_name = dev_id_to_vpp_if_name(src_dev_id)
+    if not src_vpp_if_name:
+        raise Exception(f'Unable to find interface for dev_id "{src_dev_id}"')
     cmd = f'set int span {src_vpp_if_name} disable'
     out = vpp_cli_execute([cmd], raise_exception_on_error=(not ignore_errors))
+    fwglobals.log.info(f'delete_span_from_vpp(): src={src_vpp_if_name} deleted from vpp.')
     return True
 
 def vpp_add_remove_nat_identity_mapping_from_wan_interfaces(is_add, port, protocol):

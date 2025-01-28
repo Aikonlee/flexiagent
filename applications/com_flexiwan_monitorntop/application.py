@@ -63,9 +63,10 @@ class Application(FwApplicationInterface):
         data = self._read_db_data()
         self.serverPort = data.get('serverPort', 9000)
         self.affinity = data.get('affinity', 0)
+        self.app_running = self.is_app_running()
 
         # TBD: Executor is a temporary solution for the CLI command deadlock:
-        # 1. flexiManage calls an API to configure / start / stop that takes a global lock
+        # 1. manage calls an API to configure / start / stop that takes a global lock
         # 2. application start / stop calls CLI command
         # 3. CLI command takes again the global lock but as another process
         # 4. CLI waits for the lock to release
@@ -250,7 +251,7 @@ class Application(FwApplicationInterface):
     def _remove_tap_from_vpp(self, interface):
         try:
             addr = 'NONE'
-            cmd = f'sudo fwagent configure router interfaces delete --ignore_errors --type lan --vpp_if_name {interface} --addr {addr}'
+            cmd = f'sudo fwagent configure router interfaces delete --ignore_errors --type lan --vpp_if_name {interface} --addr {addr} --no_ospf --no_bgp --no_features'
             subprocess.check_output(cmd, shell=True, stderr=subprocess.STDOUT)
             self.log.info(f'TAP removed from vpp. vpp_if_name={interface}')
 
@@ -309,6 +310,7 @@ class Application(FwApplicationInterface):
             os.system(f'sudo systemctl restart ntopng')
             self.log.info(f'NTOP-NG is being started')
             self.watchdog_counter = 0
+            self.app_running = True
             self.set_affinity(self.affinity)
 
         # don't start if vpp is down
@@ -316,11 +318,10 @@ class Application(FwApplicationInterface):
         if not router_is_running:
             return
 
-        if self.is_app_running():
-            if not restart:
-                return
-            self.log.info(f'start({restart}): restarting NTOP-NG')
-            self.stop()
+        if not restart:
+            return
+        self.log.info(f'start({restart}): restarting NTOP-NG')
+        self.stop()
 
         self.executor.submit(_start, self)
 
@@ -330,7 +331,9 @@ class Application(FwApplicationInterface):
             if self.is_app_running():
                 os.system(f'sudo systemctl stop ntopng')
                 self.watchdog_counter = 0
+                self.app_running = False
 
+            if fw_os_utils.vpp_does_run():
                 # Remove tap interfaces from vpp
                 data = self._read_db_data()
                 interfaces = data.get('taps', [])
@@ -339,7 +342,7 @@ class Application(FwApplicationInterface):
                     self._remove_span_from_vpp(interface['devId'])
                     self._remove_tap_from_vpp(interface['vpp_tap_name'])
 
-                self.log.info(f'NTOP-NG is stopped')
+            self.log.info(f'NTOP-NG is stopped')
         self.executor.submit(_stop, self)
 
     def set_affinity(self, affinity_in):
@@ -361,6 +364,7 @@ class Application(FwApplicationInterface):
         self.watchdog_counter += 1
         if self.watchdog_counter < COUNT_TO_APPLY_WATCHDOG: return
         app_is_running = self.is_app_running()
+        self.app_running = app_is_running
         router_is_running = fw_os_utils.vpp_does_run()
         if not app_is_running and router_is_running:
             self.log.debug("Starting NTOP-NG on watchdog")
@@ -380,28 +384,28 @@ class Application(FwApplicationInterface):
          return []
 
     def get_statistics(self):
-        res, err = self.exec_server_request(
-            url='/lua/rest/v2/get/system/status.lua',
-            query={},
-            method='GET',
-            headers={},
-            body=None
-        )
-        ifres, iferr = self.exec_server_request(
-            url='/lua/rest/v2/get/system/health/interfaces.lua',
-            query={},
-            method='GET',
-            headers={},
-            body=None
-        )
-        if (not err) and (not iferr):
-            response = {
-                'version': res['license_info']['version'],
-                'ntopng_ram': res['resources_used']['ntopng']['ram']['bytes_used'],
-                'interfaces': ifres['interfaces_stats']
-            }
-        else:
-            response = {}
+        response = {}
+        if self.app_running:
+            res, err = self.exec_server_request(
+                url='/lua/rest/v2/get/system/status.lua',
+                query={},
+                method='GET',
+                headers={},
+                body=None
+            )
+            ifres, iferr = self.exec_server_request(
+                url='/lua/rest/v2/get/system/health/interfaces.lua',
+                query={},
+                method='GET',
+                headers={},
+                body=None
+            )
+            if (not err) and (not iferr):
+                response = {
+                    'version': res['license_info']['version'],
+                    'ntopng_ram': res['resources_used']['ntopng']['ram']['bytes_used'],
+                    'interfaces': ifres['interfaces_stats']
+                }
         return response
 
     def set_password(self, password):
@@ -442,6 +446,8 @@ class Application(FwApplicationInterface):
     def get_fwdump_files(self):
         return [
             '/var/log/ntopng.log',
+            '/etc/ntopng/ntopng.conf',
+            '/etc/ntopng/ntopng_db.json'
         ]
 
     def get_networks(self, for_bgp=False, for_ospf=False):
@@ -457,14 +463,16 @@ class Application(FwApplicationInterface):
             elif (method=='POST'):   resp = requests.post(req.url, json=body, headers=headers)
             elif (method=='PUT'):    resp = requests.put(req.url, json=body, headers=headers)
             elif (method=='DELETE'): resp = requests.delete(req.url,json=body, headers=headers)
+            else: raise Exception ('Invalid method')
 
-            if resp.status_code != 200 and not '"rc_str":"OK"' in resp.text: return ({}, 'Bad response')
-            if resp.headers['Content-Type'] != 'application/json': return ({}, 'Wrong response type')
+            if resp.status_code != 200 and not '"rc_str":"OK"' in resp.text: raise Exception ('Bad response')
+            if resp.headers['Content-Type'] != 'application/json': raise Exception('Wrong response type')
 
             # Some responses (such as in password change) has some text before the real response
             parsed = json.loads(resp.text.splitlines()[-1])
             return (parsed['rsp'], None)
-        except:
+        except Exception as e:
+            self.log.error(f"Error executing NTOPNG request {str(e)}")
             return ({}, "Exec Request Error")
 
     def exec_application_action(self, **params):
