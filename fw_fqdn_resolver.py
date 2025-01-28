@@ -127,7 +127,7 @@ class FwFqdnResolver(FwObject):
             return []
 
     def monitor_thread_func(self, ticks):
-        if fwglobals.g.router_api.state_is_starting_stopping():
+        if not fwglobals.g.router_api.state_is_started():
             return
 
         with self.lock:
