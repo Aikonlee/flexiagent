@@ -1122,7 +1122,7 @@ def _build_dev_id_to_vpp_if_name_maps(dev_id, vpp_if_name):
                 fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_tap] = bus
         except:
             # Some tap interfaces created in tap-inject for example tap_wwan0
-            # for them we want to find the corresonding Linux interface wwan0
+            # for them we want to find the corresponding Linux interface wwan0
             # For direct tap created interfaces in vpp, we don't have dev id
             # In this case the above /sys/class/net command doesn't found the interface
             # So for defined tap, not coming from tap-inject we use dev_id as the tap name

@@ -318,10 +318,9 @@ class Application(FwApplicationInterface):
         if not router_is_running:
             return
 
-        if not restart:
-            return
-        self.log.info(f'start({restart}): restarting NTOP-NG')
-        self.stop()
+        if restart:
+            self.log.info(f'start({restart}): restarting NTOP-NG')
+            self.stop()
 
         self.executor.submit(_start, self)
 
