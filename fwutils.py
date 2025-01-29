@@ -1112,13 +1112,22 @@ def _build_dev_id_to_vpp_if_name_maps(dev_id, vpp_if_name):
         # 'grep -v {linux_tap}' is used to filter out "tap_wp0s21u1i12",
         # 'grep {linux_dev_name}' is used to find full name (wwp0s21u1i12) based on truncated name (wp0s21u1i12).
         #
-        cmd =  f"ls -l /sys/class/net | grep -v {linux_tap} | grep {linux_dev_name}"
-        linux_dev_name = subprocess.check_output(cmd, shell=True).decode().strip().split('/')[-1]
+        try:
+            cmd =  f"ls -l /sys/class/net | grep -v {linux_tap} | grep {linux_dev_name}"
+            linux_dev_name = subprocess.check_output(cmd, shell=True).decode().strip().split('/')[-1]
 
-        bus = build_interface_dev_id(linux_dev_name)            # fetch bus address of wwan0
-        if bus:
-            fwglobals.g.cache.dev_id_to_vpp_if_name[bus] = vpp_tap
-            fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_tap] = bus
+            bus = build_interface_dev_id(linux_dev_name)            # fetch bus address of wwan0
+            if bus:
+                fwglobals.g.cache.dev_id_to_vpp_if_name[bus] = vpp_tap
+                fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_tap] = bus
+        except:
+            # Some tap interfaces created in tap-inject for example tap_wwan0
+            # for them we want to find the corresponding Linux interface wwan0
+            # For direct tap created interfaces in vpp, we don't have dev id
+            # In this case the above /sys/class/net command doesn't found the interface
+            # So for defined tap, not coming from tap-inject we use dev_id as the tap name
+            fwglobals.g.cache.dev_id_to_vpp_if_name[linux_tap] = vpp_tap
+            fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_tap] = linux_tap
 
     lte_if_names_by_dev_id = None
     shif = _vppctl_read('show hardware-interfaces')
@@ -3918,7 +3927,7 @@ def get_file(file_path, offset=0, size=1024*1024):
 
 
 def get_template_data_by_hw(template_fname):
-    system_info = subprocess.check_output('lshw -c system', shell=True).decode().strip()
+    system_info = subprocess.check_output('sudo lshw -c system', shell=True).decode().strip()
     match = re.findall('(?<=vendor: ).*?\\n|(?<=product: ).*?\\n', system_info)
     if len(match) > 0:
         product = match[0].strip()
@@ -4392,40 +4401,78 @@ def build_tunnel_bgp_neighbor(tunnel):
         'remoteAsn': bgp_remote_asn
     }
 
-def create_tun_in_vpp(addr, host_if_name, recreate_if_exists=False, no_vppsb=False):
+def create_tun_tap_in_vpp(addr, host_if_name, recreate_if_exists=False, no_vppsb=False, is_tap=False):
     # ensure that tun is not exists in case of down-script failed
-    tun_exists = os.popen(f'sudo vppctl show tun | grep -B 1 "{host_if_name}"').read().strip()
-    if tun_exists:
+    int_type = "tap" if is_tap else "tun"
+    tun_tap_exists = os.popen(f'sudo vppctl show {int_type} | grep -B 1 "{host_if_name}"').read().strip()
+    if tun_tap_exists:
         if not recreate_if_exists:
-            raise Exception(f'The tun "{host_if_name}" already exists in VPP. tun_exists={str(tun_exists)}')
+            raise Exception(f'The {int_type} "{host_if_name}" already exists in VPP. tun_tap_exists={str(tun_tap_exists)}')
 
         # root@flexiwan-zn1:/home/shneorp# sudo vppctl show tun | grep -B 1 "vpp_remotevpn"
         # Interface: tun0 (ifindex 7)
         #   name "vpp_remotevpn"
-        tun_name = tun_exists.splitlines()[0].split(' ')[1]
-        os.system(f'sudo vppctl delete tap {tun_name}')
+        tun_tap_name = tun_tap_exists.splitlines()[0].split(' ')[1]
+        os.system(f'sudo vppctl delete tap {tun_tap_name}')
 
     # configure the vpp interface
-    cmd = f'create tap host-if-name {host_if_name} tun'
+    cmd = f'create tap host-if-name {host_if_name}'
+    if not is_tap:
+        cmd += ' tun'
     if no_vppsb:
         cmd += ' no-vppsb'
-    tun_vpp_if_name = vpp_cli_execute_one(cmd)
-    if not tun_vpp_if_name:
-        raise Exception('Cannot create tun device in vpp')
+    tun_tap_vpp_if_name = vpp_cli_execute_one(cmd)
+    # Last non space chars, sometimes we get VPP logo before the response
+    last_chars = re.search('\S+$', tun_tap_vpp_if_name)
+    if last_chars: tun_tap_vpp_if_name = last_chars.group(0)
+    if not tun_tap_vpp_if_name:
+        raise Exception('Cannot create tun/tap device in vpp')
 
-    fwglobals.log.info(f'create_tun_in_vpp(): TUN created in vpp. vpp_if_name={tun_vpp_if_name}')
+    fwglobals.log.info(f'create_tun_tap_in_vpp(): {int_type} created in vpp. vpp_if_name={tun_tap_vpp_if_name}')
 
-    vpp_cmds = [
-        f'set interface ip address {tun_vpp_if_name} {addr}',
-        f'set interface state {tun_vpp_if_name} up'
-    ]
+    vpp_cmds = []
+    if addr != 'NONE':
+        vpp_cmds.append(f'set interface ip address {tun_tap_vpp_if_name} {addr}')
+    vpp_cmds.append(f'set interface state {tun_tap_vpp_if_name} up')
 
     vpp_cli_execute(vpp_cmds)
 
-    return tun_vpp_if_name
+    return tun_tap_vpp_if_name
 
 def delete_tun_tap_from_vpp(vpp_if_name, ignore_errors):
     vpp_cli_execute([f'delete tap {vpp_if_name}'], raise_exception_on_error=(not ignore_errors))
+
+def create_span_in_vpp(src_dev_id, dest_vpp_if_name, recreate_if_exists=False):
+    # Convert src_dev_id to vpp interface name
+    src_vpp_if_name = dev_id_to_vpp_if_name(src_dev_id)
+    if not src_vpp_if_name:
+        raise Exception(f'Unable to find interface for dev_id "{src_dev_id}"')
+    # ensure that span does not exists in case of down-script failed
+    span_exists = os.popen(f'sudo vppctl show interface span | grep -E "^{src_vpp_if_name}"').read().strip()
+    if span_exists:
+        if not recreate_if_exists:
+            raise Exception(f'Span from "{src_dev_id} {src_vpp_if_name}" already exists in VPP. span_exists={str(span_exists)}')
+        cmd = f'set int span {src_vpp_if_name} disable'
+        vpp_cli_execute_one(cmd)
+
+    # configure the span
+    cmd = f'set int span {src_vpp_if_name} destination {dest_vpp_if_name}'
+    out = vpp_cli_execute_one(cmd)
+    if out: # assume error
+        raise Exception('Cannot create span device in vpp: src={src_vpp_if_name} dest={dest_vpp_if_name} output={out}')
+
+    fwglobals.log.info(f'create_span_in_vpp(): src={src_vpp_if_name} dest={dest_vpp_if_name} created in vpp.')
+    return True
+
+def delete_span_from_vpp(src_dev_id, ignore_errors):
+    # Convert src_dev_id to vpp interface name
+    src_vpp_if_name = dev_id_to_vpp_if_name(src_dev_id)
+    if not src_vpp_if_name:
+        raise Exception(f'Unable to find interface for dev_id "{src_dev_id}"')
+    cmd = f'set int span {src_vpp_if_name} disable'
+    out = vpp_cli_execute([cmd], raise_exception_on_error=(not ignore_errors))
+    fwglobals.log.info(f'delete_span_from_vpp(): src={src_vpp_if_name} deleted from vpp.')
+    return True
 
 def vpp_add_remove_nat_identity_mapping_from_wan_interfaces(is_add, port, protocol):
     """

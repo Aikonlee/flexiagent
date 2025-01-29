@@ -193,7 +193,7 @@ class TestFwagent:
         # If there is no fwagent in background, the local instance of it will be
         # created, API command will be run on it, and instance will be destroyed.
         #
-        cmd = '%s cli %s -t %s' % (self.agent_py, args, template_path)
+        cmd = 'sudo %s cli %s -t %s' % (self.agent_py, args, template_path)
         out = subprocess.check_output(cmd, shell=True).decode().strip()
 
         # Deserialize object printed by CLI onto STDOUT

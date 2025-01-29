@@ -1,5 +1,7 @@
 'apt-get install python3-pytest'
 
+To prevent configuration conflicts, it's recommended to reset the configuration before starting the test
+
 In source root: 'pytest-3 ./tests/'
 Or in 'tests' : 'pytest-3'
 
