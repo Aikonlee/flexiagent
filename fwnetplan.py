@@ -886,15 +886,17 @@ def save_dev_id_to_kernel_mapping():
     fwglobals.g.db['dev_id_to_kernel_name'] = dev_id_to_kernel_name
 
 def generate_recovery_netplan():
-    '''Generates flexiwan.recovery.yaml file - the minimal possible network
-    configuration that should ensure internet connectivity.
-    This file takes the current address of the WAN interface and address
-    of the correspondent GW and put them into file as a static address.
-    Obviously, to generate the proper file, this function should be called,
-    when the networking works and internet is reachable. Therefore we call
-    this function on successful connection to flexiManage.
-    The WAN interface is figured out of the default routing rule.
-    More sophisticated logic will be implemented on demand :)
+    '''Generates flexiwan.recovery.yaml file that should ensure internet connectivity.
+    That file represents merge of all currently active *.yaml-s.
+    In addition, and this is the point, it has modified configuration of WAN interfaces.
+    The modification overrides WAN interfaces to have static IP addresses and GW-s
+    currently set in the kernel.
+        The WAN interfaces are determined base on the default route rules.
+        To ensure internet connectivity, this function should be executed
+    when networking is operational and the internet is accessible. For instance,
+    it can be invoked immediately after successful establishing a connection to flexiManage.
+        Note, we merge all currently active *.yaml-s in order to have LAN and unassigned
+    interfaces configured in the recovery yaml.
     '''
     # ensure no stale file in system if this function fails for any reason
     os.system(f'rm -f {fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY}')
@@ -907,7 +909,9 @@ def generate_recovery_netplan():
         save_dev_id_to_kernel_mapping()
     dev_id_to_kernel_name = fwglobals.g.db['dev_id_to_kernel_name']
 
-    devices          = {}
+    # Find WAN interfaces out of default route rules and build netplan configurations for them.
+    #
+    wan_devices      = {}
     linux_routes     = fwroutes.FwLinuxRoutes(prefix='0.0.0.0/0')
     linux_interfaces = fwutils.get_linux_interfaces()
     for route in linux_routes.values():
@@ -919,7 +923,7 @@ def generate_recovery_netplan():
             if fwutils.is_non_dpdk_interface(route.dev_id) or fwpppoe.is_pppoe_interface(dev_id=route.dev_id):
                 fwglobals.log.debug(f"generate_recovery_netplan: skip {route}: non-dpdk devices are not supported")
                 continue
-            if linux_dev in devices:
+            if linux_dev in wan_devices:
                 fwglobals.log.warning(f"multi-hop routes are not supported")
                 continue
             interface = linux_interfaces.get(route.dev_id)
@@ -929,7 +933,7 @@ def generate_recovery_netplan():
                 raise Exception(f"generate_recovery_netplan: skip {route}: no address/len for interface {route.dev_id} in cache")
             address = f"{interface['IPv4']}/{interface['IPv4Mask']}"
 
-            devices.update({
+            wan_devices.update({
                 linux_dev: {
                     'dhcp4': False,
                     'addresses':  [ address ],
@@ -944,23 +948,43 @@ def generate_recovery_netplan():
         except Exception as _e:
             fwglobals.log.error(f"generate_recovery_netplan: skip {route}: {_e}")
 
-    if not devices:
+    if not wan_devices:
         fwglobals.log.error(f"generate_recovery_netplan: no suitable WAN devices were found")
         return
 
-    recover_yaml = {
-        'network': {
-            'renderer': 'networkd',
-            'ethernets': devices
-        }
-    }
+    # Load all currently active *.yaml-s.
+    #
+    recovery_yaml = {
+                        'network': {
+                            'version':   2,
+                            'renderer': 'networkd',
+                            'ethernets': {}
+                        }
+                    }
+    for fname in netplan_get_filepaths():
+        with open(fname, 'r') as stream:
+            current_yaml  = yaml.safe_load(stream)
+            recovery_yaml = merge_netplan_yaml(recovery_yaml, current_yaml)
 
-    # Add network interface that might be used for debugging (or management)
-    debug_devices = fwglobals.g.cfg.debug['network']['debugger_interface']['ethernets']
-    recover_yaml['network']['ethernets'].update(debug_devices)
+    # If VPP runs, we have to convert VPP tap names to kernel names in the yaml.
+    # We don't support VLAN, WiFi, etc at the moment, so the final recovery yaml might
+    # get unusable devices. Still, the basic configuration - LAN-s & WAN-s, should be OK.
+    #
+    if not fwglobals.g.router_api.state_is_stopped():  # handle both STARTED and STARTING states
+        devices             = recovery_yaml['network']['ethernets']
+        tap_to_kernel_names = fwutils.vpp_get_tap_inject_mapping_to_kernel_names()
+        for dev_name in list(devices.keys()):
+            if dev_name in tap_to_kernel_names:
+                devices[tap_to_kernel_names[dev_name]] = devices.pop(dev_name)
 
+    # Now add WAN interfaces that we built, while overriding existing configuration.
+    #
+    recovery_yaml['network']['ethernets'].update(wan_devices)
+
+    # Finally dump configuration into flexiwan.yaml.recovery.
+    #
     with open(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY, 'w', encoding="utf-8") as fd:
-        yaml.dump(recover_yaml, fd)
+        yaml.dump(recovery_yaml, fd)
 
 
 def validate_recovery_netplan():
@@ -1003,3 +1027,13 @@ def deactivate_recovery_netplan():
         netplan_apply_required = True
     if netplan_apply_required:
         fwutils.netplan_apply('deactivate_recovery_netplan')
+
+def merge_netplan_yaml(yaml1, yaml2):
+    merged = yaml1  # add reuse_left=False parameter and copy() if you don't want to override
+    for device_type in ['ethernets', 'wifis', 'bridges', 'modems']:
+        devices = yaml2.get('network', {}).get(device_type, {})
+        for dev_name, dev_config in devices.items():
+            if device_type not in merged['network']:
+                merged['network'][device_type] = {}
+            merged['network'][device_type].update({dev_name: dev_config})
+    return merged
