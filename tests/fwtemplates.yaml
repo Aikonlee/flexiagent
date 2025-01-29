@@ -105,3 +105,13 @@ devices:
     INTERFACE_3:
       dev_id:       pci:0000:03:00.00
       name:         ens160
+  QEMU__Standard_PC_(i440FX_+_PIIX,_1996):
+    INTERFACE_1:
+      dev_id:       pci:0000:00:03.00
+      name:         eth0
+    INTERFACE_2:
+      dev_id:       pci:0000:00:04.00
+      name:         eth1
+    INTERFACE_3:
+      dev_id:       pci:0000:00:05.00
+      name:         eth2

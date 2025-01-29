@@ -180,6 +180,7 @@ request_handlers = {
     'remove-app-install':          {'name': '_call_applications_api', 'sign': True},
     'add-app-config':              {'name': '_call_applications_api', 'sign': True},
     'remove-app-config':           {'name': '_call_applications_api', 'sign': True},
+    'exec-app-action':             {'name': '_call_applications_api', 'processing': {'synchronous': True, 'exclusive': False}},
 
     # OS API
     'exec_timeout':                {'name': '_call_os_api', 'processing': {'synchronous': True, 'exclusive': False}},
