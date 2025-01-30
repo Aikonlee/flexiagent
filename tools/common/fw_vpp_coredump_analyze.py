@@ -82,7 +82,7 @@ class FwVppCoredumpAnalyze():
 
 
     @staticmethod
-    def __get_fw_build_info(fw_repo_file):
+    def __get_build_info(fw_repo_file):
         with open(fw_repo_file, 'r') as build_data:
             # Example: deb [ arch=amd64 ] https://deb.flexiwan.com/flexiWAN bionic main
             # Extract: 'bionic' and 'main' as os_release_type and repo_name
@@ -194,7 +194,7 @@ class FwVppCoredumpAnalyze():
             has_debug_symbols = self.__have_dependencies_been_packed(work_dir)
             if not has_debug_symbols:
                 fw_version = self.__get_pkg_version(work_dir + fw_version_file)
-                os_release, fw_repo = self.__get_fw_build_info(work_dir + fw_repo_file)
+                os_release, fw_repo = self.__get_build_info(work_dir + fw_repo_file)
                 print("INFO: Version: %s  Repo: %s  OS_Release: %s" %\
                     (fw_version, fw_repo, os_release))
                 self.__fetch_build_pkg(fw_version, fw_repo, os_release, work_dir)

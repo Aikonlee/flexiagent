@@ -300,8 +300,8 @@ def _add_loopback(cmd_list, cache_key, iface_params, tunnel_params, bridge_cache
     #             of the 'ret_attr' attribute is stored.
     ret_attr = 'sw_if_index'
     mac_bytes = fwutils.mac_str_to_bytes(mac) if mac else 0
-    no_vppsb  = 0x1 if internal else 0  # see IF_API_FLEXIWAN_FLAG_NO_VPPSB  = 1 in interface_types.api
-    vppsb_tun = 0x2 if vppsb_tun else 0 # see IF_API_FLEXIWAN_FLAG_VPPSB_TUN = 2 in interface_types.api
+    no_vppsb  = 0x1 if internal else 0  # see "FLAG_NO_VPPSB"  = 1 in interface_types.api
+    vppsb_tun = 0x2 if vppsb_tun else 0 # see "FLAG_VPPSB_TUN" = 2 in interface_types.api
     cmd = {}
     cmd['cmd'] = {}
     cmd['cmd']['func']   = "call_vpp_api"
@@ -1766,7 +1766,6 @@ def _add_peer(cmd_list, params, peer_loopback_cache_key, bridge_cache_key):
     }
     cmd_list.append(cmd)
 
-    # interface.api.json: sw_interface_flexiwan_label_add_del (..., sw_if_index, n_labels, labels, ...)
     if 'multilink' in iface_params and 'labels' in iface_params['multilink']:
         labels = iface_params['multilink']['labels']
         if len(labels) > 0:

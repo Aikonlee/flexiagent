@@ -190,7 +190,8 @@
             "cwd": "${workspaceRoot}",
             "env": {
                 "PYTHONPATH": "${workspaceRoot}"
-            }
+            },
+            "sudo": true
         },
         {
             "name": "test: fwagent deamon --cont_connect",
@@ -212,7 +213,7 @@
             "request": "launch",
             "module": "pytest",
             "args": [
-                "-rs", "-k", "34_"
+                "-rs", "-k", "1052_"
             ],
             "cwd": "${workspaceRoot}/tests",
             "env": {

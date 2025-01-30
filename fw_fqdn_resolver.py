@@ -111,7 +111,7 @@ class FwFqdnResolver(FwObject):
 
             if callback_id in current_fqdn['callbacks']:
                 del current_fqdn['callbacks'][callback_id]
-                self.db.put(db_key, current_fqdn)
+                self.db.delete(f'{self.db_prefix}/{fqdn}/callbacks/{callback_id}')
             else:
                 self.log.error(f'The provided callback_id ({callback_id}) was not found')
                 raise Exception('The provided callback_id was not found')
@@ -127,7 +127,7 @@ class FwFqdnResolver(FwObject):
             return []
 
     def monitor_thread_func(self, ticks):
-        if fwglobals.g.router_api.state_is_starting_stopping():
+        if not fwglobals.g.router_api.state_is_started():
             return
 
         with self.lock:

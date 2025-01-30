@@ -11,6 +11,9 @@ sys.path.append(CODE_ROOT)
 import fwutils
 import fwwifi
 
+from build.config import config
+kill_cmd = config.commands.kill.cmd
+
 @pytest.fixture
 def netplan_backup():
     orig_yamls = glob.glob("/etc/netplan/*.yaml")+ \
@@ -30,7 +33,7 @@ def netplan_backup():
     for file in orig_yamls:
         orig_yaml = file.replace('yaml.backup_pytest', 'yaml')
         shutil.move(file, orig_yaml)
-    os.system('sudo fwkill')
+    os.system(f'sudo {kill_cmd}')
 
 @pytest.fixture(autouse=True)
 def fixture_globals(currpath):

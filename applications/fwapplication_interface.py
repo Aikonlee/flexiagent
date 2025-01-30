@@ -142,3 +142,10 @@ class FwApplicationInterface(ABC, FwObject):
         :returns: List
         """
         return []
+
+    def exec_application_action(self, **params) -> dict:
+        """Get real-time information from the application
+
+        :returns: Dictionary
+        """
+        return {}

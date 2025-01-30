@@ -881,8 +881,7 @@ class FWROUTER_API(FwCfgRequestHandler):
                 db_frr.clean()
             with FwMultilink(fwglobals.g.MULTILINK_DB_FILE) as db_multilink:
                 db_multilink.clean()
-            with FwPolicies(fwglobals.g.POLICY_REC_DB_FILE) as db_policies:
-                db_policies.clean()
+            fwglobals.g.policies.clean()
             fwglobals.g.cache.dev_id_to_vpp_tap_name.clear()
 
             # Reboot might cause change of lte modem wan address,
@@ -1819,6 +1818,8 @@ class FWROUTER_API(FwCfgRequestHandler):
 
         self.multilink.db['links'] = {}
 
+        fwglobals.g.policies.clean()
+
         self.pending_dev_ids = set()
 
         # Reset FlexiWAN QoS contexts on VPP start
@@ -1915,8 +1916,7 @@ class FWROUTER_API(FwCfgRequestHandler):
             db_frr.clean()
         with FwMultilink(fwglobals.g.MULTILINK_DB_FILE) as db_multilink:
             db_multilink.clean()
-        with FwPolicies(fwglobals.g.POLICY_REC_DB_FILE) as db_policies:
-            db_policies.clean()
+        fwglobals.g.policies.clean()
 
         fwglobals.g.applications_api.call_hook('on_router_is_stopped')
         fwglobals.g.pppoe.start()

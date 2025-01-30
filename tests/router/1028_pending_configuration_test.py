@@ -80,19 +80,19 @@ def flow_01():
         assert ok
         assert fwtests.vpp_is_configured([('interfaces', 5),('tunnels', 1)])
         assert fwtests.router_is_pending_configured(
-            json_expected_pending_cfg_full_dump, fwagent_py=agent.fwagent_py)
+            json_expected_pending_cfg_full_dump, agent_py=agent.agent_py)
 
         # Check proper update of pending request database on 'remove-X'
         #
         (ok, _) = agent.cli('-f %s' % cli_remove_pending_tunnel_file)
         assert ok
         assert fwtests.router_is_pending_configured(
-            json_expected_pending_cfg_no_tunnels_dump, fwagent_py=agent.fwagent_py)
+            json_expected_pending_cfg_no_tunnels_dump, agent_py=agent.agent_py)
 
         (ok, _) = agent.cli('-f %s' % cli_remove_pending_routes_file)
         assert ok
         assert fwtests.router_is_pending_configured(
-            json_expected_pending_cfg_empty_dump, fwagent_py=agent.fwagent_py)
+            json_expected_pending_cfg_empty_dump, agent_py=agent.agent_py)
 
         # Check empty pending request database on 'start-router' without pending requests
         #
@@ -103,7 +103,7 @@ def flow_01():
         assert ok
         assert fwtests.vpp_is_configured([('interfaces', 5),('tunnels', 1)])
         assert fwtests.router_is_pending_configured(
-            json_expected_pending_cfg_empty_dump, fwagent_py=agent.fwagent_py)
+            json_expected_pending_cfg_empty_dump, agent_py=agent.agent_py)
 
         # 'stop-router' and ensure no errors in log
         #
@@ -132,7 +132,7 @@ def flow_02___not_supported_anymore():
         assert ok
         assert fwtests.vpp_is_configured([('interfaces', 5),('tunnels', 1)])
         assert fwtests.router_is_pending_configured(
-            json_expected_pending_cfg_full_dump, fwagent_py=agent.fwagent_py)
+            json_expected_pending_cfg_full_dump, agent_py=agent.agent_py)
 
         # Check proper update of pending request database on 'remove-X'
         #
@@ -142,12 +142,12 @@ def flow_02___not_supported_anymore():
         (ok, _) = agent.cli('-f %s' % cli_remove_pending_tunnel_file)
         assert ok
         assert fwtests.router_is_pending_configured(
-            json_expected_pending_cfg_no_tunnels_dump, fwagent_py=agent.fwagent_py)
+            json_expected_pending_cfg_no_tunnels_dump, agent_py=agent.agent_py)
 
         (ok, _) = agent.cli('-f %s' % cli_remove_pending_routes_file)
         assert ok
         assert fwtests.router_is_pending_configured(
-            json_expected_pending_cfg_empty_dump, fwagent_py=agent.fwagent_py)
+            json_expected_pending_cfg_empty_dump, agent_py=agent.agent_py)
 
         # Check empty pending request database on 'start-router' without pending requests
         #
@@ -155,7 +155,7 @@ def flow_02___not_supported_anymore():
         assert ok
         assert fwtests.vpp_is_configured([('interfaces', 5),('tunnels', 1)])
         assert fwtests.router_is_pending_configured(
-            json_expected_pending_cfg_empty_dump, fwagent_py=agent.fwagent_py)
+            json_expected_pending_cfg_empty_dump, agent_py=agent.agent_py)
 
         # 'stop-router' and ensure no errors in log
         #
@@ -183,7 +183,7 @@ def flow_02():
         assert ok
         assert fwtests.vpp_is_configured([('interfaces', 5),('tunnels', 1)])
         assert fwtests.router_is_pending_configured(
-            json_expected_pending_cfg_full_dump, fwagent_py=agent.fwagent_py)
+            json_expected_pending_cfg_full_dump, agent_py=agent.agent_py)
 
         # Check recovery from pending condition by assigning IP to the WAN interface.
         #
@@ -196,7 +196,7 @@ def flow_02():
         assert ok
         assert fwtests.vpp_is_configured([('interfaces', 7),('tunnels', 2)])
         assert fwtests.router_is_pending_configured(
-            json_expected_pending_cfg_error_dump, fwagent_py=agent.fwagent_py)
+            json_expected_pending_cfg_error_dump, agent_py=agent.agent_py)
 
         # 'stop-router' and ensure no errors in log
         #
@@ -224,7 +224,7 @@ def flow_04___not_supported_anymore():
         assert ok
         assert fwtests.vpp_is_configured([('interfaces', 5),('tunnels', 1)])
         assert fwtests.router_is_pending_configured(
-            json_expected_pending_cfg_full_dump, fwagent_py=agent.fwagent_py)
+            json_expected_pending_cfg_full_dump, agent_py=agent.agent_py)
 
         # Check recovery from pending condition by assigning IP to the WAN interface.
         #
@@ -237,7 +237,7 @@ def flow_04___not_supported_anymore():
         assert ok
         assert fwtests.vpp_is_configured([('interfaces', 7),('tunnels', 2)])
         assert fwtests.router_is_pending_configured(
-            json_expected_pending_cfg_error_dump, fwagent_py=agent.fwagent_py)
+            json_expected_pending_cfg_error_dump, agent_py=agent.agent_py)
 
         # 'stop-router' and ensure no errors in log
         #
@@ -267,7 +267,7 @@ def flow_05___not_supported_anymore():
         assert ok
         assert fwtests.vpp_is_configured([('interfaces', 5),('tunnels', 1)])
         assert fwtests.router_is_pending_configured(
-            json_expected_pending_cfg_full_dump, fwagent_py=agent.fwagent_py)
+            json_expected_pending_cfg_full_dump, agent_py=agent.agent_py)
 
         # Inject 'sync-device' with no-IP and ensure the same peding requests were detected.
         #
@@ -275,7 +275,7 @@ def flow_05___not_supported_anymore():
         assert ok
         assert fwtests.vpp_is_configured([('interfaces', 5),('tunnels', 1)])
         assert fwtests.router_is_pending_configured(
-            json_expected_pending_cfg_full_dump, fwagent_py=agent.fwagent_py)
+            json_expected_pending_cfg_full_dump, agent_py=agent.agent_py)
 
         # Inject 'sync-device' with IP and ensure the peding state was recovered.
         #
@@ -283,7 +283,7 @@ def flow_05___not_supported_anymore():
         assert ok
         assert fwtests.vpp_is_configured([('interfaces', 7),('tunnels', 2)])
         assert fwtests.router_is_pending_configured(
-            json_expected_pending_cfg_error_dump, fwagent_py=agent.fwagent_py)
+            json_expected_pending_cfg_error_dump, agent_py=agent.agent_py)
 
         # 'stop-router' and ensure no errors in log
         #
@@ -308,7 +308,7 @@ def flow_03():
         assert ok
         agent.cli('-f %s' % cli_stop_router_file)
         assert fwtests.router_is_pending_configured(
-            json_expected_pending_cfg_full_dump, fwagent_py=agent.fwagent_py)
+            json_expected_pending_cfg_full_dump, agent_py=agent.agent_py)
 
         # Inject 'sync-device' with no-IP and ensure that peding request DB was
         # cleaned and main configuration database has full configuration.
@@ -316,7 +316,7 @@ def flow_03():
         (ok, _) = agent.cli('-f %s' % cli_sync_device_no_ip_file)
         assert ok
         assert fwtests.router_is_pending_configured(
-            json_expected_pending_cfg_empty_dump, fwagent_py=agent.fwagent_py)
+            json_expected_pending_cfg_empty_dump, agent_py=agent.agent_py)
 
         # Inject 'sync-device' with IP and ensure that peding request DB is still
         # empty and main configuration database has full configuration.
@@ -324,7 +324,7 @@ def flow_03():
         (ok, _) = agent.cli('-f %s' % cli_sync_device_with_ip_file)
         assert ok
         assert fwtests.router_is_pending_configured(
-            json_expected_pending_cfg_empty_dump, fwagent_py=agent.fwagent_py)
+            json_expected_pending_cfg_empty_dump, agent_py=agent.agent_py)
 
         lines = agent.grep_log('error: ', print_findings=False)
         assert len(lines) == 0, "log has %d not expected errors: %s" % \

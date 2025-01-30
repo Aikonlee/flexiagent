@@ -39,6 +39,7 @@ sys.path.append(TEST_ROOT)
 import fw_os_utils
 import fwutils
 import fwglobals
+from build.config import config
 
 g = fwglobals.Fwglobals()
 
@@ -46,8 +47,8 @@ template_path = os.path.abspath(TEST_ROOT + '/fwtemplates.yaml')
 
 class TestFwagent:
     def __init__(self):
-        self.fwagent_py = 'python3 ' + os.path.join(CODE_ROOT, 'fwagent.py')
-        self.fwkill_py  = 'python3 ' + os.path.join(CODE_ROOT, 'tools', 'common', 'fwkill.py')
+        self.agent_py = 'python3 ' + os.path.join(CODE_ROOT, config.commands.agent.file)
+        self.kill_py  = 'python3 ' + os.path.join(CODE_ROOT, config.commands.kill.file)
         self.template   = fwutils.get_template_data_by_hw(template_path)
         self.set_log_start_marker()
 
@@ -68,8 +69,8 @@ class TestFwagent:
         if daemon_pid:
             os.system('kill -9 %s' % daemon_pid)                # Ensure daemon by previous failed test does not run
         if vpp_does_run():
-            os.system('%s --quiet' % self.fwkill_py)            # The kill shot - ensure vpp does not run
-        os.system('%s reset --soft --quiet --pppoe' % self.fwagent_py)  # Clean fwagent files like persistent configuration database
+            os.system('%s --quiet' % self.kill_py)            # The kill shot - ensure vpp does not run
+        os.system('%s reset --soft --quiet --pppoe' % self.agent_py)  # Clean fwagent files like persistent configuration database
 
         # Print exception if it is not caused by 'assert' statement
         # The 'assert' is printed by pytest.
@@ -91,13 +92,13 @@ class TestFwagent:
         if not debug_conf_file and standalone:  # debug_conf_file should have 'standalone' property
             debug_conf_file = os.path.abspath(TEST_ROOT + '/debug_conf.yaml.standalone_no_features')
         debug_conf = f"--debug_conf={debug_conf_file}" if debug_conf_file else ''
-        cmd = f'{self.fwagent_py} daemon {debug_conf} &'
+        cmd = f'{self.agent_py} daemon {debug_conf} &'
         os.system(cmd)
 
         # Poll daemon status until it becomes 'running'
         #
         timeout = 120
-        cmd = '%s show --status daemon' % (self.fwagent_py)
+        cmd = '%s show --status daemon' % (self.agent_py)
         out = subprocess.check_output(cmd, shell=True).decode()
         while out.strip() != 'running' and timeout > 0:
             time.sleep(1)
@@ -192,7 +193,7 @@ class TestFwagent:
         # If there is no fwagent in background, the local instance of it will be
         # created, API command will be run on it, and instance will be destroyed.
         #
-        cmd = '%s cli %s -t %s' % (self.fwagent_py, args, template_path)
+        cmd = 'sudo %s cli %s -t %s' % (self.agent_py, args, template_path)
         out = subprocess.check_output(cmd, shell=True).decode().strip()
 
         # Deserialize object printed by CLI onto STDOUT
@@ -211,7 +212,7 @@ class TestFwagent:
 
         # Ensure router configuration success.
         if expected_router_cfg:
-            router_configured = router_is_configured(expected_router_cfg, self.fwagent_py)
+            router_configured = router_is_configured(expected_router_cfg, self.agent_py)
             if not router_configured:
                 return (False, "router configuration does not match %s" % expected_router_cfg)
 
@@ -237,7 +238,7 @@ class TestFwagent:
         '''
         requests_str = json.dumps(requests).replace("\"", "\\\"")
 
-        cmd = f'{self.fwagent_py} cli --api inject_requests "json_requests={requests_str}"'
+        cmd = f'{self.agent_py} cli --api inject_requests "json_requests={requests_str}"'
         out = subprocess.check_output(cmd, shell=True).decode().strip()
 
         # deserialize reply: ".... return-value-start <reply> return-value-end" -> reply
@@ -261,7 +262,7 @@ class TestFwagent:
         return self.template[interface][parameter]
 
     def show(self, args):
-        cmd = '%s show %s' % (self.fwagent_py, args)
+        cmd = '%s show %s' % (self.agent_py, args)
         out = subprocess.check_output(cmd, shell=True).decode()
         return out.rstrip()
 
@@ -466,16 +467,16 @@ def file_exists(filename, check_size=True):
     return True
 
 def router_is_configured(expected_cfg_dump_filename,
-                         fwagent_py='python3 /usr/share/flexiwan/agent/fwagent.py',
+                         agent_py='python3 /usr/share/flexiwan/agent/fwagent.py',
                          print_error=True):
     # Dumps current agent configuration into temporary file and checks
     # if the dump file is equal to the provided expected dump file.
     actual_cfg_dump_filename = expected_cfg_dump_filename + ".actual.txt"
     replaced_expected_cfg_dump_filename = expected_cfg_dump_filename + ".replaced.txt"
 
-    dump_configuration = subprocess.check_output("sudo %s show --configuration router" % fwagent_py, shell=True).decode()
-    dump_multilink = subprocess.check_output("sudo %s show --configuration multilink-policy" % fwagent_py, shell=True).decode()
-    dump_system = subprocess.check_output("sudo %s show --configuration system" % fwagent_py, shell=True).decode()
+    dump_configuration = subprocess.check_output("sudo %s show --configuration router" % agent_py, shell=True).decode()
+    dump_multilink = subprocess.check_output("sudo %s show --configuration multilink-policy" % agent_py, shell=True).decode()
+    dump_system = subprocess.check_output("sudo %s show --configuration system" % agent_py, shell=True).decode()
 
     actual_json = json.loads(dump_configuration)
     if dump_multilink.strip():
@@ -504,14 +505,14 @@ def router_is_configured(expected_cfg_dump_filename,
     return ok
 
 def router_is_pending_configured(expected_cfg_dump_filename,
-                         fwagent_py='python3 /usr/share/flexiwan/agent/fwagent.py',
+                         agent_py='python3 /usr/share/flexiwan/agent/fwagent.py',
                          print_error=True):
     # Dumps current router pending configuration into temporary file and checks
     # if the dump file is equal to the provided expected dump file.
     actual_cfg_dump_filename = expected_cfg_dump_filename + ".actual.txt"
     replaced_expected_cfg_dump_filename = expected_cfg_dump_filename + ".replaced.txt"
 
-    dump_configuration = subprocess.check_output("sudo %s show --configuration router-pending" % fwagent_py, shell=True).decode().replace('\t', '').replace('\n', '').strip()
+    dump_configuration = subprocess.check_output("sudo %s show --configuration router-pending" % agent_py, shell=True).decode().replace('\t', '').replace('\n', '').strip()
     actual_json = json.loads(dump_configuration) if dump_configuration else {}
 
     expected_json = fwutils.replace_file_variables(template_path, expected_cfg_dump_filename)

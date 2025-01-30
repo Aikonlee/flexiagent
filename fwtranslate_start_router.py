@@ -238,7 +238,7 @@ def start_router(params=None):
         cmd['cmd'] = {}
         cmd['cmd']['func']    = "netplan_unload_assigned_ports"
         cmd['cmd']['module']  = "fwnetplan"
-        cmd['cmd']['descr']   = "Unload interfaces from fwrun netplan files"
+        cmd['cmd']['descr']   = f"Unload interfaces from {fwglobals.config.exec_file_suffix} netplan files"
         cmd['cmd']['params']  = { 'assigned_linux_interfaces' : linux_if_name_list }
         cmd_list.append(cmd)
         for linux_if in linux_if_name_list:

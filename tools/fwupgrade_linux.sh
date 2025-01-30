@@ -36,20 +36,20 @@ log() {
     echo `date +'%b %e %R:%S'`" $HOSTNAME $SCRIPT_NAME:" "$@" >> "$AGENT_LOG_FILE" 2>&1
 }
 
-update_fwjob() {
+update_jobs_db() {
     log "$1": "$2"
     fwagent configure jobs update --job_id $JOB_ID --request 'upgrade-linux-sw' --command "$1" --job_error "$2"
 }
 
 handle_upgrade_failure() {
     log "Software upgrade failed"
-    update_fwjob "$1" "$2"
+    update_jobs_db "$1" "$2"
     systemctl restart "$AGENT_SERVICE"
 }
 
 update_service_conf_file() {
     if [ ! -f "$AGENT_SERVICE_FILE" ]; then
-        update_fwjob "update service.unit file" "${AGENT_SERVICE_FILE} not found"
+        update_jobs_db "update service.unit file" "${AGENT_SERVICE_FILE} not found"
         return 1
     fi
 
@@ -75,7 +75,7 @@ clean_and_reboot() {
     update_service_conf_file restore
     ret=${PIPESTATUS[0]}
     if [ ${ret} != 0 ]; then
-        update_fwjob "upgrade linux" "update_service_conf_file failed: ${ret}"
+        update_jobs_db "upgrade linux" "update_service_conf_file failed: ${ret}"
     fi
     reboot
 }
@@ -195,7 +195,7 @@ linux_upgrade() {
     done
 }
 
-flexiedge_install() {
+edge_install() {
     log "Installing new flexiAgent"
     install_cmd="apt-get -o Dpkg::Options::="--force-confold" -y install --allow-downgrades $1"
     out=$(${install_cmd} 2>&1); ret=${PIPESTATUS[0]}
@@ -255,7 +255,7 @@ if [ ${PIPESTATUS[0]} != 0 ]; then
     clean_and_reboot
 fi
 
-flexiedge_install "${AGENT_SERVICE}"
+edge_install "${AGENT_SERVICE}"
 ret=${PIPESTATUS[0]}
 if [ ${ret} != 0 ]; then
     handle_upgrade_failure 'install new flexiEdge version' 'failed to install new version'

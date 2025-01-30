@@ -23,10 +23,48 @@
 import threading
 import time
 import traceback
+import cProfile
+import pstats
+from datetime import datetime
 
 import fwglobals
 import fwutils
 from fw_os_utils import CalledProcessSigTerm
+
+class FwProfiler:
+    def __init__(self, thread_name, ticks, log):
+        self.thread_name = thread_name
+        self.ticks = ticks
+        self.log            = log
+        profiling = fwglobals.g.cfg.debug.get('profiling', {})
+        self.profiling_enabled = profiling.get('enabled', False)
+        self.exec_timeout = profiling.get('exec_timeout', 0)
+        self.print_lines = profiling.get('print_lines', 0)
+        self.profile = cProfile.Profile()
+
+    def __enter__(self):
+        self.start_time = time.time()
+        if self.profiling_enabled:
+            self.profile.enable()
+        return self
+
+    def __exit__(self, exc_type, exc_value, traceback):
+        self.end_time = time.time()
+        if self.profiling_enabled:
+            self.profile.disable()
+            self.report()
+
+    def report(self):
+        exec_time = round(self.end_time - self.start_time, 2)
+        if exec_time > self.exec_timeout:
+            exec_str = f"PROFILE: {self.thread_name:<21}: ticks {self.ticks:4d} execution time: {exec_time:>6} sec"
+            self.log.debug(exec_str)
+            if self.profiling_enabled:
+                with open(fwglobals.g.PROFILE_LOG_FILE, 'a') as stream:
+                    datetime_str = datetime.today().strftime('%b %d %H:%M:%S')
+                    stream.write(f"{datetime_str}: {exec_str}\n")
+                    stats = pstats.Stats(self.profile, stream=stream)
+                    stats.strip_dirs().sort_stats('cumulative').print_stats(self.print_lines)  # Sort by cumulative time
 
 class FwRouterThreading:
     def __init__(self):
@@ -72,7 +110,8 @@ class FwThread(threading.Thread):
         while not fwglobals.g.router_threads.teardown and not self.stop_called:
             time.sleep(1)
             ticks += 1
-            self._call_user_func(ticks, args, kwargs)
+            with FwProfiler(self.name, ticks, self.log) as profiler:
+                self._call_user_func(ticks, args, kwargs)
 
     def run(self):
         """Overrides the threading.Thread.run() function to enable calling
@@ -140,7 +179,8 @@ class FwRouterThread(FwThread):
             rt.thread_names.append(self.getName())
             rt.request_cond_var.release()
 
-            self._call_user_func(ticks, args, kwargs)
+            with FwProfiler(self.name, ticks, self.log) as profiler:
+                self._call_user_func(ticks, args, kwargs)
 
             rt.request_cond_var.acquire()
             rt.thread_names.remove(self.getName())

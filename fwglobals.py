@@ -41,6 +41,8 @@ import fw_vpp_coredump_utils
 import fwlte
 import ipaddress
 
+from pathlib import Path
+
 from fwsqlitedict import FwSqliteDict
 
 from fwagent import FwAgent
@@ -71,6 +73,7 @@ from fwikev2 import FwIKEv2
 from fw_traffic_identification import FwTrafficIdentifications
 from fwnotifications import FwNotifications
 from fw_nat_manager import FwNatSessionsManager
+from build.config import config
 
 # sync flag indicated if module implement sync logic.
 # IMPORTANT! Please keep the list order. It indicates the sync priorities
@@ -179,6 +182,7 @@ request_handlers = {
     'remove-app-install':          {'name': '_call_applications_api', 'sign': True},
     'add-app-config':              {'name': '_call_applications_api', 'sign': True},
     'remove-app-config':           {'name': '_call_applications_api', 'sign': True},
+    'exec-app-action':             {'name': '_call_applications_api', 'processing': {'synchronous': True, 'exclusive': False}},
 
     # OS API
     'exec_timeout':                {'name': '_call_os_api', 'processing': {'synchronous': True, 'exclusive': False}},
@@ -341,15 +345,21 @@ class Fwglobals(FwObject):
         """
         FwObject.__init__(self, log=log)
 
+        self.config = config
+
+        # create directories if not exist/removed by a user
+        Path(self.config.folders.logs).mkdir(parents=True, exist_ok=True)
+        Path(self.config.folders.data).mkdir(parents=True, exist_ok=True)
+
         # Set default configuration
         self.RETRY_INTERVAL_MIN  = 5 # seconds - is used for both registration and main connection
         self.RETRY_INTERVAL_MAX  = 15
         self.RETRY_INTERVAL_LONG_MIN = 50
         self.RETRY_INTERVAL_LONG_MAX = 70
-        self.DATA_PATH           = '/etc/flexiwan/agent/'
-        self.FWAGENT_CONF_FILE   = self.DATA_PATH + 'fwagent_conf.yaml'  # Optional, if not present, defaults are taken
+        self.DATA_PATH           = self.config.folders.data + '/'
+        self.FWAGENT_CONF_FILE   = self.DATA_PATH + self.config.filenames.agent_conf  # Optional, if not present, defaults are taken
         self.DEBUG_CONF_FILE     = self.DATA_PATH + 'debug_conf.yaml'
-        self.DEVICE_TOKEN_FILE   = self.DATA_PATH + 'fwagent_info.txt'
+        self.DEVICE_TOKEN_FILE   = self.DATA_PATH + self.config.filenames.device_token
         self.VERSIONS_FILE       = self.DATA_PATH + '.versions.yaml'
         self.ROUTER_CFG_FILE     = self.DATA_PATH + '.requests.sqlite'
         self.ROUTER_PENDING_CFG_FILE = self.DATA_PATH + '.requests.pending.sqlite'
@@ -359,12 +369,13 @@ class Fwglobals(FwObject):
         self.ROUTER_STATE_FILE   = self.DATA_PATH + '.router.state'
         self.CONN_FAILURE_FILE   = self.DATA_PATH + '.upgrade_failed'
         self.IKEV2_FOLDER        = self.DATA_PATH + 'ikev2/'
-        self.ROUTER_LOG_FILE     = '/var/log/flexiwan/agent.log'
-        self.HUGE_LINE_LOG_FILE  = '/var/log/flexiwan/agent.huge_lines.log'
-        self.APPLICATION_IDS_LOG_FILE = '/var/log/flexiwan/application_ids.log'
-        self.FIREWALL_LOG_FILE = '/var/log/flexiwan/firewall.log'
-        self.AGENT_UI_LOG_FILE   = '/var/log/flexiwan/agentui.log'
-        self.SYSTEM_CHECKER_LOG_FILE = '/var/log/flexiwan/system_checker.log'
+        self.ROUTER_LOG_FILE          = self.config.folders.logs + '/agent.log'
+        self.HUGE_LINE_LOG_FILE       = self.config.folders.logs + '/agent.huge_lines.log'
+        self.APPLICATION_IDS_LOG_FILE = self.config.folders.logs + '/application_ids.log'
+        self.FIREWALL_LOG_FILE        = self.config.folders.logs + '/firewall.log'
+        self.AGENT_UI_LOG_FILE        = self.config.folders.logs + '/agentui.log'
+        self.SYSTEM_CHECKER_LOG_FILE  = self.config.folders.logs + '/system_checker.log'
+        self.PROFILE_LOG_FILE         = self.config.folders.logs + '/profile.log'
         self.REPO_SOURCE_DIR     = '/etc/apt/sources.list.d/'
         self.HOSTAPD_LOG_FILE     = '/var/log/hostapd.log'
         self.HOSTAPD_LOG_FILE_BACKUP = '/var/log/hostapd.log.backup'
@@ -384,18 +395,18 @@ class Fwglobals(FwObject):
         self.FRR_STATICD_FILE   = '/etc/frr/staticd.conf'
         self.FRR_VTYSH_FILE      = '/etc/frr/vtysh.conf'
         self.FRR_VTYSH_FILE_TMP  = '/tmp/frr.tmp'
-        self.FRR_OSPF_ACL       = 'fw-redist-ospf-acl'
-        self.FRR_OSPF_ROUTE_MAP = 'fw-redist-ospf-rm'
-        self.FRR_BGP_ACL       = 'fw-redist-bgp-acl'
-        self.FRR_BGP_ROUTE_MAP = 'fw-redist-bgp-rm'
-        self.FRR_LAN_NAT_ROUTE_ACL = "fw-redist-lan-nat-acl"
-        self.FRR_LAN_NAT_ROUTE_MAP = "fw-redist-lan-nat-rm"
+        self.FRR_OSPF_ACL       = f'{self.config.frr.config_prefix}-redist-ospf-acl'
+        self.FRR_OSPF_ROUTE_MAP = f'{self.config.frr.config_prefix}-redist-ospf-rm'
+        self.FRR_BGP_ACL       = f'{self.config.frr.config_prefix}-redist-bgp-acl'
+        self.FRR_BGP_ROUTE_MAP = f'{self.config.frr.config_prefix}-redist-bgp-rm'
+        self.FRR_LAN_NAT_ROUTE_ACL = f"{self.config.frr.config_prefix}-redist-lan-nat-acl"
+        self.FRR_LAN_NAT_ROUTE_MAP = f"{self.config.frr.config_prefix}-redist-lan-nat-rm"
         self.KEA_DHCP_CONFIG_FILE = '/etc/kea/kea-dhcp4.conf'
-        self.KEA_DHCP_CONFIG_FILE_BACKUP = '/etc/kea/kea-dhcp4.conf.fworig'
+        self.KEA_DHCP_CONFIG_FILE_BACKUP = f'/etc/kea/kea-dhcp4.conf.{self.config.dhcp_server.backup_extension}'
         self.KEA_DHCP_CONFIG_FILE_TMP = '/tmp/kea-dhcp4.tmp'
         self.KEA_DHCP_LEASE_DB_FILE = '/var/lib/kea/dhcp4.leases'
         self.PPPOE_CONFIG_PATH   = '/etc/ppp/'
-        self.PPPOE_CONFIG_PROVIDER_FILE   = 'flexiwan-dsl-provider'
+        self.PPPOE_CONFIG_PROVIDER_FILE   = self.config.pppoe.provider_filename
         self.FRR_DB_FILE         = self.DATA_PATH + '.frr.sqlite'
         self.PPPOE_DB_FILE       = self.DATA_PATH + '.pppoe.sqlite'
         self.POLICY_REC_DB_FILE  = self.DATA_PATH + '.policy.sqlite'
@@ -407,10 +418,10 @@ class Fwglobals(FwObject):
         self.QOS_DB_FILE         = self.DATA_PATH + '.qos.sqlite'
         self.HOSTAPD_CONFIG_DIRECTORY = '/etc/hostapd/'
         self.NETPLAN_FILES       = {}
-        self.NETPLAN_FILE        = '/etc/netplan/99-flexiwan.fwrun.yaml'
-        self.NETPLAN_RECOVERY_FILE_STANDBY= '/etc/netplan/flexiwan.yaml.recovery'
-        self.NETPLAN_RECOVERY_FILE_ACTIVE = '/etc/netplan/flexiwan.recovery.yaml'
-        self.NETPLAN_RECOVERY_FILE_SILENCED = '/etc/netplan/flexiwan.recovery.silenced'
+        self.NETPLAN_FILE        = f'/etc/netplan/99-{self.config.netplan.filename_prefix}.{self.config.exec_file_suffix}.yaml'
+        self.NETPLAN_RECOVERY_FILE_STANDBY= f'/etc/netplan/{self.config.netplan.filename_prefix}.yaml.recovery'
+        self.NETPLAN_RECOVERY_FILE_ACTIVE = f'/etc/netplan/{self.config.netplan.filename_prefix}.recovery.yaml'
+        self.NETPLAN_RECOVERY_FILE_SILENCED = f'/etc/netplan/{self.config.netplan.filename_prefix}.recovery.silenced'
         self.NETPLAN_RECOVERY_BAD_FILE_EXT= '.disabled_by_recovery'
         self.WS_STATUS_NOT_APPROVED       = 403
         self.WS_TIMEOUT                   = 180 # seconds, if no requests were received in X seconds - reconnect
@@ -430,7 +441,7 @@ class Fwglobals(FwObject):
         self.LOOPBACK_ID_SWITCHES          = [16300, 16381] # Loopback id in vpp is up to 16384, so we use this range for switch feature
         self.LOOPBACK_ID_LOGICAL_INTERFACE = [16290, 16299] # Loopback ids for Edge virtual/logical interfaces
         self.LOOPBACK_ID_TUNNELS           = [1, 16289]  # Loopback id in vpp is up to 16289, so we use this range for tunnels
-        self.DUMP_FOLDER                   = '/var/log/flexiwan/fwdump'
+        self.DUMP_FOLDER                   = f'{self.config.folders.logs}/{self.config.commands.dump.cmd}'
         self.DEFAULT_DNS_SERVERS           = ['8.8.8.8', '8.8.4.4']
         self.router_threads                = FwRouterThreading() # Primitives used for synchronization of router configuration and monitoring threads
         self.handle_request_lock           = FwRlock()
@@ -452,7 +463,7 @@ class Fwglobals(FwObject):
 
         self.FWAGENT_DAEMON_HOST = self.cfg.DAEMON_SOCKET_NAME.split(":")[0]
         self.FWAGENT_DAEMON_PORT = int(self.cfg.DAEMON_SOCKET_NAME.split(":")[1])
-        self.FWAGENT_DAEMON_NAME = 'fwagent.daemon'
+        self.FWAGENT_DAEMON_NAME = f'{self.config.commands.agent.cmd}.daemon'
         self.FWAGENT_DAEMON_URI  = 'PYRO:%s@%s:%d' % (self.FWAGENT_DAEMON_NAME, self.FWAGENT_DAEMON_HOST, self.FWAGENT_DAEMON_PORT)
 
         self.db = FwSqliteDict(self.DATA_DB_FILE)  # IMPORTANT! set the db variable regardless of agent initialization
@@ -528,10 +539,15 @@ class Fwglobals(FwObject):
                         'ignored': [],
                     }
                 },
-                'interfaces': {
+                'network': {
                     'debugger_interface': {
                         'ethernets': {}
                     }
+                },
+                'profiling': {
+                    'enabled': False,
+                    'exec_timeout': 30,
+                    'print_lines': 10
                 }
             }
 
@@ -550,7 +566,7 @@ class Fwglobals(FwObject):
         """Create the fwagent and the rest of supporting objects (that are globals for historical reasons).
         """
         if self.fwagent:
-            self.log.warning('Fwglobals.initialize_agent: agent exists')
+            self.log.warning('create_agent(): agent exists')
             return self.fwagent
 
         # Create loggers
@@ -657,8 +673,8 @@ class Fwglobals(FwObject):
         self.router_cfg.initialize()
         self.pppoe.initialize()
         self.fqdn_resolver.initialize()
-        self.stun_wrapper.initialize()
         self.modems.initialize(restore_lte_configuration=True)
+        self.stun_wrapper.initialize()
 
         self.router_api.initialize()
 

@@ -287,8 +287,23 @@ def get_interface_gateway(if_name, if_dev_id=None):
 
     :returns: Gateway ip address.
     """
+    if not if_dev_id:
+        if_dev_id = get_interface_dev_id(if_name)
+
     if if_dev_id:
-        if_name = dev_id_to_tap(if_dev_id)
+        interface = get_linux_interfaces(if_dev_id=if_dev_id)
+        if interface:
+            return interface.get('gateway'), interface.get('metric')
+
+    return '', ''
+
+def _get_interface_gateway(if_name):
+    """Get gateway.
+
+    :param if_name:  name of the interface, gateway for which is returned
+
+    :returns: Gateway ip address.
+    """
 
     if fwpppoe.is_pppoe_interface(if_name=if_name):
         pppoe_iface = fwglobals.g.pppoe.get_interface(if_name=if_name)
@@ -340,45 +355,26 @@ def is_interface_assigned_to_vpp(dev_id):
 
     return is_assigned
 
-def get_all_interfaces():
-    """ Get all interfaces from linux. For dev id with address family of AF_INET,
+def get_wan_interfaces():
+    """ Get wan interfaces from linux. For dev id with address family of AF_INET,
         also store gateway, if exists.
         : return : Dictionary of dev_id->IP,GW
     """
     dev_id_ip_gw, wan_ips = {}, []
 
-    interfaces = psutil.net_if_addrs()
-    for nic_name, addrs in list(interfaces.items()):
-        dev_id = get_interface_dev_id(nic_name)
-        if not dev_id:
+    wan_list = fwglobals.g.router_cfg.get_interfaces(type='wan')
+
+    for wan in wan_list:
+        dev_id = wan.get('dev_id')
+        interface = get_linux_interfaces(if_dev_id=dev_id)
+
+        if not interface:
+            fwglobals.log.debug(f"DBG: Interface {dev_id} is not present in Linux")
             continue
 
-        if fwlte.is_lte_interface(nic_name):
-            tap_name = dev_id_to_tap(dev_id, check_vpp_state=True)
-            if tap_name:
-                nic_name = tap_name
-                addrs = interfaces.get(nic_name)
-
-        if fwpppoe.is_pppoe_interface(if_name=nic_name):
-            ppp_if_name = fwpppoe.pppoe_get_ppp_if_name(nic_name)
-            if not ppp_if_name:
-                continue
-            addrs = interfaces.get(ppp_if_name)
-
         dev_id_ip_gw[dev_id] = {}
-        dev_id_ip_gw[dev_id]['addr'] = ''
-        dev_id_ip_gw[dev_id]['gw']   = ''
-
-        if not addrs:
-            addrs = []
-
-        for addr in addrs:
-            if addr.family == socket.AF_INET:
-                ip = addr.address.split('%')[0]
-                dev_id_ip_gw[dev_id]['addr'] = ip
-                gateway, _ = get_interface_gateway(nic_name)
-                dev_id_ip_gw[dev_id]['gw'] = gateway if gateway else ''
-                break
+        dev_id_ip_gw[dev_id]['addr'] = interface.get('IPv4')
+        dev_id_ip_gw[dev_id]['gw']   = interface.get('gateway')
 
         if dev_id_ip_gw[dev_id]['addr'] and dev_id_ip_gw[dev_id]['gw']:
             wan_ips.append(dev_id_ip_gw[dev_id]['addr'])
@@ -604,7 +600,7 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
 
         linux_inf = psutil.net_if_addrs()
         linux_dns = get_linux_dns()
-        vpp_does_run = fw_os_utils.vpp_does_run()
+        vpp_does_run = fw_os_utils.vpp_does_run() and fwglobals.g.router_api.state_is_started()
         vpp_if_name_by_tap = vpp_get_tap_inject_mapping() if vpp_does_run else {}
 
         for (if_name, addrs) in list(linux_inf.items()):
@@ -685,7 +681,7 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
                     interface['tap_name'] = tap_name
 
 
-            interface['gateway'], interface['metric'] = get_interface_gateway(if_name)
+            interface['gateway'], interface['metric'] = _get_interface_gateway(if_name)
 
             dns_servers = linux_dns.get(if_name, {}).get('Current DNS Server')
             interface['dns_servers'] = [dns_servers] if dns_servers is not None else []
@@ -832,6 +828,11 @@ def get_interface_dev_id(if_name, vpp_if_name=None):
         dev_id = interface.get('dev_id')
         if dev_id != None:
             return dev_id
+
+        # for performance reasons we need to do this check ASAP to skip tunnel loopbacks
+        if vpp_if_name and re.match(r'^loop', vpp_if_name): # loopback interfaces have no dev id (bus id)
+            interface.update({'dev_id': ''})
+            return ''
 
         # First try to get dev id if interface is under linux control
         dev_id = build_interface_dev_id(if_name)
@@ -1111,13 +1112,22 @@ def _build_dev_id_to_vpp_if_name_maps(dev_id, vpp_if_name):
         # 'grep -v {linux_tap}' is used to filter out "tap_wp0s21u1i12",
         # 'grep {linux_dev_name}' is used to find full name (wwp0s21u1i12) based on truncated name (wp0s21u1i12).
         #
-        cmd =  f"ls -l /sys/class/net | grep -v {linux_tap} | grep {linux_dev_name}"
-        linux_dev_name = subprocess.check_output(cmd, shell=True).decode().strip().split('/')[-1]
+        try:
+            cmd =  f"ls -l /sys/class/net | grep -v {linux_tap} | grep {linux_dev_name}"
+            linux_dev_name = subprocess.check_output(cmd, shell=True).decode().strip().split('/')[-1]
 
-        bus = build_interface_dev_id(linux_dev_name)            # fetch bus address of wwan0
-        if bus:
-            fwglobals.g.cache.dev_id_to_vpp_if_name[bus] = vpp_tap
-            fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_tap] = bus
+            bus = build_interface_dev_id(linux_dev_name)            # fetch bus address of wwan0
+            if bus:
+                fwglobals.g.cache.dev_id_to_vpp_if_name[bus] = vpp_tap
+                fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_tap] = bus
+        except:
+            # Some tap interfaces created in tap-inject for example tap_wwan0
+            # for them we want to find the corresponding Linux interface wwan0
+            # For direct tap created interfaces in vpp, we don't have dev id
+            # In this case the above /sys/class/net command doesn't found the interface
+            # So for defined tap, not coming from tap-inject we use dev_id as the tap name
+            fwglobals.g.cache.dev_id_to_vpp_if_name[linux_tap] = vpp_tap
+            fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_tap] = linux_tap
 
     lte_if_names_by_dev_id = None
     shif = _vppctl_read('show hardware-interfaces')
@@ -1540,6 +1550,18 @@ def vpp_get_tap_info(vpp_if_name=None, vpp_sw_if_index=None, tap_if_name=None):
     for tap, vpp_if_name in taps.items():
         return (vpp_if_name, tap)
 
+def vpp_get_tap_inject_mapping_to_kernel_names():
+    tap_to_kernel_names     = {}
+    tap_to_vpp_if_names     = vpp_get_tap_inject_mapping()
+    vpp_if_name_to_dev_ids  = fwglobals.g.cache.vpp_if_name_to_dev_id
+    dev_id_to_kernel_names  = fwglobals.g.db['dev_id_to_kernel_name']
+
+    for tap_name, vpp_if_name in tap_to_vpp_if_names.items():
+        dev_id      = vpp_if_name_to_dev_ids.get(vpp_if_name, "UNKNOWN")
+        kernel_name = dev_id_to_kernel_names.get(dev_id)
+        if kernel_name:
+            tap_to_kernel_names.update({tap_name: kernel_name})
+    return tap_to_kernel_names
 
 def vpp_get_tap_mapping():
     """Get tap mapping
@@ -1890,7 +1912,7 @@ def reset_router_cfg():
 
     fwnetplan.restore_linux_netplan_files_created_by_vpp()
     # restore also the interfaces modified by edgeUI
-    fwnetplan.restore_linux_netplan_files_created_by_flexiEdgeUI()
+    fwnetplan.restore_linux_netplan_files_created_by_edge_ui()
     with FwIKEv2() as ike:
         ike.clean()
     with FwApplicationsCfg() as applications_cfg:
@@ -2638,6 +2660,8 @@ def vpp_multilink_update_policy_rule(add, links, policy_id, fallback, order,
             'load-balancing': 'random',
             'link-quality': 'quality'
         }.get(link.get('order', 'None'), '')
+        if order == 'quality':
+            fwglobals.g.policies.set_quality_rule(add)
         labels = link['pathlabels']
         ids_list = fwglobals.g.router_api.multilink.get_label_ids_by_names(labels)
         ids = ','.join(map(str, ids_list))
@@ -3392,7 +3416,7 @@ def frr_setup_config():
     ]
 
     # Setup route redistribution, so the static routes configured by 'add-route'
-    # requests will be propagated over tunnels to other flexiEdges.
+    # requests will be propagated over tunnels to other devices.
     #
     # When we add a static route, OSPF sees it as a kernel route, not a static one.
     # That is why we are forced to set in OSPF/BGP - redistribution of *kernel* routes.
@@ -3759,7 +3783,7 @@ def fwdump(filename=None, path=None, clean_log=False, normal_dump=True, full_dum
 
     :returns: generated dump file name
     '''
-    def _fwdump(filename=None, path=None, full_dump=False):
+    def _dump(filename=None, path=None, full_dump=False):
         try:
             cmd = 'fwdump --full' if full_dump else 'fwdump'
             if filename:
@@ -3782,7 +3806,7 @@ def fwdump(filename=None, path=None, clean_log=False, normal_dump=True, full_dum
                 else:
                     m = re.match(r'([^_]+_[^_]+_).*', file_name)
                     if not m:
-                        fwglobals.g.log(f"_fwdump: not supported type of dump: {file_name}")
+                        fwglobals.g.log(f"_dump: not supported type of dump: {file_name}")
                         continue
                     prefix = m.group(1)
                     files = dump_files.get(prefix, [])
@@ -3815,9 +3839,9 @@ def fwdump(filename=None, path=None, clean_log=False, normal_dump=True, full_dum
 
     dump_filename = None
     if (normal_dump):
-        dump_filename = _fwdump(filename=filename, path=path, full_dump=False)
+        dump_filename = _dump(filename=filename, path=path, full_dump=False)
     if (full_dump):
-        dump_filename = _fwdump(filename=filename, path=path, full_dump=True)
+        dump_filename = _dump(filename=filename, path=path, full_dump=True)
     if clean_log:
         os.system("echo '' > %s" % fwglobals.g.ROUTER_LOG_FILE)
         os.system("echo '' > %s" % fwglobals.g.APPLICATION_IDS_LOG_FILE)
@@ -3908,7 +3932,7 @@ def get_file(file_path, offset=0, size=1024*1024):
 
 
 def get_template_data_by_hw(template_fname):
-    system_info = subprocess.check_output('lshw -c system', shell=True).decode().strip()
+    system_info = subprocess.check_output('sudo lshw -c system', shell=True).decode().strip()
     match = re.findall('(?<=vendor: ).*?\\n|(?<=product: ).*?\\n', system_info)
     if len(match) > 0:
         product = match[0].strip()
@@ -4225,7 +4249,7 @@ def dict_deep_update(dst, src):
         if isinstance(value, dict):
             if not key in dst:
                 dst[key] = copy.deepcopy(value)
-                return
+                continue
             dict_deep_update(dst[key], value)
         else:
             dst[key] = value
@@ -4382,40 +4406,78 @@ def build_tunnel_bgp_neighbor(tunnel):
         'remoteAsn': bgp_remote_asn
     }
 
-def create_tun_in_vpp(addr, host_if_name, recreate_if_exists=False, no_vppsb=False):
+def create_tun_tap_in_vpp(addr, host_if_name, recreate_if_exists=False, no_vppsb=False, is_tap=False):
     # ensure that tun is not exists in case of down-script failed
-    tun_exists = os.popen(f'sudo vppctl show tun | grep -B 1 "{host_if_name}"').read().strip()
-    if tun_exists:
+    int_type = "tap" if is_tap else "tun"
+    tun_tap_exists = os.popen(f'sudo vppctl show {int_type} | grep -B 1 "{host_if_name}"').read().strip()
+    if tun_tap_exists:
         if not recreate_if_exists:
-            raise Exception(f'The tun "{host_if_name}" already exists in VPP. tun_exists={str(tun_exists)}')
+            raise Exception(f'The {int_type} "{host_if_name}" already exists in VPP. tun_tap_exists={str(tun_tap_exists)}')
 
         # root@flexiwan-zn1:/home/shneorp# sudo vppctl show tun | grep -B 1 "vpp_remotevpn"
         # Interface: tun0 (ifindex 7)
         #   name "vpp_remotevpn"
-        tun_name = tun_exists.splitlines()[0].split(' ')[1]
-        os.system(f'sudo vppctl delete tap {tun_name}')
+        tun_tap_name = tun_tap_exists.splitlines()[0].split(' ')[1]
+        os.system(f'sudo vppctl delete tap {tun_tap_name}')
 
     # configure the vpp interface
-    cmd = f'create tap host-if-name {host_if_name} tun'
+    cmd = f'create tap host-if-name {host_if_name}'
+    if not is_tap:
+        cmd += ' tun'
     if no_vppsb:
         cmd += ' no-vppsb'
-    tun_vpp_if_name = vpp_cli_execute_one(cmd)
-    if not tun_vpp_if_name:
-        raise Exception('Cannot create tun device in vpp')
+    tun_tap_vpp_if_name = vpp_cli_execute_one(cmd)
+    # Last non space chars, sometimes we get VPP logo before the response
+    last_chars = re.search('\S+$', tun_tap_vpp_if_name)
+    if last_chars: tun_tap_vpp_if_name = last_chars.group(0)
+    if not tun_tap_vpp_if_name:
+        raise Exception('Cannot create tun/tap device in vpp')
 
-    fwglobals.log.info(f'create_tun_in_vpp(): TUN created in vpp. vpp_if_name={tun_vpp_if_name}')
+    fwglobals.log.info(f'create_tun_tap_in_vpp(): {int_type} created in vpp. vpp_if_name={tun_tap_vpp_if_name}')
 
-    vpp_cmds = [
-        f'set interface ip address {tun_vpp_if_name} {addr}',
-        f'set interface state {tun_vpp_if_name} up'
-    ]
+    vpp_cmds = []
+    if addr != 'NONE':
+        vpp_cmds.append(f'set interface ip address {tun_tap_vpp_if_name} {addr}')
+    vpp_cmds.append(f'set interface state {tun_tap_vpp_if_name} up')
 
     vpp_cli_execute(vpp_cmds)
 
-    return tun_vpp_if_name
+    return tun_tap_vpp_if_name
 
 def delete_tun_tap_from_vpp(vpp_if_name, ignore_errors):
     vpp_cli_execute([f'delete tap {vpp_if_name}'], raise_exception_on_error=(not ignore_errors))
+
+def create_span_in_vpp(src_dev_id, dest_vpp_if_name, recreate_if_exists=False):
+    # Convert src_dev_id to vpp interface name
+    src_vpp_if_name = dev_id_to_vpp_if_name(src_dev_id)
+    if not src_vpp_if_name:
+        raise Exception(f'Unable to find interface for dev_id "{src_dev_id}"')
+    # ensure that span does not exists in case of down-script failed
+    span_exists = os.popen(f'sudo vppctl show interface span | grep -E "^{src_vpp_if_name}"').read().strip()
+    if span_exists:
+        if not recreate_if_exists:
+            raise Exception(f'Span from "{src_dev_id} {src_vpp_if_name}" already exists in VPP. span_exists={str(span_exists)}')
+        cmd = f'set int span {src_vpp_if_name} disable'
+        vpp_cli_execute_one(cmd)
+
+    # configure the span
+    cmd = f'set int span {src_vpp_if_name} destination {dest_vpp_if_name}'
+    out = vpp_cli_execute_one(cmd)
+    if out: # assume error
+        raise Exception('Cannot create span device in vpp: src={src_vpp_if_name} dest={dest_vpp_if_name} output={out}')
+
+    fwglobals.log.info(f'create_span_in_vpp(): src={src_vpp_if_name} dest={dest_vpp_if_name} created in vpp.')
+    return True
+
+def delete_span_from_vpp(src_dev_id, ignore_errors):
+    # Convert src_dev_id to vpp interface name
+    src_vpp_if_name = dev_id_to_vpp_if_name(src_dev_id)
+    if not src_vpp_if_name:
+        raise Exception(f'Unable to find interface for dev_id "{src_dev_id}"')
+    cmd = f'set int span {src_vpp_if_name} disable'
+    out = vpp_cli_execute([cmd], raise_exception_on_error=(not ignore_errors))
+    fwglobals.log.info(f'delete_span_from_vpp(): src={src_vpp_if_name} deleted from vpp.')
+    return True
 
 def vpp_add_remove_nat_identity_mapping_from_wan_interfaces(is_add, port, protocol):
     """

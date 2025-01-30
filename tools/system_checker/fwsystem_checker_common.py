@@ -91,7 +91,7 @@ class Checker:
         self.modems = fwglobals.g.modems if fwglobals.g.modems else FwModemManager(scan=True)
 
         self.CFG_VPP_CONF_FILE      = fwglobals.g.VPP_CONFIG_FILE
-        self.CFG_FWAGENT_CONF_FILE  = fwglobals.g.FWAGENT_CONF_FILE
+        self.CFG_AGENT_CONF_FILE  = fwglobals.g.FWAGENT_CONF_FILE
         self.debug                  = debug   # Don't use fwglobals.g.cfg.jmDEBUG to prevent temporary checker files even DEBUG is enabled globally
         self.nameservers            = None
         self.detected_nics          = None
@@ -298,7 +298,7 @@ class Checker:
 
         # Firstly check if user (or fwsystem_checker) configured UUID explicitly.
         #
-        with open(self.CFG_FWAGENT_CONF_FILE, 'r') as f:
+        with open(self.CFG_AGENT_CONF_FILE, 'r') as f:
             conf = yaml.load(f, Loader=yaml.SafeLoader)
             if conf.get('agent') and conf['agent'].get('uuid'):
                 return True
@@ -331,12 +331,12 @@ class Checker:
                 choice = input(prompt + "use %s ? [Y/n]: " % new_uuid)
                 if choice != 'y' and choice != 'Y' and choice != '':
                     return False
-            f = open(self.CFG_FWAGENT_CONF_FILE, 'r')
+            f = open(self.CFG_AGENT_CONF_FILE, 'r')
             ruamel_yaml = ruamel.yaml.YAML()
             conf = ruamel_yaml.load(f)
             conf['agent']['uuid'] = new_uuid
             f.close()
-            f = open(self.CFG_FWAGENT_CONF_FILE, 'w')
+            f = open(self.CFG_AGENT_CONF_FILE, 'w')
             ruamel_yaml.dump(conf, f)
             f.close()
             return True

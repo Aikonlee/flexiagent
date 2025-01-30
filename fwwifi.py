@@ -160,7 +160,7 @@ def configure_hostapd(dev_id, configuration):
                 data['wpa_pairwise']   = 'TKIP CCMP'
                 data['rsn_pairwise']   = 'CCMP'
 
-            with open(fwglobals.g.HOSTAPD_CONFIG_DIRECTORY + 'hostapd_%s_fwrun.conf' % band, 'w+') as f:
+            with open(fwglobals.g.HOSTAPD_CONFIG_DIRECTORY + f'hostapd_{band}_{fwglobals.config.exec_file_suffix}.conf', 'w+') as f:
                 txt = ''
                 for key in data:
                     txt += '%s=%s\n' % (key, data[key])
@@ -238,8 +238,8 @@ def start_hostapd(remove_files_on_error=True, ensure_hostapd_enabled=False):
         if fw_os_utils.pid_of('hostapd'):
             return (True, None)
 
-        files = glob.glob("%s*fwrun.conf" % fwglobals.g.HOSTAPD_CONFIG_DIRECTORY)
-        fwglobals.log.debug("get_hostapd_filenames: %s" % files)
+        files = glob.glob(f"{fwglobals.g.HOSTAPD_CONFIG_DIRECTORY}*{fwglobals.config.exec_file_suffix}.conf")
+        fwglobals.log.debug(f"get_hostapd_filenames: {files}")
 
         if not files:
             raise Exception('Error in activating your access point. No configuration files was found')
@@ -285,7 +285,7 @@ def stop_hostapd(remove_files_on_error=True):
             os.system('killall hostapd')
 
         if remove_files_on_error:
-            files = glob.glob("%s*fwrun.conf" % fwglobals.g.HOSTAPD_CONFIG_DIRECTORY)
+            files = glob.glob(f"{fwglobals.g.HOSTAPD_CONFIG_DIRECTORY}*{fwglobals.config.exec_file_suffix}.conf")
             for filePath in files:
                 try:
                     os.remove(filePath)
@@ -364,8 +364,8 @@ def collect_wifi_info(dev_id):
     return response
 
 def is_wifi_interface_by_dev_id(dev_id):
-    linux_if = fwutils.dev_id_to_linux_if(dev_id)
-    return is_wifi_interface(linux_if)
+    interface = fwutils.get_linux_interfaces(if_dev_id=dev_id)
+    return interface.get('deviceType') == 'wifi' if interface else False
 
 def is_wifi_interface(if_name):
     """Check if interface is WIFI.
@@ -386,12 +386,10 @@ def is_wifi_interface(if_name):
 
 def get_wifi_interfaces_dev_ids():
     out = {}
-    interfaces = psutil.net_if_addrs()
-    for nic_name, _ in list(interfaces.items()):
-        if is_wifi_interface(nic_name):
-            dev_id = fwutils.get_interface_dev_id(nic_name)
-            if dev_id:
-                out[dev_id] = nic_name
+    linux_interfaces = fwutils.get_linux_interfaces()
+    for dev_id in linux_interfaces:
+        if linux_interfaces[dev_id].get('deviceType') == 'wifi':
+            out[dev_id] = linux_interfaces[dev_id]['name']
     return out
 
 def get_stats():
