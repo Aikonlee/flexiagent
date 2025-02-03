@@ -1980,6 +1980,8 @@ def reset_router_api_db(enforce=False):
         router_api_db['tunnel_bridges'] = {
             'vacant_ids': list(range(min_id, max_id, 2))
         }
+    if not 'sw_if_index_to_tunnel_num' in fwglobals.g.db['router_api'] or enforce:
+        router_api_db['sw_if_index_to_tunnel_num'] = {}
     if not 'sw_if_index_to_vpp_if_name' in router_api_db or enforce:
         router_api_db['sw_if_index_to_vpp_if_name'] = {}
     if not 'vpp_if_name_to_sw_if_index' in router_api_db or enforce:
@@ -2588,7 +2590,7 @@ def remove_linux_bridges():
         return True
 
 def vpp_multilink_update_policy_rule(add, links, policy_id, fallback, order,
-                                     acl_index=None, priority=None, override_default_route=False,
+                                     rule_id, acl_index=None, priority=None, override_default_route=False,
                                      attach_to_wan=False):
     """Updates VPP with flexiwan policy rules.
     In general, policy rules instruct VPP to route packets to specific interface,
@@ -2678,6 +2680,12 @@ def vpp_multilink_update_policy_rule(add, links, policy_id, fallback, order,
         for vpp_if_name in vpp_if_names:
             vppctl_cmd = 'fwabf attach ip4 add policy %d priority %d %s' % (int(policy_id), priority, vpp_if_name)
             vpp_cli_execute([vppctl_cmd])
+
+    if acl_index and rule_id:
+        if add:
+            fwglobals.g.router_api.multilink.set_acl_to_rule_id(acl_index, rule_id)
+        else:
+            fwglobals.g.router_api.multilink.unset_acl_to_rule_id(acl_index)
 
     return (True, None)
 

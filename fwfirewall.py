@@ -196,6 +196,9 @@ class FwFirewall(FwObject):
         """
         self.db.put('vxlan_nat_processed', add)
 
+def get_ids_to_acl_mapping():
+    with FwFirewall() as firewall:
+        return firewall.db.get('keys_to_acls', {})
 
 def clean_db(reset_vxlan_nat_processed):
     """

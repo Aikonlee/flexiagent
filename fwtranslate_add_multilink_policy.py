@@ -189,6 +189,7 @@ def add_multilink_policy(params):
 
         # Now build translation that creates Policy object in VPP.
         #
+        rule_id   = rule['id']
         priority  = rule['priority']
         fallback  = rule['action'].get('fallback', 'by-destination')
         order     = rule['action'].get('order', 'priority')
@@ -206,7 +207,7 @@ def add_multilink_policy(params):
                         'add': True, 'links': links, 'policy_id': policy_id,
                         'fallback': fallback, 'order': order, 'priority': priority,
                         'override_default_route': override_default_route,
-                        'attach_to_wan': attach_to_wan,
+                        'attach_to_wan': attach_to_wan, 'rule_id': rule_id,
                         'substs' : [{'add_param': 'acl_index', 'val_by_key': cache_key}]
         }
         cmd['revert'] = {}
@@ -217,7 +218,7 @@ def add_multilink_policy(params):
                         'add': False, 'links': links, 'policy_id': policy_id,
                         'fallback': fallback, 'order': order, 'priority': priority,
                         'override_default_route': override_default_route,
-                        'attach_to_wan': attach_to_wan,
+                        'attach_to_wan': attach_to_wan, 'rule_id': rule_id,
                         'substs' : [{'add_param': 'acl_index', 'val_by_key': cache_key}]
         }
         cmd_list.append(cmd)
