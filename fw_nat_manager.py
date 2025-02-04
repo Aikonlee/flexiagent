@@ -58,7 +58,7 @@ class FwNatSessionsManager:
 
     def _load_data(self):
         """Load NAT sessions data from file and prepare indexes"""
-        # In real implementation, this would use vppctl show nat44 sessions
+        # TODO: In real implementation, this would use API (vppctl show nat44 sessions)
         with open('/tmp/nat_sessions.json', 'r') as file:
             data = json.load(file)
 
@@ -107,7 +107,7 @@ class FwNatSessionsManager:
         except ValueError:
             return value
 
-    def get_sessions(self, pagination=None, depth=None, **kwargs):
+    def get_sessions(self, pagination=None, depth=None, filters=None, reset=None):
         """
         Get NAT sessions filtered by the provided criteria
 
@@ -133,11 +133,15 @@ class FwNatSessionsManager:
                 self._load_data()
                 self._schedule_cleanup()
 
-            if not kwargs:
+            if reset:
+                todo = 'TODO'
+                # TODO: implement and call VPP reset API
+
+            if not filters:
                 return _handle_return(self.cache.sessions.copy())
 
             selected_indexes = None
-            for key, value in kwargs.items():
+            for key, value in filters.items():
                 value = self.convert_to_int_if_numeric(value)
                 if key not in self.cache.indexes or value not in self.cache.indexes[key]:
                     continue

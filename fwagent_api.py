@@ -30,6 +30,7 @@ import yaml
 
 from shutil import copyfile
 
+import fwfirewall
 import fwglobals
 import fwutils
 import fwlte
@@ -436,19 +437,70 @@ class FWAGENT_API(FwObject):
             if not fwglobals.g.router_api.state_is_started():
                 return {'ok': 0, 'message': 'device is not running' }
 
-            stats_type = params.get('type')
-            filters = params.get('filters', {})
-            pagination = params.get('pagination', {})
-            depth = params.get('depth')
+            data = {}
+            for type_request in params:
+                type_name = type_request.pop('type') # exclude the "type" and use all the rest as kwargs.
+                if type_name == 'nat':
+                    data[type_name] = fwglobals.g.nat_manager.get_sessions(**type_request)
+                    continue
 
-            if stats_type == 'nat':
-                data = fwglobals.g.nat_manager.get_sessions(pagination, depth, **filters)
-            elif stats_type == 'firewall':
-                data = {}
-            elif stats_type == 'path selection':
-                data = {}
-            else:
-                data = {}
+                if type_name == 'firewall':
+                    data[type_name] = {}
+
+                    reset = type_request.get('reset', False)
+                    if reset:
+                        fwglobals.g.router_api.vpp_api.vpp.call('acl_reset_counters')
+
+                    firewall_db_mapping = fwfirewall.get_ids_to_acl_mapping()
+                    firewall = fwglobals.g.router_api.vpp_api.vpp.call('acl_get_counters')
+                    for rule_id, rule_acl_index in firewall_db_mapping.items():
+                        rule_id = rule_id.split(':')[0]
+                        if rule_id not in data[type_name]:
+                            data[type_name][rule_id] = 0
+                        data[type_name][rule_id] += firewall.matches[rule_acl_index]
+
+                    continue
+
+                if type_name == 'path selection':
+                    data[type_name] = { 'rules': {}, 'labels': {} }
+
+                    reset = type_request.get('reset', False)
+                    if reset:
+                        fwglobals.g.router_api.vpp_api.vpp.call('fwabf_label_reset_stats')
+                        fwglobals.g.router_api.vpp_api.vpp.call('fwabf_policy_reset_stats')
+
+                    vpp_rules = fwglobals.g.router_api.vpp_api.vpp.call('fwabf_policy_dump')
+                    for vpp_rule in vpp_rules:
+                        manage_id = fwglobals.g.router_api.multilink.get_id_by_acl_index(vpp_rule.acl_index)
+                        data[type_name]['rules'][manage_id] = {
+                            'matched': vpp_rule.counter_matched,
+                            'applied': vpp_rule.counter_applied,
+                            'dropped': vpp_rule.counter_dropped,
+                            'fallback': vpp_rule.counter_fallback,
+                        }
+
+                    dev_id_cache = fwglobals.g.db.get('router_api', {}).get('sw_if_index_to_dev_id', {})
+                    tunnel_num_cache = fwglobals.g.db.get('router_api', {}).get('sw_if_index_to_tunnel_num', {})
+
+                    vpp_labels = fwglobals.g.router_api.vpp_api.vpp.call('fwabf_label_dump')
+                    for vpp_label in vpp_labels:
+                        if not vpp_label.sw_if_indexes:
+                            continue # not in use
+
+                        manage_id = fwglobals.g.router_api.multilink.get_label_name_by_id(vpp_label.label)
+
+                        dev_id    = dev_id_cache.get(vpp_label.sw_if_indexes[0])
+                        tunnel_id = tunnel_num_cache.get(vpp_label.sw_if_indexes[0])
+
+                        data[type_name]['labels'][manage_id] = {
+                            'dev_id': dev_id,
+                            'tunnel_id': tunnel_id,
+                            'hits': vpp_label.hits,
+                            'misses': vpp_label.misses,
+                            'enforced_hits': vpp_label.enforced_hits,
+                            'enforced_misses': vpp_label.enforced_misses,
+                        }
+                    continue
 
             return {'ok': 1, 'message': data }
         except Exception as e:
