@@ -92,15 +92,17 @@ class Application(FwApplicationInterface):
                 return
 
             # Install ntop repository
-            tmpfile = os.path.join(tempfile.gettempdir(), 'apt-ntop-stable.deb')
             distro = os.popen('lsb_release -rs').read().strip()
-            url = f'https://packages.ntop.org/apt-stable/{distro}/all/apt-ntop-stable.deb'
-            urllib.request.urlretrieve(url, tmpfile)
+            base_url = 'https://packages.ntop.org/apt-stable'
+            key_url = f'{base_url}/ntop.key'
+            repo_url = f'{base_url}/{distro}'
 
             commands = [
+                f'apt-key adv --fetch-keys {key_url}',
                 'apt-get update && apt-get install -y software-properties-common',
                 'add-apt-repository universe',
-                f'apt install {tmpfile}',
+                f'echo deb {repo_url}/ x64/ > /etc/apt/sources.list.d/ntop.list',
+                f'echo deb {repo_url}/ all/ >> /etc/apt/sources.list.d/ntop.list'
             ]
             fw_os_utils.run_linux_commands(commands)
 
@@ -204,7 +206,7 @@ class Application(FwApplicationInterface):
                 commands.append('sudo apt remove -y pfring-dkms nprobe ntopng n2disk cento')
                 commands.append('sudo apt remove -y ntopng-data')
                 commands.append('sudo apt remove -y apt-ntop-stable')
-                commands.append('sudo rm /etc/apt/sources.list.d/ntop.list')
+                commands.append('sudo rm -f /etc/apt/sources.list.d/ntop.list')
                 commands.append('sudo apt remove -y ntop-license')
                 commands.append('sudo rm -rf /etc/ntopng/')
                 commands.append('sudo dpkg -P ntopng')
