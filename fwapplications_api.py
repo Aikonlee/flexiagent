@@ -145,15 +145,18 @@ class FWAPPLICATIONS_API(FwCfgRequestHandler):
         installed_apps = glob.glob(f'{current_dir}/applications/com_flexiwan_*')
 
         for installed_app in installed_apps:
-            module_name = installed_app.split('/')[-1]
-            spec = importlib.util.spec_from_file_location(module_name, installed_app + '/application.py')
-            module = importlib.util.module_from_spec(spec)
-            spec.loader.exec_module(module)
+            try:
+                module_name = installed_app.split('/')[-1]
+                spec = importlib.util.spec_from_file_location(module_name, installed_app + '/application.py')
+                module = importlib.util.module_from_spec(spec)
+                spec.loader.exec_module(module)
 
-            instance = getattr(module, 'Application')
-            app = instance()
+                instance = getattr(module, 'Application')
+                app = instance()
 
-            self.app_instances[app.identifier] = app
+                self.app_instances[app.identifier] = app
+            except Exception as e:
+                self.log.error(f'Application module not found for {module_name}, err: {str(e)}, skipping...')
 
     def _call_simple(self, request, execute=True, filter=None):
         try:
