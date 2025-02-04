@@ -600,7 +600,7 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
 
         linux_inf = psutil.net_if_addrs()
         linux_dns = get_linux_dns()
-        vpp_does_run = fw_os_utils.vpp_does_run() and fwglobals.g.router_api.state_is_started()
+        vpp_does_run = fw_os_utils.vpp_does_run()
         vpp_if_name_by_tap = vpp_get_tap_inject_mapping() if vpp_does_run else {}
 
         for (if_name, addrs) in list(linux_inf.items()):
@@ -1550,6 +1550,18 @@ def vpp_get_tap_info(vpp_if_name=None, vpp_sw_if_index=None, tap_if_name=None):
     for tap, vpp_if_name in taps.items():
         return (vpp_if_name, tap)
 
+def vpp_get_tap_inject_mapping_to_kernel_names():
+    tap_to_kernel_names     = {}
+    tap_to_vpp_if_names     = vpp_get_tap_inject_mapping()
+    vpp_if_name_to_dev_ids  = fwglobals.g.cache.vpp_if_name_to_dev_id
+    dev_id_to_kernel_names  = fwglobals.g.db['dev_id_to_kernel_name']
+
+    for tap_name, vpp_if_name in tap_to_vpp_if_names.items():
+        dev_id      = vpp_if_name_to_dev_ids.get(vpp_if_name, "UNKNOWN")
+        kernel_name = dev_id_to_kernel_names.get(dev_id)
+        if kernel_name:
+            tap_to_kernel_names.update({tap_name: kernel_name})
+    return tap_to_kernel_names
 
 def vpp_get_tap_mapping():
     """Get tap mapping

@@ -670,8 +670,8 @@ class Fwglobals(FwObject):
         self.router_cfg.initialize()
         self.pppoe.initialize()
         self.fqdn_resolver.initialize()
-        self.stun_wrapper.initialize()
         self.modems.initialize(restore_lte_configuration=True)
+        self.stun_wrapper.initialize()
 
         self.router_api.initialize()
 
