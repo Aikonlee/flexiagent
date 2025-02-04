@@ -27,6 +27,7 @@
 
 import os
 import sys
+import shutil
 
 from datetime import datetime
 
@@ -35,6 +36,8 @@ sys.path.append(globals)
 import fwutils
 
 from fwsqlitedict import FwSqliteDict
+from fwapplications_cfg import FwApplicationsCfg
+from fwapplications_api import fwapplication_translators
 
 def _migrate_jobs_database():
     db_path = "/etc/flexiwan/agent/.jobs.sqlite"
@@ -55,6 +58,21 @@ def _migrate_jobs_database():
             job["received_at"] = received_at
             jobs_db[job_id] = job # The underneath sqldict does not support in-memory modification, so replace whole element
 
+def _migrate_remove_ntopng():
+    application_db_path = "/etc/flexiwan/agent/.applications.sqlite"
+    if os.path.exists(application_db_path):
+        with FwApplicationsCfg(application_db_path) as application_cfg:
+            application_cfg.set_translators(fwapplication_translators)
+            apps = application_cfg.dump(types=[
+                'add-app-install',
+                'add-app-config'
+            ], escape=None, full=True, keys=True)
+            for app in apps:
+                identifier = app['params'].get('identifier')
+                if identifier == 'com.flexiwan.monitorntop':
+                    application_cfg.remove(app)
+    shutil.rmtree('/usr/share/flexiwan/agent/applications/com_flexiwan_monitorntop')
+
 def migrate(prev_version=None, new_version=None, upgrade='upgrade'):
     '''
     This method is invoked by Linux dpkg on flexiwan-router package installation.
@@ -64,6 +82,9 @@ def migrate(prev_version=None, new_version=None, upgrade='upgrade'):
         if upgrade == 'downgrade' and fwutils.version_less_than(new_version, '6.5.1'):
             print("* Migrating Jobs database from 6.5.1 format ...")
             _migrate_jobs_database()
+        if upgrade == 'downgrade' and fwutils.version_less_than(new_version, '6.5.5'):
+            print("* Migrating NTOP-NG removal ...")
+            _migrate_remove_ntopng()
     except Exception as e:
         print(f"Migration error: {__file__} : {e}")
 
