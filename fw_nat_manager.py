@@ -63,14 +63,19 @@ class FwNatSessionsManager:
             data = json.load(file)
 
         # Prepare indexes for filtering
-        indexes = {key: {} for key in data[0].keys()}
+        indexes = { key: {} for key in (data[0].keys()) }
         dev_id_cache = fwglobals.g.db.get('router_api', {}).get('sw_if_index_to_dev_id', {})
+        dev_id_type_cache = { ifc['dev_id']: ifc['type'] for ifc in fwglobals.g.router_cfg.get_interfaces() }
         for idx, entry in enumerate(data):
+            entry['interface_type'] = None
             for key, value in entry.items():
                 if key == 'sw_if_index': # value is VPP index for the interface
                     value = dev_id_cache.get(value, value)
                     data[idx][key] = value
+                    data[idx]['interface_type'] = dev_id_type_cache.get(value)
 
+                if not key in indexes:
+                    indexes[key] = {}
                 if value not in indexes[key]:
                     indexes[key][value] = set()
                 indexes[key][value].add(idx)
