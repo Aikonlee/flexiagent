@@ -37,6 +37,7 @@ class FwRecoveryState(enum.Enum):
     IN_PROGRESS = 2
     FAILED      = 3
     DISABLED    = 4
+    RECOVERED   = 5
 
 class _RecoverAbstract(FwObject):
     '''The _RecoverAbstract provides abstraction of recovery method used to recover from
@@ -170,7 +171,7 @@ class _RecoverNetplan(_RecoverAbstract):
         if fwglobals.g.cfg.debug['agent']['features']['autosense']['enabled']:
             fwutils.exec("fwautosense -q --disable", logger=self.log)
 
-        fwnetplan.activate_recovery_netplan()
+        fwnetplan.start_recovery_netplan()
 
 class _RecoverAutosense(_RecoverAbstract):
     '''The _RecoverAutosense implements recovery of agent-to-flexiManage connection,
@@ -205,7 +206,7 @@ class FwRecoverConnection(FwObject):
     '''
     def __init__(self):
         FwObject.__init__(self)
-        self.state           = FwRecoveryState.IDLE
+        self.state           = FwRecoveryState.RECOVERED if fwnetplan.was_recovery_netplan_started() else FwRecoveryState.IDLE
         autosense_enabled    = fwglobals.g.cfg.debug['agent']['features']['autosense']['enabled']
         self.recoveries      = [
             _RecoverRouterConfiguration(self),
@@ -281,6 +282,9 @@ class FwRecoverConnection(FwObject):
         new_state = FwRecoveryState.IN_PROGRESS if self.active_recovery else FwRecoveryState.FAILED
         self._change_state(new_state)
 
+    def get_state(self):
+        return self.state.name
+
     def update_connection_status(self, connected):
         if self.active_recovery:  # don't flood log
             self.log.debug(f"connected={connected}, active_recovery={self.active_recovery}")
@@ -289,7 +293,7 @@ class FwRecoverConnection(FwObject):
             if self.active_recovery:
                 self.active_recovery.stop(recovered=True)
                 self.active_recovery = None
-            self._change_state(FwRecoveryState.IDLE)
+            self._change_state(FwRecoveryState.RECOVERED if fwnetplan.was_recovery_netplan_started() else FwRecoveryState.IDLE)
             return
 
         if self.state == FwRecoveryState.FAILED:

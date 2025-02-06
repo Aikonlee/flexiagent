@@ -371,6 +371,7 @@ class FwStatistics(FwObject):
                 'alerts_hash': fwglobals.g.notifications.get_alerts_hash(),
                 'wan_monitoring': fwglobals.g.wan_monitor.get_stats(),
                 'dhcp': {},
+                'recovery': {"state": fwglobals.g.watchdog.get_connection_recovery_state()},
             }
             res_update_list.append(info)
         else:
@@ -382,6 +383,7 @@ class FwStatistics(FwObject):
             res_update_list[-1]['health'] = self._get_system_health()
             res_update_list[-1]['ikev2'] = ikev2_certificate_expiration
             res_update_list[-1]['wan_monitoring'] = fwglobals.g.wan_monitor.get_stats()
+            res_update_list[-1]['recovery'] = fwglobals.g.watchdog.get_connection_recovery_state()
         return res_update_list
 
     def _prepare_tunnel_info(self, tunnel_ids):
