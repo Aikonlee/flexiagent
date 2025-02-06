@@ -479,8 +479,8 @@ class FWAGENT_API(FwObject):
                             'fallback': vpp_rule.counter_fallback,
                         }
 
-                    dev_id_cache = fwglobals.g.db.get('router_api', {}).get('sw_if_index_to_dev_id', {})
-                    tunnel_num_cache = fwglobals.g.db.get('router_api', {}).get('sw_if_index_to_tunnel_num', {})
+                    # dev_id_cache = fwglobals.g.db.get('router_api', {}).get('sw_if_index_to_dev_id', {})
+                    # tunnel_num_cache = fwglobals.g.db.get('router_api', {}).get('sw_if_index_to_tunnel_num', {})
 
                     vpp_labels = fwglobals.g.router_api.vpp_api.vpp.call('fwabf_label_dump')
                     for vpp_label in vpp_labels:
@@ -489,12 +489,7 @@ class FWAGENT_API(FwObject):
 
                         manage_id = fwglobals.g.router_api.multilink.get_label_name_by_id(vpp_label.label)
 
-                        dev_id    = dev_id_cache.get(vpp_label.sw_if_indexes[0])
-                        tunnel_id = tunnel_num_cache.get(vpp_label.sw_if_indexes[0])
-
                         data[type_name]['labels'][manage_id] = {
-                            'dev_id': dev_id,
-                            'tunnel_id': tunnel_id,
                             'hits': vpp_label.hits,
                             'misses': vpp_label.misses,
                             'enforced_hits': vpp_label.enforced_hits,

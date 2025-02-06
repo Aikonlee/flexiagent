@@ -1980,8 +1980,6 @@ def reset_router_api_db(enforce=False):
         router_api_db['tunnel_bridges'] = {
             'vacant_ids': list(range(min_id, max_id, 2))
         }
-    if not 'sw_if_index_to_tunnel_num' in fwglobals.g.db['router_api'] or enforce:
-        router_api_db['sw_if_index_to_tunnel_num'] = {}
     if not 'sw_if_index_to_vpp_if_name' in router_api_db or enforce:
         router_api_db['sw_if_index_to_vpp_if_name'] = {}
     if not 'vpp_if_name_to_sw_if_index' in router_api_db or enforce:
