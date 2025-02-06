@@ -885,7 +885,7 @@ def start(start_router, start_applications):
     """
     daemon_rpc_safe('start_agent', start_router=start_router, start_applications=start_applications) # if daemon runs, start connection loop and router if required
 
-def show(agent, configuration, database, status, networks):
+def show(agent, configuration, database, status, networks, watchdog):
     """Handles 'fwagent show' command.
     This commands prints various information about device and it's components,
     like router configuration, software version, etc.
@@ -896,6 +896,7 @@ def show(agent, configuration, database, status, networks):
     :param database:       Databases information.
     :param status:         Status information.
     :param networks:       Device networks information.
+    :param watchdog:       Device watchdogs information.
 
     :returns: None.
     """
@@ -961,6 +962,12 @@ def show(agent, configuration, database, status, networks):
                 fwglobals.log.info("not running")
         elif status == 'router':
             fwglobals.log.info('Router state: %s (%s)' % (fwutils.get_router_status()[0], fwutils.get_router_status()[1]))
+
+    if watchdog:
+        if watchdog == 'connection':
+            out = daemon_rpc_safe('show', what='recovery', type=watchdog)
+            if out:
+                print(out)
 
 @Pyro4.expose
 class FwagentDaemon(FwObject):
@@ -1132,6 +1139,8 @@ class FwagentDaemon(FwObject):
             return threads_summary_str + threads_verbose_str
         if what == 'networks':
             return fwutils.get_device_networks_json(**args)
+        if what == 'recovery':
+            return fwglobals.g.watchdog.get_connection_recovery_state()
 
 
     def api(self, api_name, api_module=None, api_object=None, **api_args):
@@ -1492,7 +1501,8 @@ if __name__ == '__main__':
             configuration=args.configuration,
             database=args.database,
             status=args.status,
-            networks=args.networks),
+            networks=args.networks,
+            watchdog=args.watchdog),
         'cli': lambda args: cli(
             script_fname=args.script_fname,
             clean_request_db=args.clean,
@@ -1558,6 +1568,9 @@ if __name__ == '__main__':
                         help="show whole flexiEdge database")
     parser_show.add_argument('--status', choices=['daemon', 'router'],
                         help="show flexiEdge status")
+    parser_show.add_argument('--watchdog', choices=['connection'],
+                        help="show information for various watchdogs")
+
 
     parser_cli = subparsers.add_parser('cli', help='Runs agent in CLI mode: read flexiManage requests from command line')
     parser_cli.add_argument('-f', '--script_file', dest='script_fname', default=None,
