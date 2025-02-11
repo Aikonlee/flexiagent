@@ -2086,8 +2086,6 @@ class FWROUTER_API(FwCfgRequestHandler):
                 del cache_tap_by_vpp_if_name[vpp_if_name]
             if sw_if_index in cache_tap_by_sw_if_index:
                 del cache_tap_by_sw_if_index[sw_if_index]
-            if sw_if_index in cache_tunnel_num_by_index:
-                del cache_tunnel_num_by_index[sw_if_index]
         fwglobals.g.db['router_api'] = router_api_db
 
     def _on_apply_router_config(self):

@@ -454,10 +454,11 @@ class FWAGENT_API(FwObject):
                     firewall_db_mapping = fwfirewall.get_ids_to_acl_mapping()
                     firewall = fwglobals.g.router_api.vpp_api.vpp.call('acl_get_counters')
                     for rule_id, rule_acl_index in firewall_db_mapping.items():
-                        rule_id = rule_id.split(':')[0]
-                        if rule_id not in data[type_name]:
-                            data[type_name][rule_id] = 0
-                        data[type_name][rule_id] += firewall.matches[rule_acl_index]
+                        if 'egress' in rule_id:
+                            continue
+
+                        rule_manage_id = rule_id.split(':')[0]
+                        data[type_name][rule_manage_id] = firewall.matches[rule_acl_index]
 
                     continue
 

@@ -55,6 +55,7 @@ class FwNatSessionsManager:
             "nat_type",
             "packets"
         ]
+        # TODO: For LAN NAT, there is another field , something like (external host nat addr).
 
     def _load_data(self):
         """Load NAT sessions data from file and prepare indexes"""
@@ -112,7 +113,7 @@ class FwNatSessionsManager:
         except ValueError:
             return value
 
-    def get_sessions(self, pagination=None, depth=None, filters=None, reset=None):
+    def get_sessions(self, pagination=None, depth=None, filters=None, reset=None, sort=None):
         """
         Get NAT sessions filtered by the provided criteria
 
@@ -124,6 +125,13 @@ class FwNatSessionsManager:
         """
         def _handle_return(_entries):
             total = len(_entries)
+
+            if sort: # sort must be before pagination!
+                sort_by_field = sort.get('field')
+                sort_by_order = sort.get('order')
+                if sort_by_field and sort_by_order:
+                    _entries = sorted(_entries, key=lambda x: x[sort_by_field], reverse=(sort_by_order.lower() == "descending"))
+
             if pagination:
                 offset, limit = pagination['offset'], pagination['limit']
                 _entries = _entries[offset:(offset + limit)]
@@ -131,6 +139,7 @@ class FwNatSessionsManager:
             if depth:
                 keys_to_keep = self.order[:depth] + ['packets'] # always return the packets.
                 _entries = [{k: obj[k] for k in keys_to_keep} for obj in _entries]
+
             return { 'total': total, 'entries': _entries }
 
         with self.cache.lock:
@@ -148,8 +157,12 @@ class FwNatSessionsManager:
             selected_indexes = None
             for key, value in filters.items():
                 value = self.convert_to_int_if_numeric(value)
-                if key not in self.cache.indexes or value not in self.cache.indexes[key]:
+                if key not in self.cache.indexes:
                     continue
+
+                if value not in self.cache.indexes[key]:
+                    self.cache.indexes[key][value] = set()
+
                 if selected_indexes is None:
                     selected_indexes = self.cache.indexes[key][value].copy()
                 else:
