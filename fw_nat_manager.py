@@ -50,8 +50,10 @@ class FwNatSessionsManager:
             "source_port",
             "destination_port",
             "protocol",
-            "translated_ip",
-            "translated_port",
+            "translated_source_ip",
+            "translated_source_port",
+            'translated_destination_ip',
+            'translated_destination_port',
             "nat_type",
             "packets"
         ]
@@ -137,8 +139,21 @@ class FwNatSessionsManager:
                 _entries = _entries[offset:(offset + limit)]
 
             if depth:
-                keys_to_keep = self.order[:depth] + ['packets'] # always return the packets.
-                _entries = [{k: obj[k] for k in keys_to_keep} for obj in _entries]
+                keys_to_keep = self.order[:depth]
+
+                # Create a dictionary to store sums of packets for each unique combination
+                aggregated = {}
+                for obj in _entries:
+                    # Create a key tuple from the values we want to keep
+                    key = tuple(obj[k] for k in keys_to_keep)
+                    # Add packets to our running sum for this key
+                    aggregated[key] = aggregated.get(key, 0) + obj['packets']
+
+                # Convert back to list of dictionaries, now including the summed packets
+                _entries = [
+                    {**dict(zip(keys_to_keep, key)), 'packets': total_packets}
+                    for key, total_packets in aggregated.items()
+                ]
 
             return { 'total': total, 'entries': _entries }
 
