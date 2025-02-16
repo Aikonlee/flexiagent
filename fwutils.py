@@ -1881,7 +1881,7 @@ def reset_device_config(pppoe=False, recovery_netplan=False):
     if pppoe:
         fwpppoe.pppoe_remove()
     if recovery_netplan:
-        fwnetplan.deactivate_recovery_netplan()
+        fwnetplan.stop_recovery_netplan()
 
 def reset_agent_cfg():
     if os.path.exists(fwglobals.g.CONN_FAILURE_FILE):
