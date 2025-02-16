@@ -38,6 +38,15 @@
 #   - get_pci_device_details(): add support in Virtio drivers used by VMWare.
 #
 
+import signal
+def dpdk_devbind_signal_handler(signum, frame):
+    """Handle SIGINT (CTRL+C) to suppress backtrace print onto screen,
+	   when invoked by user from command line and not as a daemon.
+       Do it ASAP, so CTRL+C in the middle of importing the third-parties
+       will not cause the backtrace to print.
+	"""
+    exit(1)
+signal.signal(signal.SIGINT, dpdk_devbind_signal_handler)
 
 import sys
 import os
