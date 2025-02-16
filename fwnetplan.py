@@ -1006,27 +1006,30 @@ def validate_recovery_netplan():
     return f"no plugged interfaces was found in {fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY} (found interfaces: {interfaces})"
 
 
-def activate_recovery_netplan():
-    fwglobals.log.debug("activate_recovery_netplan: replace all yaml-s with recovery one")
+def start_recovery_netplan():
+    fwglobals.log.debug("start_recovery_netplan: replace all yaml-s with recovery one")
     for filepath in glob.glob("/etc/netplan/*.yaml"):
         shutil.move(filepath, f"{filepath}{fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT}")
     shutil.copy(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY, fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE)
-    fwutils.netplan_apply('activate_recovery_netplan')
+    fwutils.netplan_apply('start_recovery_netplan')
 
 
-def deactivate_recovery_netplan():
+def stop_recovery_netplan():
     netplan_apply_required = False
     for filepath in glob.glob(f"/etc/netplan/*{fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT}"):
         original = filepath.split(fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT)[0]
-        fwglobals.log.debug(f"deactivate_recovery_netplan: restore {filepath} into {original}")
+        fwglobals.log.debug(f"stop_recovery_netplan: restore {filepath} into {original}")
         shutil.move(filepath, original)
         netplan_apply_required = True
     for filepath in glob.glob("/etc/netplan/*flexiwan*recovery*.yaml"):
-        fwglobals.log.debug(f"deactivate_recovery_netplan: remove {filepath}")
+        fwglobals.log.debug(f"stop_recovery_netplan: remove {filepath}")
         os.remove(filepath)
         netplan_apply_required = True
     if netplan_apply_required:
-        fwutils.netplan_apply('deactivate_recovery_netplan')
+        fwutils.netplan_apply('stop_recovery_netplan')
+
+def was_recovery_netplan_started():
+    return os.path.exists(fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE)
 
 def merge_netplan_yaml(yaml1, yaml2):
     merged = yaml1  # add reuse_left=False parameter and copy() if you don't want to override
