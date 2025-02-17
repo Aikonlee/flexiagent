@@ -22,7 +22,7 @@
                 }
             ]
         }
-    },    
+    },
     {
         "entity": "agent",
         "message": "add-application",
@@ -81,7 +81,7 @@
             "outbound": {
                 "rules": [
                     {
-                        "id": "610a5b4cc654eb5b31bcb377",
+                        "id": "1",
                         "priority": 10000,
                         "classification": {
                             "source": {},
@@ -107,7 +107,7 @@
                 "portForward": {
                     "rules": [
                         {
-                            "id": "610a66aec654eb5b31bcc31e",
+                            "id": "2",
                             "priority": 0,
                             "classification": {
                                 "source": {
@@ -128,7 +128,7 @@
                             }
                         },
                         {
-                            "id": "610a66aec654eb5b31bcc31e",
+                            "id": "3",
                             "priority": 1,
                             "classification": {
                                 "source": {
@@ -149,7 +149,7 @@
                             }
                         },
                         {
-                            "id": "610a66aec654eb5b31bcc31e",
+                            "id": "4",
                             "priority": 2,
                             "classification": {
                                 "source": {
@@ -174,7 +174,7 @@
                 "edgeAccess": {
                     "rules": [
                         {
-                            "id": "610a5b4cc654eb5b31bcb37f",
+                            "id": "5",
                             "priority": 10000,
                             "classification": {
                                 "source": {},
@@ -190,7 +190,7 @@
                             }
                         },
                         {
-                            "id": "610a5b4cc654eb5b31bcb37b",
+                            "id": "6",
                             "priority": 10001,
                             "classification": {
                                 "source": {},
@@ -223,5 +223,5 @@
     {
         "entity": "agent",
         "message": "stop-router"
-    }    
+    }
 ]
