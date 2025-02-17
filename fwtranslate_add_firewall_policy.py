@@ -23,6 +23,7 @@ Translates firewall request to a set of commands
 ################################################################################
 import copy
 import socket
+import ctypes
 
 import fwglobals
 import fwutils
@@ -664,6 +665,93 @@ def setup_firewall_context_cmd():
     cmd['revert']['params'] = { 'is_add' : False}
     return cmd
 
+def convert_dest_to_acl_rule_params(destination, dev_ids):
+    """
+    Convert the destination parameters mentioned in the inbound NAT rules to
+    corresponding ACL parameters
+
+    :param destination: Configuration in the 'destination' section of the inbound rule
+    :type destination: dict
+    :param dev_ids: Unique device identifier of the interfaces
+    :type dev_ids: List of Strings
+    """
+    dest_rule_params = {}
+    rule_array = []
+
+    ports = destination.get('ports')
+    if not ports:
+        return None
+    protocols = destination.get('protocols', ['tcp', 'udp'])
+
+    for proto in protocols:
+        if dev_ids:
+            for dev_id in dev_ids:
+                ip4_address = destination.get('ip4Address')
+                if not ip4_address:
+                    ip4_address = fwutils.get_interface_address(dev_id=dev_id)
+                    if ip4_address:
+                        ip4_address = ip4_address.split('/')[0]
+                ip4_address = ip4_address + '/32' if ip4_address else '0.0.0.0/0'
+                rule_array.append({
+                    'ip': ip4_address,
+                    'ports': ports,
+                    'protocol': proto
+                })
+        else:
+            rule_array.append({
+                'ports': ports,
+                'protocol': proto
+            })
+
+    dest_rule_params['ipProtoPort'] = rule_array
+    return dest_rule_params
+
+
+def firewall_handle_wan_addr_change(dev_id):
+    """
+    This function updates the ACL with the interface's updated IP address
+
+    :param dev_id: Unique device identifier of the interface
+    :type dev_id: String
+    :raises Exception: Raises exception if the VPP API call failed
+    """
+    firewall_params = fwglobals.g.router_cfg.get_firewall_policy()
+    inbound_rules = firewall_params.get('inbound')
+    if not inbound_rules:
+        return
+    for _, rules in inbound_rules.items():
+        for rule in rules['rules']:
+            ingress_id = None
+            classification = rule.get('classification')
+            destination = classification.get('destination')
+            source = classification.get('source')
+            interface = destination.get('interface')
+            if not interface or interface != dev_id or not source:
+                continue
+
+            ingress_id = get_ingress_acl_key(rule)
+            with FwFirewall() as firewall:
+                acl_index = firewall.get_acl_id(ingress_id)
+
+            dest_rule_params = convert_dest_to_acl_rule_params(destination, [dev_id])
+            acl_rules, _, _ = fw_acl_command_helpers.generate_acl_rules_vpp_params\
+                (source=source,
+                 destination=dest_rule_params,
+                 permit=True,
+                 is_ingress=True,
+                 acl_user_attr=None,
+                 add_last_deny_all_src=True)
+            rv = fwglobals.g.router_api.vpp_api.vpp.call('acl_add_replace',
+                                                         acl_index=ctypes.c_uint(acl_index).value,
+                                                         count=len(acl_rules),
+                                                         r=acl_rules,
+                                                         tag='')
+            retval = getattr(rv, 'retval')
+            if retval != 0:
+                raise Exception(f'WAN IP4-Address change - ACL Update failed {rv}')
+            else:
+                fwglobals.log.info(f'WAN IP4-Address change - ACL Updated {rv}')
+
 
 def add_firewall_policy(params):
     """
@@ -676,25 +764,6 @@ def add_firewall_policy(params):
     :param params: json/dict carrying the firewall message
     :return: Array of commands and each command is a dict
     """
-
-    def convert_dest_to_acl_rule_params(destination):
-
-        dest_rule_params = {}
-        rule_array = []
-
-        ports = destination.get('ports')
-        protocols = destination.get('protocols')
-        if ports:
-            if not protocols:
-                protocols = ['tcp', 'udp']
-            for proto in protocols:
-                rule_array.append({
-                    'ports': ports,
-                    'protocol': proto
-                })
-        dest_rule_params['ipProtoPort'] = rule_array
-        return dest_rule_params
-
 
     def process_inbound_rules(inbound_rules, firewall):
 
@@ -713,7 +782,7 @@ def add_firewall_policy(params):
 
                 if source:
                     ingress_id = get_ingress_acl_key(rule)
-                    dest_rule_params = convert_dest_to_acl_rule_params(destination)
+                    dest_rule_params = convert_dest_to_acl_rule_params(destination, dev_ids)
                     cmd_list.extend(fw_acl_command_helpers.generate_add_acl_rule_commands(
                         acl_id=ingress_id,
                         source=source,
