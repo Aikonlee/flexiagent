@@ -38,9 +38,10 @@ import fwutils
 from fwsqlitedict import FwSqliteDict
 from fwapplications_cfg import FwApplicationsCfg
 from fwapplications_api import fwapplication_translators
+from build.config import config
 
 def _migrate_jobs_database():
-    db_path = "/etc/flexiwan/agent/.jobs.sqlite"
+    db_path = f"{config.folders.data}/.jobs.sqlite"
     if not os.path.exists(db_path):
         print(f"Database does not exist at {db_path}")
         return
@@ -59,7 +60,7 @@ def _migrate_jobs_database():
             jobs_db[job_id] = job # The underneath sqldict does not support in-memory modification, so replace whole element
 
 def _migrate_remove_ntopng():
-    application_db_path = "/etc/flexiwan/agent/.applications.sqlite"
+    application_db_path = f"{config.folders.data}/.applications.sqlite"
     if os.path.exists(application_db_path):
         with FwApplicationsCfg(application_db_path) as application_cfg:
             application_cfg.set_translators(fwapplication_translators)
@@ -71,12 +72,9 @@ def _migrate_remove_ntopng():
                 identifier = app['params'].get('identifier')
                 if identifier == 'com.flexiwan.monitorntop':
                     application_cfg.remove(app)
-    shutil.rmtree('/usr/share/flexiwan/agent/applications/com_flexiwan_monitorntop')
+    shutil.rmtree(f'{config.folders.installation}/agent/applications/com_flexiwan_monitorntop')
 
 def migrate(prev_version=None, new_version=None, upgrade='upgrade'):
-    '''
-    This method is invoked by Linux dpkg on flexiwan-router package installation.
-    '''
     print(f"Migrate Enter, {upgrade}, {new_version}")
     try:
         if upgrade == 'downgrade' and fwutils.version_less_than(new_version, '6.5.1'):

@@ -35,9 +35,11 @@ import fwutils
 from fwapplications_cfg import FwApplicationsCfg
 from fwrouter_api import fwrouter_translators
 from fwrouter_cfg import FwRouterCfg
+from build.config import config
+
+application_db_path = f"{config.folders.data}/.applications.sqlite"
 
 def _migrate_vpn_script():
-    application_db_path = "/etc/flexiwan/agent/.applications.sqlite"
     if os.path.exists(application_db_path):
         with FwApplicationsCfg(application_db_path) as application_cfg:
             apps = application_cfg.get_applications()
@@ -47,11 +49,11 @@ def _migrate_vpn_script():
                 if not identifier == 'com.flexiwan.remotevpn':
                     continue
 
-                path = '/usr/share/flexiwan/agent/applications/com_flexiwan_remotevpn/scripts'
+                path = f'{config.folders.installation}/agent/applications/com_flexiwan_remotevpn/scripts'
                 shutil.copyfile('{}/script_utils.py'.format(path), '/etc/openvpn/server/script_utils.py')
                 os.system('killall openvpn') # it will be start again by our application watchdog
 
-requests_db_path = "/etc/flexiwan/agent/.requests.sqlite"
+requests_db_path = f"{config.folders.data}/.requests.sqlite"
 def migrate_routing_filters(upgrade):
     if not os.path.exists(requests_db_path):
         return

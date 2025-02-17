@@ -30,8 +30,9 @@ sys.path.append(globals)
 import fwutils
 from fwrouter_api import fwrouter_translators
 from fwrouter_cfg import FwRouterCfg
+from build.config import config
 
-requests_db_path = "/etc/flexiwan/agent/.requests.sqlite"
+requests_db_path = f"{config.folders.data}/.requests.sqlite"
 
 def migrate(prev_version=None, new_version=None, upgrade=None):
     try:

@@ -47,9 +47,6 @@ def _migrate_recovery_netplan_yamls(upgrade):
 
 
 def migrate(prev_version=None, new_version=None, upgrade='upgrade'):
-    '''
-    This method is invoked by Linux dpkg on flexiwan-router package installation.
-    '''
     try:
         if upgrade == 'upgrade' and fwutils.version_less_than(prev_version, '6.5.2'):
             print("* Migrating Recovery netplan file names to 6.5.3 format ...")
