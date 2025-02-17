@@ -357,9 +357,14 @@ class Application(FwApplicationInterface):
         # If affinity larger than number of CPUs, use 0 - could be if HW modified
         if affinity >= os.cpu_count():
             affinity = 0
-        ntop_pid = fw_os_utils.pid_of('ntopng-main')
+        SET_AFFINITY_TRIALS = 30
+        for t in range(SET_AFFINITY_TRIALS):
+            ntop_pid = fw_os_utils.pid_of('ntopng-main')
+            if ntop_pid: break
+            time.sleep(1)
         if ntop_pid:
             os.sched_setaffinity(int(ntop_pid), {affinity})
+        self.log.debug(f'Setting affinity for NTOP-NG: pid={ntop_pid}, affinity={affinity}')
 
     def on_watchdog(self):
         # Sometimes after start, service is not running and it causes configuration loop (start /stop)
