@@ -61,7 +61,7 @@ class Application(FwApplicationInterface):
             'get_host_applications': '/lua/rest/v2/get/host/l7/stats.lua', # ?ifid=14&host=192.168.21.1&breed=false&ndpi_category=false&collapse_stats=false
         }
         data = self._read_db_data()
-        self.serverPort = data.get('serverPort', 9000)
+        self.serverPort = data.get('serverPort', '9000')
         self.affinity = data.get('affinity', 0)
         self.app_running = self.is_app_running()
 
@@ -155,7 +155,7 @@ class Application(FwApplicationInterface):
             tap_name = self._get_tap_name_from_if_name(interface['ifName'])
             new_lines.append(f'-i={tap_name}\n')
         # Port
-        new_lines.append(f'-w={params.get("serverPort", 9000)}\n')
+        new_lines.append(f'-w={params.get("serverPort", "9000")}\n')
         # Login
         new_lines.append('-l=0\n')
 
@@ -175,7 +175,7 @@ class Application(FwApplicationInterface):
             # Create databases of interfaces
             data = self._read_db_data()
             data['interfaces'] = params.get('interfaces', [])
-            data['serverPort'] = params.get('serverPort', 9000)
+            data['serverPort'] = params.get('serverPort', '9000')
             data['affinity'] = params.get('affinity', 0)
             self.serverPort = data['serverPort']
             self.affinity = data['affinity']
@@ -208,8 +208,10 @@ class Application(FwApplicationInterface):
                 commands.append('sudo apt remove -y apt-ntop-stable')
                 commands.append('sudo rm -f /etc/apt/sources.list.d/ntop.list')
                 commands.append('sudo apt remove -y ntop-license')
-                commands.append('sudo rm -rf /etc/ntopng/')
                 commands.append('sudo dpkg -P ntopng')
+
+            # Remove ntopng folder when removing only files, this is called when removing router package
+            commands.append('sudo rm -rf /etc/ntopng/')
 
             fw_os_utils.run_linux_commands(commands)
 
@@ -334,7 +336,7 @@ class Application(FwApplicationInterface):
                 self.watchdog_counter = 0
                 self.app_running = False
 
-            if fw_os_utils.vpp_does_run():
+            if fw_os_utils.vpp_does_run() and self.is_daemon_running():
                 # Remove tap interfaces from vpp
                 data = self._read_db_data()
                 interfaces = data.get('taps', [])
@@ -375,6 +377,13 @@ class Application(FwApplicationInterface):
         try:
             status = subprocess.check_output(['systemctl', 'is-active', 'ntopng']).decode().strip()
             return True if status=='active' else False
+        except:
+            return False
+
+    def is_daemon_running(self):
+        try:
+            status = subprocess.check_output(['fwagent', 'show', '--status', 'daemon']).decode().strip()
+            return True if status=='running' else False
         except:
             return False
 
