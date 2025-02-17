@@ -31,8 +31,9 @@ import fwutils
 from fwsystem_api import fwsystem_translators
 from fwsystem_cfg import FwSystemCfg
 from fwlte import FwModemManager
+from build.config import config
 
-requests_db_path = "/etc/flexiwan/agent/.system.sqlite"
+requests_db_path = f"{config.folders.data}/.system.sqlite"
 
 def migrate(prev_version=None, new_version=None, upgrade=True):
     try:

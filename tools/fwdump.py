@@ -270,7 +270,7 @@ class FwDump(FwObject):
         self.full_dump        = full_dump
         self.include_all_logs = include_all_logs
         self.vpp_core_num     = vpp_core_num
-        self.include_agent_etc = False  # include content of /etc/flexiwan/agent/ folder - *.sqlite files, configuration, etc.
+        self.include_agent_etc = False  # include content of the agent folder - *.sqlite files, configuration, etc.
 
         if full_dump:
             self.include_all_logs = True

@@ -26,6 +26,7 @@ agent_root_dir = os.path.join(os.path.dirname(os.path.realpath(__file__)) , '..'
 sys.path.append(agent_root_dir)
 
 from fwjobs import FwJobs
+from build.config import config
 
 def argparse(configure_subparsers):
     configure_jobs_parser = configure_subparsers.add_parser('jobs', help='Configure jobs')
@@ -38,5 +39,5 @@ def argparse(configure_subparsers):
     update_jobs_cli.add_argument('--job_error', dest='params.job_error', help="Job error", required=True)
 
 def update(job_id, request, command, job_error):
-    with FwJobs('/etc/flexiwan/agent/.jobs.sqlite') as jobs:
+    with FwJobs(f'{config.folders.data}/.jobs.sqlite') as jobs:
         jobs.update_record(job_id, {'request': request, 'command': command, 'error': job_error})
