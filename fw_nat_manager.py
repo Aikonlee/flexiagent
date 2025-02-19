@@ -23,6 +23,7 @@ import json
 import time
 import operator
 import fwglobals
+import fwutils
 
 class FwNatSessionsCache:
     """Class to hold NAT sessions data and metadata"""
@@ -55,35 +56,48 @@ class FwNatSessionsManager:
             'translated_destination_ip',
             'translated_destination_port',
             "nat_type",
-            "packets"
+            "packets",
+            "interface_type",
         ]
-        # TODO: For LAN NAT, there is another field , something like (external host nat addr).
 
     def _load_data(self):
         """Load NAT sessions data from file and prepare indexes"""
-        # TODO: In real implementation, this would use API (vppctl show nat44 sessions)
-        with open('/tmp/nat_sessions.json', 'r') as file:
-            data = json.load(file)
+        data = fwglobals.g.router_api.vpp_api.vpp.call('nat44_user_session_dump')
 
         # Prepare indexes for filtering
-        indexes = { key: {} for key in (data[0].keys()) }
+        indexes = { key: {} for key in self.order }
         dev_id_cache = fwglobals.g.db.get('router_api', {}).get('sw_if_index_to_dev_id', {})
         dev_id_type_cache = { ifc['dev_id']: ifc['type'] for ifc in fwglobals.g.router_cfg.get_interfaces() }
-        for idx, entry in enumerate(data):
-            entry['interface_type'] = None
-            for key, value in entry.items():
-                if key == 'sw_if_index': # value is VPP index for the interface
-                    value = dev_id_cache.get(value, value)
-                    data[idx][key] = value
-                    data[idx]['interface_type'] = dev_id_type_cache.get(value)
+        proto_name_by_bpp_num = {v: k for k, v in fwutils.proto_map.items()}
 
-                if not key in indexes:
-                    indexes[key] = {}
+        final_data = []
+        for idx, entry in enumerate(data):
+            dev_id = dev_id_cache.get(entry.sw_if_index) # lan nat can provide 4294967295 (0xffffffff), so return None
+            nat_entry = {
+                'source_ip': entry.inside_ip_address.compressed, # consider change to  entry.inside_ip_address._ip
+                'source_port': entry.inside_port,
+                'translated_source_ip': entry.outside_ip_address.compressed,
+                'translated_source_port': entry.outside_port,
+                'destination_ip': entry.ext_host_address.compressed,
+                'destination_port': entry.ext_host_port,
+                'translated_destination_ip': entry.ext_host_nat_address.compressed if entry.ext_host_nat_port else None,
+                'translated_destination_port': entry.ext_host_nat_port,
+                'sw_if_index': dev_id,
+                'protocol': proto_name_by_bpp_num[entry.protocol],
+                'packets': entry.total_pkts,
+                # Static Session = (entry.flags & 0x1 == True)
+                # LAN NAT 1to1 = (entry.flags & 0x200 == True)
+                'nat_type': 'static' if (entry.flags & 0x1 == True) or (entry.flags & 0x200 == True) else 'dynamic',
+                'interface_type': dev_id_type_cache.get(dev_id),
+            }
+
+            for key, value in nat_entry.items():
                 if value not in indexes[key]:
                     indexes[key][value] = set()
                 indexes[key][value].add(idx)
+            final_data.append(nat_entry)
 
-        self.cache.sessions = data
+        self.cache.sessions = final_data
         self.cache.indexes = indexes
         self.cache.last_update_time = time.time()
 
@@ -112,10 +126,10 @@ class FwNatSessionsManager:
     def convert_to_int_if_numeric(self, value):
         try:
             return int(value)
-        except ValueError:
+        except:
             return value
 
-    def get_sessions(self, pagination=None, depth=None, filters=None, reset=None, sort=None):
+    def get_sessions(self, pagination=None, depth=None, filters=None, sort=None, refresh=False):
         """
         Get NAT sessions filtered by the provided criteria
 
@@ -155,16 +169,12 @@ class FwNatSessionsManager:
                     for key, total_packets in aggregated.items()
                 ]
 
-            return { 'total': total, 'entries': _entries }
+            return { 'total': total, 'entries': _entries, 'last_update_time': self.cache.last_update_time }
 
         with self.cache.lock:
-            if not self.cache.sessions or not self._is_cache_valid():
+            if not self.cache.sessions or not self._is_cache_valid() or refresh:
                 self._load_data()
                 self._schedule_cleanup()
-
-            if reset:
-                todo = 'TODO'
-                # TODO: implement and call VPP reset API
 
             if not filters:
                 return _handle_return(self.cache.sessions.copy())
