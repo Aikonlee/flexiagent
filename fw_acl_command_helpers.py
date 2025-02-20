@@ -177,7 +177,7 @@ def _is_match_unique(match1, match2):
     return 1
 
 
-def _generate_acl_rules_vpp_params(source, destination, permit, is_ingress, acl_user_attr, add_last_deny_all_src=False):
+def generate_acl_rules_vpp_params(source, destination, permit, is_ingress, acl_user_attr, add_last_deny_all_src=False):
     """
     Generates VPP ACL rules based on source and destination match criteria.
 
@@ -268,7 +268,7 @@ def _generate_acl_rules_vpp_params(source, destination, permit, is_ingress, acl_
                 source_match_prev = source_match
 
     if add_last_deny_all_src:
-        last_acl, _, _ = _generate_acl_rules_vpp_params(
+        last_acl, _, _ = generate_acl_rules_vpp_params(
             source=None,
             destination=destination,
             permit=False,
@@ -298,7 +298,7 @@ def handle_app_fqdn_change(traffic_id, ports, protocols, prev_ip_addresses, ip_a
 
     # 3. update each acl with the updated IPs
     for acl_index, acl_parameters in acl_indexes.items():
-        acl_rules, _, _ = _generate_acl_rules_vpp_params(**acl_parameters)
+        acl_rules, _, _ = generate_acl_rules_vpp_params(**acl_parameters)
         fwglobals.g.router_api.vpp_api.vpp.call(
             'acl_add_replace',
             acl_index=ctypes.c_uint(acl_index).value,
@@ -333,7 +333,7 @@ def generate_add_acl_rule_commands(
 
     cmd_list = []
 
-    acl_rules, tags_based, app_ids = _generate_acl_rules_vpp_params(
+    acl_rules, tags_based, app_ids = generate_acl_rules_vpp_params(
         source=source,
         destination=destination,
         permit=permit,
@@ -552,7 +552,7 @@ def add_iptables_rule(if_address, source, destination, permit):
 
     cmd_list = []
 
-    acl_rules, tags_based, _ = _generate_acl_rules_vpp_params\
+    acl_rules, tags_based, _ = generate_acl_rules_vpp_params\
                             (source, destination, permit, False, None)
 
     if not acl_rules:

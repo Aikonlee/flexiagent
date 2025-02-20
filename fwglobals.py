@@ -34,7 +34,6 @@ import traceback
 import yaml
 from fwqos import FwQoS
 import fwutils
-import fwfirewall
 import threading
 import fw_os_utils
 import fw_vpp_coredump_utils

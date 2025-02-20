@@ -20,7 +20,9 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 ################################################################################
 
+import copy
 import re
+import time
 
 from urllib import parse as uparse
 
@@ -84,9 +86,10 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
         if reset_probes:
             self.probes = {}
             # Be optimistic and assume connectivity to all servers are OK
+            timestamp = time.time()
             for server in self.servers:
                 self.probes[server] = {
-                    'probes': [True] * self.probe_count,
+                    'probes': [(True,timestamp)] * self.probe_count,
                     'ok': True
                 }
 
@@ -96,8 +99,8 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
         self.current_server = (self.current_server + 1) % len(self.servers)
         return self.servers[self.current_server]
 
-    def update_connectivity(self, server, is_ok):
-        self.probes[server]['probes'].append(is_ok)
+    def update_connectivity(self, server, is_ok, timestamp):
+        self.probes[server]['probes'].append((is_ok,timestamp))
         del self.probes[server]['probes'][0]  # Keep WINDOWS SIZE
 
         # Deduce connectivity status to specific server.
@@ -105,7 +108,7 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
         # if connected, THRESHOLD failures is needed to deduce "no connectivity";
         # if not connected, THRESHOLD successes is needed to deduce "connectivity is back"
         #
-        successes = self.probes[server]['probes'].count(True)
+        successes = len([t for t in self.probes[server]['probes'] if t[0] == True])
         failures  = len(self.probes[server]['probes']) - successes
 
         if self.probes[server]['ok'] and failures >= self.threshold:
@@ -140,7 +143,7 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
         old_rtt = self.stats.get('rtt', 0.0)
         rtt = new_rtt if not old_rtt  else old_rtt + (new_rtt - old_rtt) / self.approx_factor
 
-        successes = self.probes[server]['probes'].count(True)
+        successes = len([t for t in self.probes[server]['probes'] if t[0] == True])
         failures  = len(self.probes[server]['probes']) - successes
 
         old_drop_rate = self.stats.get('drop_rate', 0)
@@ -167,6 +170,7 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
 
     def check_connectivity(self):
         server_address = self.get_next_server()
+        timestamp      = time.time()
         cmd = f"fping {server_address} -C 1 -q -R -I {self.dev} -t {self.probe_timeout} 2>&1"
         (ok, output) = fwutils.exec(cmd)
 
@@ -184,7 +188,7 @@ class FwWanMonitorRoute(fwroutes.FwRoute):
             new_rtt = sum(rtts) / len(rtts) if len(rtts) > 0 else 0
 
         ok = (new_rtt > 0)
-        is_connected = self.update_connectivity(server_address, ok)
+        is_connected = self.update_connectivity(server_address, ok, timestamp)
 
         # Now go and update metric of route, if connectivity was changed
         #
@@ -373,7 +377,7 @@ class FwWanMonitor(FwObject):
                 continue
             r.check_connectivity()
 
-    def check_internet(self, use_default_threshold=True, device_id=None):
+    def check_internet(self, use_default_threshold=True, device_id=None, time_window=None, min_probes=None):
         '''Checks if internet is reachable and works. Just checks that there are default routes
         that are OK from the PING perspective. In addition, if the 'url' was provided, ensures
         that DNS resolution works.
@@ -387,7 +391,11 @@ class FwWanMonitor(FwObject):
                               If it it False, the connectivity will be reported is there is at least
                               one successful probe. In other words the no connectivity is reported,
                               only if all probes failed.
-        :param device_id: dev_id of the WAN interface internet through which should be checked
+        :param device_id:     dev_id of the WAN interface internet through which should be checked
+        :param time_window:   this parameter limits number of latest probes taking for analysis
+                              by time. In seconds.
+        :param min_probes:    this parameter enforces no less then X last probes to be taken for
+                              analysis. It has precedence over 'time_window' parameter.
 
         :returns: True if internet is considered as reachable, False if it is not,
                   None if reachability can't be deduced for some reason, e.g. not enough
@@ -411,8 +419,15 @@ class FwWanMonitor(FwObject):
                 if r.ok:
                     return True
             else:                       # otherwise we use "at least one ok" threshold
-                for server in r.probes.keys():
-                    if any(r.probes[server]['probes']):
+                probes = copy.deepcopy(r.probes)
+                for server in probes.keys():
+                    server_probes = probes[server]['probes']
+                    if time_window:     # take last <time> probes if requested
+                        timestamp = time.time() - time_window
+                        server_probes = [t for t in server_probes if t[1] > timestamp]
+                    if min_probes and len(server_probes) < min_probes:
+                        server_probes = probes[server]['probes'][-min_probes:]
+                    if len([t[0] for t in server_probes if t[0] == True]) > 0:  # "at least one ok"
                         return True
 
         self.log.debug("check_internet: no usable WAN routes at the moment")

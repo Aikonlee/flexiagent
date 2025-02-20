@@ -61,7 +61,7 @@ class Application(FwApplicationInterface):
             'get_host_applications': '/lua/rest/v2/get/host/l7/stats.lua', # ?ifid=14&host=192.168.21.1&breed=false&ndpi_category=false&collapse_stats=false
         }
         data = self._read_db_data()
-        self.serverPort = data.get('serverPort', 9000)
+        self.serverPort = data.get('serverPort', '9000')
         self.affinity = data.get('affinity', 0)
         self.app_running = self.is_app_running()
 
@@ -92,15 +92,17 @@ class Application(FwApplicationInterface):
                 return
 
             # Install ntop repository
-            tmpfile = os.path.join(tempfile.gettempdir(), 'apt-ntop-stable.deb')
             distro = os.popen('lsb_release -rs').read().strip()
-            url = f'https://packages.ntop.org/apt-stable/{distro}/all/apt-ntop-stable.deb'
-            urllib.request.urlretrieve(url, tmpfile)
+            base_url = 'https://packages.ntop.org/apt-stable'
+            key_url = f'{base_url}/ntop.key'
+            repo_url = f'{base_url}/{distro}'
 
             commands = [
+                f'apt-key adv --fetch-keys {key_url}',
                 'apt-get update && apt-get install -y software-properties-common',
                 'add-apt-repository universe',
-                f'apt install {tmpfile}',
+                f'echo deb {repo_url}/ x64/ > /etc/apt/sources.list.d/ntop.list',
+                f'echo deb {repo_url}/ all/ >> /etc/apt/sources.list.d/ntop.list'
             ]
             fw_os_utils.run_linux_commands(commands)
 
@@ -153,7 +155,7 @@ class Application(FwApplicationInterface):
             tap_name = self._get_tap_name_from_if_name(interface['ifName'])
             new_lines.append(f'-i={tap_name}\n')
         # Port
-        new_lines.append(f'-w={params.get("serverPort", 9000)}\n')
+        new_lines.append(f'-w={params.get("serverPort", "9000")}\n')
         # Login
         new_lines.append('-l=0\n')
 
@@ -173,7 +175,7 @@ class Application(FwApplicationInterface):
             # Create databases of interfaces
             data = self._read_db_data()
             data['interfaces'] = params.get('interfaces', [])
-            data['serverPort'] = params.get('serverPort', 9000)
+            data['serverPort'] = params.get('serverPort', '9000')
             data['affinity'] = params.get('affinity', 0)
             self.serverPort = data['serverPort']
             self.affinity = data['affinity']
@@ -204,10 +206,12 @@ class Application(FwApplicationInterface):
                 commands.append('sudo apt remove -y pfring-dkms nprobe ntopng n2disk cento')
                 commands.append('sudo apt remove -y ntopng-data')
                 commands.append('sudo apt remove -y apt-ntop-stable')
-                commands.append('sudo rm /etc/apt/sources.list.d/ntop.list')
+                commands.append('sudo rm -f /etc/apt/sources.list.d/ntop.list')
                 commands.append('sudo apt remove -y ntop-license')
-                commands.append('sudo rm -rf /etc/ntopng/')
                 commands.append('sudo dpkg -P ntopng')
+
+            # Remove ntopng folder when removing only files, this is called when removing router package
+            commands.append('sudo rm -rf /etc/ntopng/')
 
             fw_os_utils.run_linux_commands(commands)
 
@@ -332,7 +336,7 @@ class Application(FwApplicationInterface):
                 self.watchdog_counter = 0
                 self.app_running = False
 
-            if fw_os_utils.vpp_does_run():
+            if fw_os_utils.vpp_does_run() and self.is_daemon_running():
                 # Remove tap interfaces from vpp
                 data = self._read_db_data()
                 interfaces = data.get('taps', [])
@@ -353,9 +357,14 @@ class Application(FwApplicationInterface):
         # If affinity larger than number of CPUs, use 0 - could be if HW modified
         if affinity >= os.cpu_count():
             affinity = 0
-        ntop_pid = fw_os_utils.pid_of('ntopng-main')
+        SET_AFFINITY_TRIALS = 30
+        for t in range(SET_AFFINITY_TRIALS):
+            ntop_pid = fw_os_utils.pid_of('ntopng-main')
+            if ntop_pid: break
+            time.sleep(1)
         if ntop_pid:
             os.sched_setaffinity(int(ntop_pid), {affinity})
+        self.log.debug(f'Setting affinity for NTOP-NG: pid={ntop_pid}, affinity={affinity}')
 
     def on_watchdog(self):
         # Sometimes after start, service is not running and it causes configuration loop (start /stop)
@@ -373,6 +382,13 @@ class Application(FwApplicationInterface):
         try:
             status = subprocess.check_output(['systemctl', 'is-active', 'ntopng']).decode().strip()
             return True if status=='active' else False
+        except:
+            return False
+
+    def is_daemon_running(self):
+        try:
+            status = subprocess.check_output(['fwagent', 'show', '--status', 'daemon']).decode().strip()
+            return True if status=='running' else False
         except:
             return False
 

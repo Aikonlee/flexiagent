@@ -600,7 +600,7 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
 
         linux_inf = psutil.net_if_addrs()
         linux_dns = get_linux_dns()
-        vpp_does_run = fw_os_utils.vpp_does_run() and fwglobals.g.router_api.state_is_started()
+        vpp_does_run = fw_os_utils.vpp_does_run()
         vpp_if_name_by_tap = vpp_get_tap_inject_mapping() if vpp_does_run else {}
 
         for (if_name, addrs) in list(linux_inf.items()):
@@ -1884,7 +1884,7 @@ def reset_device_config(pppoe=False, recovery_netplan=False):
     if pppoe:
         fwpppoe.pppoe_remove()
     if recovery_netplan:
-        fwnetplan.deactivate_recovery_netplan()
+        fwnetplan.stop_recovery_netplan()
 
 def reset_agent_cfg():
     if os.path.exists(fwglobals.g.CONN_FAILURE_FILE):

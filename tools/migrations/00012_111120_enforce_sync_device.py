@@ -38,12 +38,16 @@ import fwutils
 from fwrouter_cfg import FwRouterCfg
 from sqlitedict import SqliteDict
 
+from build.config import config
+
+data_db = f'{config.folders.data}/.data.sqlite'
+
 def _enforce_sync_device():
     """ We are forcing sync in upgrade because sync should update device router configuration
     items with new parameters added in the latest flexiManage. For example, the 'pci' field
     in the add-tunnel request.
     """
-    db = SqliteDict("/etc/flexiwan/agent/.data.sqlite", autocommit=True)
+    db = SqliteDict(data_db, autocommit=True)
     db['signature'] = 'enforce-sync-device'
 
 def migrate(prev_version, new_version, upgrade):

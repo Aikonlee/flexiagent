@@ -799,6 +799,8 @@ class FWROUTER_API(FwCfgRequestHandler):
                     if new['addr'] is None and fwutils.is_bridged_interface(dev_id):
                         continue
                     self.frr.ospf_network_update(dev_id, new['addr'])
+                elif new['type'] == 'wan' and new['type'] == old['type']:
+                    fwtranslate_add_firewall_policy.firewall_handle_wan_addr_change(dev_id)
 
     def _get_monitor_interfaces(self, cached=True):
         '''Retrieves interfaces from the configuration database, fetches their

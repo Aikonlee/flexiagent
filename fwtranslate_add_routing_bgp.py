@@ -168,7 +168,7 @@ def add_routing_bgp(params):
     for neighbor in neighbors:
         vtysh_commands += _get_neighbor_address_family_frr_commands(neighbor)
 
-    networks = params.get('networks', [])
+    networks = list(params.get('networks', []))
 
     # Get networks managed by installed applications.
     # The function below returns dictionary, where keys are application identifiers,
