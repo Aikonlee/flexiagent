@@ -61,7 +61,7 @@ class FwNatSessionsManager:
         ]
 
     def _load_data(self):
-        """Load NAT sessions data from file and prepare indexes"""
+        """Load NAT sessions data from VPP and prepare indexes"""
         data = fwglobals.g.router_api.vpp_api.vpp.call('nat44_user_session_dump')
 
         # Prepare indexes for filtering

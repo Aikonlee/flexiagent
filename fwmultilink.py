@@ -307,9 +307,6 @@ class FwMultilink(FwObject):
                 'fallback': vpp_rule.counter_fallback,
             }
 
-        # dev_id_cache = fwglobals.g.db.get('router_api', {}).get('sw_if_index_to_dev_id', {})
-        # tunnel_num_cache = fwglobals.g.db.get('router_api', {}).get('sw_if_index_to_tunnel_num', {})
-
         vpp_labels = fwglobals.g.router_api.vpp_api.vpp.call('fwabf_label_dump')
         for vpp_label in vpp_labels:
             if not vpp_label.sw_if_indexes:
