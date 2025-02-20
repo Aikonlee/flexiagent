@@ -289,3 +289,39 @@ class FwMultilink(FwObject):
 
     def unset_acl_to_rule_id(self, acl_index):
         self.db.delete(f'acl_to_rule_id/{acl_index}')
+
+    def get_stats(self, reset=False):
+        stats = { 'rules': {}, 'labels': {} }
+
+        if reset:
+            fwglobals.g.router_api.vpp_api.vpp.call('fwabf_label_reset_stats')
+            fwglobals.g.router_api.vpp_api.vpp.call('fwabf_policy_reset_stats')
+
+        vpp_rules = fwglobals.g.router_api.vpp_api.vpp.call('fwabf_policy_dump')
+        for vpp_rule in vpp_rules:
+            manage_id = fwglobals.g.router_api.multilink.get_id_by_acl_index(vpp_rule.acl_index)
+            stats['rules'][manage_id] = {
+                'matched': vpp_rule.counter_matched,
+                'applied': vpp_rule.counter_applied,
+                'dropped': vpp_rule.counter_dropped,
+                'fallback': vpp_rule.counter_fallback,
+            }
+
+        # dev_id_cache = fwglobals.g.db.get('router_api', {}).get('sw_if_index_to_dev_id', {})
+        # tunnel_num_cache = fwglobals.g.db.get('router_api', {}).get('sw_if_index_to_tunnel_num', {})
+
+        vpp_labels = fwglobals.g.router_api.vpp_api.vpp.call('fwabf_label_dump')
+        for vpp_label in vpp_labels:
+            if not vpp_label.sw_if_indexes:
+                continue # not in use
+
+            manage_id = fwglobals.g.router_api.multilink.get_label_name_by_id(vpp_label.label)
+
+            stats['labels'][manage_id] = {
+                'hits': vpp_label.hits,
+                'misses': vpp_label.misses,
+                'enforced_hits': vpp_label.enforced_hits,
+                'enforced_misses': vpp_label.enforced_misses,
+            }
+
+        return stats

@@ -288,3 +288,19 @@ def setup_firewall_iptables_rules (is_add, dev_id):
                 fwglobals.log.error(f'Outbound firewall: Cannot get ip address for interface {dev_id}')
 
     return
+
+def get_stats(reset=False):
+    if reset:
+        fwglobals.g.router_api.vpp_api.vpp.call('acl_reset_counters')
+
+    stats = {}
+    firewall_db_mapping = get_ids_to_acl_mapping()
+    firewall = fwglobals.g.router_api.vpp_api.vpp.call('acl_get_counters')
+    for rule_id, rule_acl_index in firewall_db_mapping.items():
+        if 'egress' in rule_id:
+            continue
+
+        rule_manage_id = rule_id.split(':')[0]
+        stats[rule_manage_id] = firewall.matches[rule_acl_index]
+
+    return stats
