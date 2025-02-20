@@ -434,10 +434,11 @@ class FWAGENT_API(FwObject):
 
     def _get_router_stats(self, params):
         try:
-            if not fwglobals.g.router_api.state_is_started():
-                return {'ok': 0, 'message': 'device is not running' }
-
             data = {}
+
+            if not fwglobals.g.router_api.state_is_started():
+                return {'ok': 1, 'message': data }
+
             for type_request in params:
                 type_name = type_request.pop('type') # exclude the "type" and use all the rest as kwargs.
                 if type_name == 'nat':
