@@ -134,7 +134,12 @@ class Application(FwApplicationInterface):
             json.dump(data, json_file)
 
     def _get_tap_name_from_if_name(self, if_name):
+        # Interfaces can have up to 15 characters, but we append 9 additional characters.
+        # To ensure uniqueness and stay within length limits, we retain only the last 6 characters.
+        if len(if_name) > 6:
+            if_name = if_name[-6:]
         return f'tap_{if_name}.ntop'
+
 
     def _provision_ntop_conf_file(self, params):
         prev_file = self.ntop_conf + "~"
