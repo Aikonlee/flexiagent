@@ -173,7 +173,7 @@ class FwWatchdogConnection(FwObject):
             signature = fwutils.get_device_config_signature()
             if signature != self.router_cfg_signature:
                 self.router_cfg_signature = signature
-                self.recovery.router_cfg_changed = time.time()
+                self.recovery.router_cfg_changed_at = time.time()
 
     def update_connection_status(self, connected):
 
@@ -191,8 +191,9 @@ class FwWatchdogConnection(FwObject):
                 return      # Ignore the first failure - give it one more chance
             if fwglobals.g.wan_monitor.check_internet(use_default_threshold=False, time_window=120, min_probes=5):
                 return      # If WAN Monitor has at least one not dead WAN interface in last 2 minutes, don't recover
+            start_time = time.time()
             fwutils.fwdump(filename="connection_recovery")
-            self.recovery.start()
+            self.recovery.start(start_time=start_time)
         else:
             self.recovery.update_connection_status(connected)
 
