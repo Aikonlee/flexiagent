@@ -56,7 +56,8 @@
     "exec_file_suffix": "fwrun",
     "pppoe": {
         "provider_filename": "flexiwan-dsl-provider",
-        "usepeerdns_filename": "0000usepeerdns_flexiwan"
+        "usepeerdns_filename": "0000usepeerdns_flexiwan",
+        "if_name_prefix": "ppp"
     },
     "netplan": {
         "edge_ui_backup_extension": "fworig",
