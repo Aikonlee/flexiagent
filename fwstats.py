@@ -32,7 +32,6 @@ import warnings
 
 warnings.filterwarnings(action="ignore", message="ignoring.*/sys/class/hwmon/hwmon", category=RuntimeWarning, module=".*psutil")
 import copy
-import csv
 import math
 import time
 import os
@@ -160,40 +159,6 @@ class FwStatistics(FwObject):
 
         return states
 
-    def _get_dhcp_status(self):
-        leases = {}
-
-        files = [
-            fwglobals.g.KEA_DHCP_LEASE_DB_FILE + '.2', # start with the second to prioritize the latest
-            fwglobals.g.KEA_DHCP_LEASE_DB_FILE
-        ]
-
-        for file in files:
-            if not os.path.exists(file):
-                continue
-
-            with open(file) as csv_file:
-                rows = csv.DictReader(csv_file)
-                # latest_leases = {} #"rows" might contain multiple entries for same mac address. Only the latest is the updated
-                for row in rows:
-                    mac = row.get('hwaddr', '')
-                    leases[mac] = {
-                        'address':          row.get('address', ''),
-                        'hwaddr':           mac,
-                        'client_id':        row.get('client_id', ''),
-                        'valid_lifetime':   row.get('valid_lifetime', ''),
-                        'expire':           row.get('expire', ''),
-                        'subnet_id':        row.get('subnet_id', ''),
-                        'fqdn_fwd':         row.get('fqdn_fwd', ''),
-                        'fqdn_rev':         row.get('fqdn_rev', ''),
-                        'hostname':         row.get('hostname', ''),
-                        'state':            row.get('state', ''),
-                        'user_context':     row.get('user_context'),
-                        'active':           row.get('valid_lifetime', '') != '0'
-                    }
-
-        return { 'leases': list(leases.values()) }
-
     def _update_stats(self, renew_lte_wifi_stats=True, add_bgp_stats=False):
         """Update statistics dictionary using values retrieved from VPP interfaces.
 
@@ -261,7 +226,7 @@ class FwStatistics(FwObject):
                     self.stats['period'] = self.stats['time'] - prev_stats['time']
                     self.stats['running'] = True if fw_os_utils.vpp_does_run() else False
                     self.stats['vrrp'] = self._get_vrrp_status()
-                    self.stats['dhcp'] = self._get_dhcp_status()
+                    self.stats['dhcp'] = { 'leases': fwglobals.g.dhcp_server.get_leases() }
 
         if renew_lte_wifi_stats:
             self.stats['lte_stats'] = fwglobals.g.modems.get_stats()
