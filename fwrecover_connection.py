@@ -114,11 +114,11 @@ class _RecoverRouterConfiguration(_RecoverAbstract):
     time the user consider could fit the production.
     '''
     def start(self):
-        if not self.recover.router_cfg_changed:
+        if not self.recover.router_cfg_changed_at:
             self.log.debug("router configuration was not changed since watchdog start")
             return
 
-        elapsed = time.time() - self.recover.router_cfg_changed
+        elapsed = self.recover.started_at - self.recover.router_cfg_changed_at
         window  = fwglobals.g.cfg.WATCHDOG_ROUTER_CFG_WINDOW
         if elapsed > window:
             self.log.debug(f"router configuration was not changed in last {window} seconds")
@@ -220,7 +220,8 @@ class FwRecoverConnection(FwObject):
             _RecoverNetplan(self),
         ]
         self.active_recovery    = self._restore_active_recovery()
-        self.router_cfg_changed = None
+        self.router_cfg_changed_at = None
+        self.started_at            = None
 
     def _change_state(self, state, reason=""):
         log_line = f'{self.state} -> {state} ({reason})' if reason else \
@@ -252,11 +253,14 @@ class FwRecoverConnection(FwObject):
     def is_idle(self):
         return (self.state == FwRecoveryState.IDLE)
 
-    def start(self):
+    def start(self, start_time):
         self.log.debug("start recovery")
+        self.started_at = start_time if start_time else time.time()
+
         if self.active_recovery:
             self.active_recovery.stop(recovered=False)
             self.active_recovery = None
+
         for recovery in self.recoveries:
             recovery.start()
             if recovery.state == FwRecoveryState.IN_PROGRESS:
