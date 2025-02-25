@@ -161,32 +161,38 @@ class FwStatistics(FwObject):
         return states
 
     def _get_dhcp_status(self):
-        leases = []
+        leases = {}
 
-        if not os.path.exists(fwglobals.g.KEA_DHCP_LEASE_DB_FILE):
-            return { 'leases': leases }
+        files = [
+            fwglobals.g.KEA_DHCP_LEASE_DB_FILE + '.2', # start with the second to prioritize the latest
+            fwglobals.g.KEA_DHCP_LEASE_DB_FILE
+        ]
 
-        with open(fwglobals.g.KEA_DHCP_LEASE_DB_FILE) as csv_file:
-            rows = csv.DictReader(csv_file)
-            latest_leases = {} #"rows" might contain multiple entries for same mac address. Only the latest is the updated
-            for row in rows:
-                mac = row.get('hwaddr', '')
-                latest_leases[mac] = {
-                    'address':          row.get('address', ''),
-                    'hwaddr':           mac,
-                    'client_id':        row.get('client_id', ''),
-                    'valid_lifetime':   row.get('valid_lifetime', ''),
-                    'expire':           row.get('expire', ''),
-                    'subnet_id':        row.get('subnet_id', ''),
-                    'fqdn_fwd':         row.get('fqdn_fwd', ''),
-                    'fqdn_rev':         row.get('fqdn_rev', ''),
-                    'hostname':         row.get('hostname', ''),
-                    'state':            row.get('state', ''),
-                    'user_context':     row.get('user_context'),
-                }
-            leases += list(latest_leases.values())
+        for file in files:
+            if not os.path.exists(file):
+                continue
 
-        return { 'leases': leases }
+            with open(file) as csv_file:
+                rows = csv.DictReader(csv_file)
+                # latest_leases = {} #"rows" might contain multiple entries for same mac address. Only the latest is the updated
+                for row in rows:
+                    mac = row.get('hwaddr', '')
+                    leases[mac] = {
+                        'address':          row.get('address', ''),
+                        'hwaddr':           mac,
+                        'client_id':        row.get('client_id', ''),
+                        'valid_lifetime':   row.get('valid_lifetime', ''),
+                        'expire':           row.get('expire', ''),
+                        'subnet_id':        row.get('subnet_id', ''),
+                        'fqdn_fwd':         row.get('fqdn_fwd', ''),
+                        'fqdn_rev':         row.get('fqdn_rev', ''),
+                        'hostname':         row.get('hostname', ''),
+                        'state':            row.get('state', ''),
+                        'user_context':     row.get('user_context'),
+                        'active':           row.get('valid_lifetime', '') != '0'
+                    }
+
+        return { 'leases': list(leases.values()) }
 
     def _update_stats(self, renew_lte_wifi_stats=True, add_bgp_stats=False):
         """Update statistics dictionary using values retrieved from VPP interfaces.
