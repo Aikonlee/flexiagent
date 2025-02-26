@@ -76,9 +76,9 @@ class FwPppoeConnection():
         if not linux_if_name:
             fwglobals.log.error(f"FwPppoeConnection(): _initialize_interface_names(): cannot find linux_if_name for {self.dev_id}")
             return
-        
+
         self.linux_if_name = linux_if_name
-        self.ppp_if_name = f'ppp-{self.linux_if_name}'
+        self.ppp_if_name = f'{fwglobals.config.pppoe.if_name_prefix}-{self.linux_if_name}'
         self.if_name = self.linux_if_name
 
         vpp_does_run = fw_os_utils.vpp_does_run()

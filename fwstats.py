@@ -305,6 +305,7 @@ class FwStatistics(FwObject):
         reconfig                     = self.device_info.get('reconfig',"")
         ikev2_certificate_expiration = self.device_info.get('ikev2', {})
         apps_stats = fwglobals.g.applications_api.get_stats()
+        recovery = fwglobals.g.watchdog.get_connection_recovery_state()
 
         # If the list of updates is empty, append a dummy update to
         # set the most up-to-date status of the router. If not, update
@@ -338,7 +339,7 @@ class FwStatistics(FwObject):
                 'alerts': fwglobals.g.notifications.alerts,
                 'alerts_hash': fwglobals.g.notifications.get_alerts_hash(),
                 'wan_monitoring': fwglobals.g.wan_monitor.get_stats(),
-                'recovery': {"state": fwglobals.g.watchdog.get_connection_recovery_state()},
+                'recovery': recovery,
             }
             res_update_list.append(info)
         else:
@@ -350,7 +351,7 @@ class FwStatistics(FwObject):
             res_update_list[-1]['health'] = self._get_system_health()
             res_update_list[-1]['ikev2'] = ikev2_certificate_expiration
             res_update_list[-1]['wan_monitoring'] = fwglobals.g.wan_monitor.get_stats()
-            res_update_list[-1]['recovery'] = fwglobals.g.watchdog.get_connection_recovery_state()
+            res_update_list[-1]['recovery'] = recovery
         return res_update_list
 
     def _prepare_tunnel_info(self, tunnel_ids):
