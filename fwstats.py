@@ -87,7 +87,6 @@ class FwStatistics(FwObject):
             'alerts':               {},
             'alerts_hash':          '',
             'wan_monitoring':       {},
-            'dhcp':                 {},
         }
 
     def __enter__(self):
@@ -226,7 +225,6 @@ class FwStatistics(FwObject):
                     self.stats['period'] = self.stats['time'] - prev_stats['time']
                     self.stats['running'] = True if fw_os_utils.vpp_does_run() else False
                     self.stats['vrrp'] = self._get_vrrp_status()
-                    self.stats['dhcp'] = { 'leases': fwglobals.g.dhcp_server.get_leases() }
 
         if renew_lte_wifi_stats:
             self.stats['lte_stats'] = fwglobals.g.modems.get_stats()
@@ -260,7 +258,6 @@ class FwStatistics(FwObject):
                 'alerts': fwglobals.g.notifications.calculate_alerts(stats['tunnel_stats'], system_health),
                 'alerts_hash': fwglobals.g.notifications.get_alerts_hash(),
                 'wan_monitoring': fwglobals.g.wan_monitor.get_stats(),
-                'dhcp': stats['dhcp'],
             })
 
     def _get_system_health(self):
@@ -341,7 +338,6 @@ class FwStatistics(FwObject):
                 'alerts': fwglobals.g.notifications.alerts,
                 'alerts_hash': fwglobals.g.notifications.get_alerts_hash(),
                 'wan_monitoring': fwglobals.g.wan_monitor.get_stats(),
-                'dhcp': {},
                 'recovery': {"state": fwglobals.g.watchdog.get_connection_recovery_state()},
             }
             res_update_list.append(info)
