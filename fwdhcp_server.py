@@ -20,6 +20,7 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 ################################################################################
 
+import csv
 import ipaddress
 import json
 import os
@@ -370,6 +371,45 @@ class FwDhcpServer(FwObject):
 
         ranges = list(map(lambda range_arr: { 'pool': f'{range_arr[0]}-{range_arr[1]}' }, ranges))
         return ranges
+
+    def get_leases(self):
+        """Get leases from the lease database.
+        """
+        leases = {}
+        try:
+            files = [
+                fwglobals.g.KEA_DHCP_LEASE_DB_FILE + '.2', # start with the second to prioritize the latest
+                fwglobals.g.KEA_DHCP_LEASE_DB_FILE
+            ]
+
+            for file in files:
+                if not os.path.exists(file):
+                    continue
+
+                with open(file) as csv_file:
+                    rows = csv.DictReader(csv_file)
+                    # latest_leases = {} #"rows" might contain multiple entries for same mac address. Only the latest is the updated
+                    for row in rows:
+                        mac = row.get('hwaddr', '')
+                        leases[mac] = {
+                            'address':          row.get('address', ''),
+                            'hwaddr':           mac,
+                            'client_id':        row.get('client_id', ''),
+                            'valid_lifetime':   row.get('valid_lifetime', ''),
+                            'expire':           row.get('expire', ''),
+                            'subnet_id':        row.get('subnet_id', ''),
+                            'fqdn_fwd':         row.get('fqdn_fwd', ''),
+                            'fqdn_rev':         row.get('fqdn_rev', ''),
+                            'hostname':         row.get('hostname', ''),
+                            'state':            row.get('state', ''),
+                            'user_context':     row.get('user_context'),
+                            'active':           row.get('valid_lifetime', '') != '0'
+                        }
+        except Exception as e:
+            self.log.error(f"get_leases() failed: {str(e)}")
+
+        return list(leases.values())
+
 
 def restore_config_safe():
     '''This function calls a function within dhcp_server even if the agent object is not initialized
