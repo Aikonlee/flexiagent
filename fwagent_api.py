@@ -64,6 +64,7 @@ fwagent_api = {
     'upgrade-linux-sw':              '_upgrade_linux_sw',
     'get-bgp-status':                '_get_bgp_status',
     'get-router-stats':              '_get_router_stats',
+    'get-dhcp-status':               '_get_dhcp_status',
 }
 
 class FWAGENT_API(FwObject):
@@ -457,3 +458,14 @@ class FWAGENT_API(FwObject):
         except Exception as e:
             return {'ok': 0, 'message': str(e) }
 
+    def _get_dhcp_status(self, params):
+        """Get DHCP Status.
+
+        :param params: Parameters from flexiManage.
+
+        :returns: Dictionary with DHCP Status.
+        """
+        try:
+            return {'ok': 1, 'message': fwglobals.g.dhcp_server.get_leases() }
+        except Exception as e:
+            return {'ok': 0, 'message': str(e) }
