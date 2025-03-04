@@ -731,7 +731,7 @@ class FwAgent(FwObject):
                     'seq':          seq,
                     'msg':          request
                 }
-                outgoing_messages = fwglobals.g.message_handler.handle_incoming_message(incoming_message, block=True)
+                outgoing_messages = fwglobals.g.message_handler.handle_incoming_message(incoming_message)
                 if not outgoing_messages and ignore_errors == False:
                     raise Exception(f'failed to inject request #{seq} in {filename}: got no reply')
                 reply = outgoing_messages[0]['msg']
@@ -1405,19 +1405,27 @@ def handle_cli_command(args):
     {
         command: 'configure',
         configure: 'router',
+        router: 'interfaces',
         interfaces: 'create',
         params.addr: '8.8.8.8/32',
         params.host_if_name: 'test',
         params.type: 'lan',
-        router: 'interfaces'
     }
 
     The derived CLI module name will be: "fwcli_configure_router"
     The derived function name will be: "interfaces_create"
 
     Comments inside the function are based on the example above.
-
     """
+
+    # Create C-like static variable that counts invocations of this method
+    #
+    if not hasattr(handle_cli_command, 'seq'):
+        handle_cli_command.seq = 0  # Initialize counter once
+    else:
+        handle_cli_command.seq += 1
+
+
     cli_module_name = f'fwcli'
     cli_func_name        = ''
     cli_params      = {}
@@ -1432,8 +1440,8 @@ def handle_cli_command(args):
 
         cli_func_name += f'_{step}' # -> _interfaces
         # start building cli params immediately whenever the step argument
-        # IS already a function name, for example, with this command:
-        # fwagent configure jobs update ...
+        # is already a function name, for example, with this command:
+        # fwagent configure router interfaces create...
         if not step in args.__dict__:
             _build_cli_params()
             return
@@ -1464,18 +1472,44 @@ def handle_cli_command(args):
         print(f'failed to identify function out of command')
         return -1
 
+    # Format command as a flexiManage->flexiEdge message.
+    # This is needed to fit message queue handling infrastructure.
+    #
+    cli_message = {
+        'seq': handle_cli_command.seq,
+        'msg': {
+            "message":         "cli-command",
+            "cli_module_name": cli_module_name,
+            "cli_func_name":   cli_func_name,
+            "params":          cli_params,
+        }
+    }
+
     try:
-        f = getattr(fwglobals.cli_modules[cli_module_name], cli_func_name)
-        ret = f(**cli_params)
-        if ret:
-            ret_str = str(ret) if type(ret) != dict else json.dumps(ret, indent=2, sort_keys=True)
-            print(ret_str)
-    except AttributeError:
-        print(f'{cli_func_name}({cli_params if cli_params else ""}) failed: function not found in {cli_module_name}.py')
-        return -1
+        # inject_requests() returns following object:
+        #   {
+        #     'seq': 12345
+        #     'msg': {
+        #         "ok":      [0|1]
+        #         "message": <error string if "ok" is 0 or ''>
+        #         "ret":     <return value of CLI target function or error string if "ok" is 0>
+        #     }
+        #   }
+        #
+        reply = daemon_rpc('api', api_name='inject_requests', json_requests=cli_message)['msg']
+        if not reply:
+            raise Exception("inject_requests() didn't return reply")
+        if reply.get('ok') == 0:
+            err = reply.get('message', reply.get('ret', "unknown error"))
+            raise Exception(err)
+        ret_val = reply.get('ret', {})
+        ret_str = json.dumps(ret_val, indent=2, sort_keys=True)
+        print(ret_str)
+        return 0        # shell OK
+
     except Exception as e:
-        print(f'{cli_func_name}({cli_params if cli_params else ""}) failed: {str(e)}')
-        return -1
+        print(f'error: {cli_func_name}({cli_params if cli_params else ""}) failed with: {str(e)}')
+        return -1       # shell ERROR
 
 
 if __name__ == '__main__':

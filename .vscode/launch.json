@@ -74,6 +74,20 @@
             }
         },
         {
+            "name": "fwtool",
+            "type": "python",
+            "request": "launch",
+            "program": "${workspaceFolder}/tools/fwtool/fwtool.py",
+            "console": "integratedTerminal",
+            "args": [
+                "jobs", "update",
+                "--job_id", "12345",
+                "--request", "upgrade-device-sw",
+                "--command", "Device upgrade pre-check",
+                "--job_error", "Failed to extract installed version"
+            ]
+        },
+        {
             "name": "fwagent reset",
             "type": "python",
             "request": "launch",

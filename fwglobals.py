@@ -83,6 +83,9 @@ modules = {
     'fwapplications_api': { 'module': __import__('fwapplications_api'), 'sync': True,  'object': 'applications_api' }, # fwglobals.g.applications_api,
 }
 
+# CLI COMMANDS invoke remote procedures of the running instance of fwagent.
+# IMPORTANT! If you don't need to access running agent, use 'fwtool'!
+#
 cli_commands = {
     'configure':    {'help': 'Configure flexiEdge components', 'modules': []},
 }
@@ -184,6 +187,9 @@ request_handlers = {
     # OS API
     'exec_timeout':                {'name': '_call_os_api', 'processing': {'synchronous': True, 'exclusive': False}},
     'get_file':                    {'name': '_call_os_api', 'processing': {'synchronous': True, 'exclusive': False}},
+
+    # CLI
+    'cli-command':                 {'name': '_call_cli_command', 'sign': False},
 }
 
 g             = None
@@ -758,6 +764,29 @@ class Fwglobals(FwObject):
     def _call_applications_api(self, request):
         return self.applications_api.call(request)
 
+    def _call_cli_command(self, request):
+        cli_module_name = request['cli_module_name']
+        cli_func_name   = request['cli_func_name']
+        cli_func_params = request['params']
+
+        f = getattr(cli_modules[cli_module_name], cli_func_name)
+        ret = f(**cli_func_params)
+
+        # To be aligned with infrastructure that handles requests from flexiManage,
+        # implementation of CLI command should return following object:
+        #   {
+        #       'ok':  [ 0|1 ],
+        #       'ret': [ <serializable object> | <error string> ]
+        #   }
+        # To make life of developers a bit easier, we enable the command functions
+        # to return anything, and then we format it as needed:
+        #
+        if ret is None:
+            return {'ok': 1}
+        if not isinstance(ret, dict) or 'ret' not in ret:
+            return {'ok': 1, "ret": ret}
+        return ret
+
     def inject_request(self, request, activity=""):
         """Handle injected (not originated from flexiManage) request.
 
@@ -792,8 +821,6 @@ class Fwglobals(FwObject):
                 self.handle_request_lock.acquire()
 
             req    = request['message']
-            params = request.get('params')
-
             handler      = request_handlers.get(req)
             handler_func = getattr(self, handler.get('name'))
 
