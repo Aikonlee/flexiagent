@@ -43,6 +43,7 @@ sys.path.append(agent_dir)
 
 from applications.fwapplication_interface import FwApplicationInterface
 import fw_os_utils
+from build.config import config
 
 COUNT_TO_APPLY_WATCHDOG = 10
 
@@ -157,6 +158,15 @@ class Application(FwApplicationInterface):
         # At the end of the file include the relevant config
         # Interfaces
         for interface in params['interfaces']:
+            # PPPoE is a TUN interface, and spanning between TAP and TUN is not supported in VPP.
+            # Additionally, the DPDK TUN interface used by PPPoE lacks proper span functionality.
+            # As a workaround, for PPPoE interfaces, use the Linux interface name directly
+            # without TAP and span configuration.
+            #
+            if interface['ifType'] == 'pppoe':
+                new_lines.append(f'-i={config.pppoe.if_name_prefix}-{interface["ifName"]}\n')
+                continue
+
             tap_name = self._get_tap_name_from_if_name(interface['ifName'])
             new_lines.append(f'-i={tap_name}\n')
         # Port
@@ -308,6 +318,10 @@ class Application(FwApplicationInterface):
             data['taps'] = []
 
             for interface in interfaces:
+                # PPPoE should not have a tap interface. See explanation in _configure_tap_in_vpp
+                if interface['ifType'] == 'pppoe':
+                    continue
+
                 vpp_tap_name = self._configure_tap_in_vpp(interface['ifName'])
                 self._configure_span_in_vpp(interface['devId'], vpp_tap_name)
                 data['taps'].append({'devId':interface['devId'], 'vpp_tap_name':vpp_tap_name})

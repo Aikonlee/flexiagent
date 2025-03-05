@@ -744,7 +744,12 @@ class FwAgent(FwObject):
 
         if not json_requests:
             with open(filename, 'r') as f:  json_requests = f.read()
-        requests = json.loads(json_requests)
+        if isinstance(json_requests, str):
+            requests = json.loads(json_requests)
+        elif isinstance(json_requests, dict):
+            requests = json_requests
+        else:
+            raise Exception(f"not supported type of argument: {type(json_requests)}")
 
         if type(requests) is list:   # Take care of file with list of requests
             for (idx, req) in enumerate(requests):

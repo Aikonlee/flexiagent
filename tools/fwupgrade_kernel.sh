@@ -46,7 +46,7 @@ log() {
 
 update_jobs_db() {
     log "$1": "$2"
-    fwtool jobs update --job_id $JOB_ID --request 'upgrade-linux-sw' --command "$1" --job_error "$2"
+    fwagent configure jobs update --job_id $JOB_ID --request 'upgrade-linux-sw' --command "$1" --job_error "$2"
 }
 
 handle_upgrade_failure() {

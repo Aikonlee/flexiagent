@@ -83,9 +83,6 @@ modules = {
     'fwapplications_api': { 'module': __import__('fwapplications_api'), 'sync': True,  'object': 'applications_api' }, # fwglobals.g.applications_api,
 }
 
-# CLI COMMANDS invoke remote procedures of the running instance of fwagent.
-# IMPORTANT! If you don't need to access running agent, use 'fwtool'!
-#
 cli_commands = {
     'configure':    {'help': 'Configure flexiEdge components', 'modules': []},
 }
@@ -121,6 +118,7 @@ request_handlers = {
     'activate-sim-slot':                 {'name': '_call_agent_api', 'processing': {'synchronous': True, 'exclusive': False}},
     'get-device-certificate':            {'name': '_call_agent_api'},
     'get-bgp-status':                    {'name': '_call_agent_api', 'processing': {'synchronous': True, 'exclusive': False}},
+    'get-dhcp-status':                   {'name': '_call_agent_api'},
 
     # Aggregated API
     'aggregated':                   {'name': '_call_aggregated', 'sign': True},
