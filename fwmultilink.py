@@ -23,8 +23,8 @@
 import fwglobals
 import fwutils
 import json
-from sqlitedict import SqliteDict
 
+from fwsqlitedict import FwSqliteDict
 from fwobject import FwObject
 
 class FwMultilinkLink():
@@ -61,19 +61,22 @@ class FwMultilink(FwObject):
         # db['links']      - hash of FwMultilinkLink objects by dev-id/sw_if_index
         # db['vacant_ids'] - pool of available id-s.
 
-        self.db = SqliteDict(db_file, autocommit=True)
+        self.db = FwSqliteDict(db_file)
 
         if not fill_if_empty:
             return
 
-        if not 'labels' in self.db:
-            self.db['labels'] = {}
-        if not 'links' in self.db:
-            self.db['links'] = {}
-        if not 'vacant_ids' in self.db:
-            self.db['vacant_ids'] = list(range(256))  # VPP uses u8 to keep ID, hence limitation of 0-255
+        if 'labels' not in self.db:
+            self.db.put('labels', {})
+        if 'links' not in self.db:
+            self.db.put('links', {})
+        if 'vacant_ids' not in self.db:
+            self.db.put('vacant_ids', list(range(256))) # VPP uses u8 to keep ID, hence limitation of 0-255
         else:
-            self.db['vacant_ids'] = sorted(self.db['vacant_ids'])  # Reduce chaos a bit :)
+            self.db.put('vacant_ids', sorted(self.db.get('vacant_ids'))) # Reduce chaos a bit :)
+        if 'acl_to_rule_id' not in self.db:
+            self.db.put('acl_to_rule_id', {})
+
 
     def __enter__(self):
         return self
@@ -89,8 +92,9 @@ class FwMultilink(FwObject):
     def clean(self):
         """Clean DB
         """
-        self.db['labels'] = {}
-        self.db['vacant_ids'] = list(range(256))
+        self.db.put('labels', {})
+        self.db.put('vacant_ids', list(range(256)))
+        self.db.put('acl_to_rule_id', {})
 
     def dumps(self):
         """Prints content of database into string
@@ -105,6 +109,11 @@ class FwMultilink(FwObject):
         db_keys = sorted(self.db.keys())
         dump = [ { key: self.db[key] } for key in db_keys]
         return json.dumps(dump, indent=2, sort_keys=True, cls=fwutils.FwJsonEncoder)
+
+    def get_label_name_by_id(self, vpp_label_id):
+        for label_name, label in self.db.get('labels', []).items():
+            if label['id'] == vpp_label_id:
+                return label_name
 
     def get_label_ids_by_names(self, names, remove=False):
         """Maps label names into label id-s.
@@ -121,8 +130,8 @@ class FwMultilink(FwObject):
         # modifications in the object memory, so we have to replace whole
         # root element. That is why we use temporary copies of root elements.
         #
-        labels     = self.db['labels']
-        vacant_ids = self.db['vacant_ids']
+        labels     = self.db.get('labels')
+        vacant_ids = self.db.get('vacant_ids')
 
         gc_before = len(labels)
 
@@ -157,8 +166,8 @@ class FwMultilink(FwObject):
                         vacant_ids.insert(0, labels[name]['id'])
                         del labels[name]
 
-        self.db['labels']     = labels
-        self.db['vacant_ids'] = vacant_ids
+        self.db.put('labels', labels)
+        self.db.put('vacant_ids', vacant_ids)
 
         gc_after = len(labels)
 
@@ -251,13 +260,8 @@ class FwMultilink(FwObject):
         if out is None:
             return "_add_link: failed vppctl_cmd=%s" % vppctl_cmd
 
-        # Store link in database.
-        # We do it in so strange way, as self.db is SqliteDict object,
-        # and the last does not support in-memory modifications.
-        #
-        links = self.db['links']
-        links[link.link_id] = link
-        self.db['links'] = links
+        self.db.put(f'links/{link.link_id}', link)
+
 
     def _remove_link(self, link):
         # Deallocate label ID-s from database and convert them into string
@@ -272,13 +276,49 @@ class FwMultilink(FwObject):
         if out is None:
             return "_remove_link: failed vppctl_cmd=%s" % vppctl_cmd
 
-        # Remove link from database.
-        # We do it in so strange way, as self.db is SqliteDict object,
-        # and the last does not support in-memory modifications.
-        #
-        links = self.db['links']
-        del links[link.link_id]
-        self.db['links'] = links
+        self.db.delete(f'links/{link.link_id}')
 
     def get_link(self, dev_id):
         return self.db['links'].get(dev_id)
+
+    def set_acl_to_rule_id(self, acl_index, rule_id):
+        self.db.put(f'acl_to_rule_id/{acl_index}', rule_id)
+
+    def get_id_by_acl_index(self, acl_index):
+        return self.db.fetch(f'acl_to_rule_id/{acl_index}')
+
+    def unset_acl_to_rule_id(self, acl_index):
+        self.db.delete(f'acl_to_rule_id/{acl_index}')
+
+    def get_stats(self, reset=False):
+        stats = { 'rules': {}, 'labels': {} }
+
+        if reset:
+            fwglobals.g.router_api.vpp_api.vpp.call('fwabf_label_reset_stats')
+            fwglobals.g.router_api.vpp_api.vpp.call('fwabf_policy_reset_stats')
+
+        vpp_rules = fwglobals.g.router_api.vpp_api.vpp.call('fwabf_policy_dump')
+        for vpp_rule in vpp_rules:
+            manage_id = fwglobals.g.router_api.multilink.get_id_by_acl_index(vpp_rule.acl_index)
+            stats['rules'][manage_id] = {
+                'matched': vpp_rule.counter_matched,
+                'applied': vpp_rule.counter_applied,
+                'dropped': vpp_rule.counter_dropped,
+                'fallback': vpp_rule.counter_fallback,
+            }
+
+        vpp_labels = fwglobals.g.router_api.vpp_api.vpp.call('fwabf_label_dump')
+        for vpp_label in vpp_labels:
+            if not vpp_label.sw_if_indexes:
+                continue # not in use
+
+            manage_id = fwglobals.g.router_api.multilink.get_label_name_by_id(vpp_label.label)
+
+            stats['labels'][manage_id] = {
+                'hits': vpp_label.hits,
+                'misses': vpp_label.misses,
+                'enforced_hits': vpp_label.enforced_hits,
+                'enforced_misses': vpp_label.enforced_misses,
+            }
+
+        return stats

@@ -30,6 +30,7 @@ import yaml
 
 from shutil import copyfile
 
+import fwfirewall
 import fwglobals
 import fwutils
 import fwlte
@@ -62,6 +63,7 @@ fwagent_api = {
     'upgrade-device-sw':             '_upgrade_device_sw',
     'upgrade-linux-sw':              '_upgrade_linux_sw',
     'get-bgp-status':                '_get_bgp_status',
+    'get-router-stats':              '_get_router_stats',
     'get-dhcp-status':               '_get_dhcp_status',
 }
 
@@ -427,6 +429,31 @@ class FWAGENT_API(FwObject):
         """
         try:
             data = fwglobals.g.router_api.frr.get_bgp_summary_json()
+            return {'ok': 1, 'message': data }
+        except Exception as e:
+            return {'ok': 0, 'message': str(e) }
+
+    def _get_router_stats(self, params):
+        try:
+            data = {}
+
+            if not fwglobals.g.router_api.state_is_started():
+                return {'ok': 1, 'message': data }
+
+            for request_params in params:
+                request_type = request_params.pop('type') # exclude the "type" and use all the rest as kwargs.
+                if request_type == 'nat':
+                    data[request_type] = fwglobals.g.nat_manager.get_sessions(**request_params)
+                    continue
+
+                if request_type == 'firewall':
+                    data[request_type] = fwfirewall.get_stats(**request_params)
+                    continue
+
+                if request_type == 'path selection':
+                    data[request_type] = fwglobals.g.router_api.multilink.get_stats(**request_params)
+                    continue
+
             return {'ok': 1, 'message': data }
         except Exception as e:
             return {'ok': 0, 'message': str(e) }
