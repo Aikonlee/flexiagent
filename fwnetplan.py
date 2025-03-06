@@ -409,7 +409,7 @@ def add_remove_netplan_interface(is_add, dev_id, ip, gw, metric, dhcp, type, dns
         return (True, None)
 
     if fwutils.is_vlan_interface(dev_id=dev_id):
-        return add_remove_netplan_vlan(is_add, dev_id, ip, gw, metric, dhcp, type)
+        return add_remove_netplan_vlan(is_add, dev_id, ip, gw, metric, dhcp, type, dnsServers, dnsDomains)
 
     if fwpppoe.is_pppoe_interface(dev_id=dev_id):
         err_str = "add_remove_netplan_interface: PPPoE interface %s is not supported" % dev_id
@@ -796,7 +796,7 @@ def _update_cache(is_add, dev_id, ifname):
     else:
         fwutils.unset_dev_id_to_tap(dev_id)
 
-def add_remove_netplan_vlan(is_add, dev_id, ip, gw, metric, dhcp, type):
+def add_remove_netplan_vlan(is_add, dev_id, ip, gw, metric, dhcp, type,  dnsServers, dnsDomains):
     '''Add vlan section like below into Netplan file.
         vlans:
          eth1.10:
@@ -844,7 +844,7 @@ def add_remove_netplan_vlan(is_add, dev_id, ip, gw, metric, dhcp, type):
 
         config_section = {}
         config_section = _set_netplan_section_vlan(config_section, vlan_id, parent_dev_id)
-        config_section = _set_netplan_section_dhcp(config_section, dhcp, type, metric, ip, gw)
+        config_section = _set_netplan_section_dhcp(config_section, dhcp, type, metric, ip, gw, dnsServers, dnsDomains)
 
         if is_add == True:
             vlans[ifname] = config_section
