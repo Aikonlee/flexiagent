@@ -605,12 +605,17 @@ class FwPppoeClient(FwObject):
         if not self.interfaces:
             return None
 
+        if not dev_id and not if_name:
+            self.log.error('get_interface: both dev_id and if_name are missing')
+            return None
+
+        # Derive dev_id from if_name if not provided.
         if not dev_id:
-            if if_name:
-                dev_id = fwutils.get_interface_dev_id(if_name)
-            else:
-                self.log.error(f'get_interface: both dev_id and if_name are missing')
-                return None
+            dev_id = fwutils.get_interface_dev_id(if_name)
+        if not dev_id:
+            # Interface may not have a dev_id (e.g., BVI for bridged), meaning the provided
+            # interface is not PPPoE.
+            return None
 
         interface = self.interfaces.get(dev_id)
         if not interface:
