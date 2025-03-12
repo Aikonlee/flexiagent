@@ -718,15 +718,27 @@ class FwAgent(FwObject):
         :param ignore_errors: if False, failure to inject some of the loaded
                               requests will cause this function to return, so
                               rest of loaded requests will be not executed.
-        :param json_requests: string with one request or with list of requests
-                              formatted as json. E.g.
-                                '[ {"message": "get-device-stats"}, {"message": "get-device-info"} ]'
+        :param json_requests: EITHER
+                                string with one request or with list of requests
+                                formatted as json. E.g.
+                                    '[ {"message": "get-device-stats"}, {"message": "get-device-info"} ]'
+                              OR
+                                single request as a dict
                               String format is exactly same as a content of 'filename'.
                               The 'filename' is ignored, if 'json_requests' is provided.
         :returns: reply if one request only was injected. 'None' otherwise.
                   Note, to get reply for multiple requests you can inject aggregated request.
         """
-        def _inject_single_request(request, seq=1, ignore_errors=False):
+        def _inject_single_request(request, seq=None, ignore_errors=False):
+                if not seq:
+                    # Create C-like static variable that counts invocations of this method
+                    #
+                    if not hasattr(_inject_single_request, 'seq'):
+                        _inject_single_request.seq = 0  # Initialize counter once
+                    else:
+                        _inject_single_request.seq += 1
+                    seq = _inject_single_request.seq
+
                 incoming_message = {
                     'seq':          seq,
                     'msg':          request
@@ -748,8 +760,6 @@ class FwAgent(FwObject):
             requests = json.loads(json_requests)
         elif isinstance(json_requests, dict):
             requests = json_requests
-        else:
-            raise Exception(f"not supported type of argument: {type(json_requests)}")
 
         if type(requests) is list:   # Take care of file with list of requests
             for (idx, req) in enumerate(requests):
@@ -1422,15 +1432,6 @@ def handle_cli_command(args):
 
     Comments inside the function are based on the example above.
     """
-
-    # Create C-like static variable that counts invocations of this method
-    #
-    if not hasattr(handle_cli_command, 'seq'):
-        handle_cli_command.seq = 0  # Initialize counter once
-    else:
-        handle_cli_command.seq += 1
-
-
     cli_module_name = f'fwcli'
     cli_func_name        = ''
     cli_params      = {}
@@ -1477,44 +1478,69 @@ def handle_cli_command(args):
         print(f'failed to identify function out of command')
         return -1
 
-    # Format command as a flexiManage->flexiEdge message.
-    # This is needed to fit message queue handling infrastructure.
-    #
-    cli_message = {
-        'seq': handle_cli_command.seq,
-        'msg': {
-            "message":         "cli-command",
-            "cli_module_name": cli_module_name,
-            "cli_func_name":   cli_func_name,
-            "params":          cli_params,
-        }
-    }
-
+    # Call function either locally in context of "this" agent or remotely
+    # in context of the running agent - see "decorator_rpc"/"is_rpc".
     try:
-        # inject_requests() returns following object:
-        #   {
-        #     'seq': 12345
-        #     'msg': {
-        #         "ok":      [0|1]
-        #         "message": <error string if "ok" is 0 or ''>
-        #         "ret":     <return value of CLI target function or error string if "ok" is 0>
-        #     }
-        #   }
-        #
-        reply = daemon_rpc('api', api_name='inject_requests', json_requests=cli_message)['msg']
-        if not reply:
-            raise Exception("inject_requests() didn't return reply")
-        if reply.get('ok') == 0:
-            err = reply.get('message', reply.get('ret', "unknown error"))
-            raise Exception(err)
-        ret_val = reply.get('ret', {})
-        ret_str = json.dumps(ret_val, indent=2, sort_keys=True)
-        print(ret_str)
-        return 0        # shell OK
+        f = getattr(fwglobals.cli_modules[cli_module_name], cli_func_name)
+        if not hasattr(f, 'is_rpc'):
+            ret_val = f(**cli_params)
+        else:
+            # We are going to invoke function as RPC on running agent daemon.
+            # Format command as a flexiManage->flexiEdge message.
+            # This is needed to fit message queue handling infrastructure.
+            #
+            cli_message = {
+                "message":         "cli-command",
+                "cli_module_name": cli_module_name,
+                "cli_func_name":   cli_func_name,
+                "params":          cli_params,
+            }
+            reply = daemon_rpc('api', api_name='inject_requests', json_requests=cli_message)
+            #
+            # inject_requests() returns following object:
+            #   {
+            #     'seq': 12345
+            #     'msg': {
+            #         "ok":      [0|1]
+            #         "message": <error string if "ok" is 0 or ''>
+            #         "ret":     <return value of CLI target function or error string if "ok" is 0>
+            #     }
+            #   }
+            #
+            if not reply:
+                raise Exception("inject_requests() didn't return reply")
+            if reply.get('ok') == 0:
+                err = reply.get('message', reply.get('ret', "unknown error"))
+                raise Exception(err)
+            ret_val = reply.get('ret', {})
 
+        if ret_val:
+            if isinstance(ret_val, dict):
+                ret_str = json.dumps(ret_val, indent=2, sort_keys=True)
+            else:
+                ret_str = str(ret_val)
+            print(ret_str)
+        return 0            # shell OK
+
+    except AttributeError:
+        print(f'error: handle_cli_command: {cli_func_name}({cli_params if cli_params else ""}) failed: function not found in {cli_module_name}.py')
+        return -1           # shell ERROR
     except Exception as e:
-        print(f'error: {cli_func_name}({cli_params if cli_params else ""}) failed with: {str(e)}')
-        return -1       # shell ERROR
+        print(f'error: handle_cli_command: {cli_func_name}({cli_params if cli_params else ""}) failed with: {e}')
+        return -1           # shell ERROR
+
+def decorator_rpc(func):
+    '''Marker for methods that should be called on instances that live in other process.
+       "RPC" stands here for Remote-Procedure-Call, as Pyro used for IPC supports RPC as well.
+    '''
+    func.is_rpc = True
+    return func
+
+def decorator_lmc(func):
+    '''Marker for methods that should be called on instances that live in caller process.
+       "LMC" stands for Local Method Call.
+    '''
+    return func
 
 
 if __name__ == '__main__':

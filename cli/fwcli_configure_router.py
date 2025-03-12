@@ -23,13 +23,15 @@
 import fwglobals
 import fw_os_utils
 import fwutils
+
+from fwagent import decorator_rpc
 from fwcfg_request_handler import FwCfgMultiOpsWithRevert
 
 def argparse(configure_subparsers):
 
     # Following are examples of the supported commands:
-    #   >> fwagent configure router interfaces create --type lan --host_if_name vpp-vpn1 --addr 10.72.25.25 --no_vppsb --no_ospf --no_bgp --no_features --tap --dev_id pci:0000:00:08.0'
-    #   >> fwagent configure router interfaces delete --ignore_errors --type lan --vpp_if_name tap-vpn0 --addr 10.72.25.25 --no_ospf --no_bgp --no_features
+    #   >> fwagent configure router interfaces create --type lan --host_if_name vpp-vpn1 --addr 10.72.25.25/24 --no_vppsb --no_ospf --no_bgp --no_features --tap --dev_id pci:0000:00:08.0
+    #   >> fwagent configure router interfaces delete --ignore_errors --type lan --vpp_if_name tap-vpn0 --addr 10.72.25.25/24 --no_ospf --no_bgp --no_features
     #   >> fwagent configure router span create --src_dev_id pci:0000:00:0a.00 --dest_vpp_if_name tap-ntop0
     #   >> fwagent configure router span delete --src_dev_id pci:0000:00:0a.00 --ignore_errors
 
@@ -71,6 +73,7 @@ def argparse(configure_subparsers):
     remove_span_cli.add_argument('--ignore_errors', dest='params.ignore_errors', help="Ignore exceptions during removal", action='store_true')
 
 
+@decorator_rpc
 def interfaces_create(type, addr, host_if_name, dev_id, no_vppsb, no_ospf=False, no_bgp=False,
                          no_features=False, tap=False):
     if not fw_os_utils.vpp_does_run():
@@ -118,7 +121,7 @@ def interfaces_create(type, addr, host_if_name, dev_id, no_vppsb, no_ospf=False,
                     revert_params={ 'address': addr, 'area': '0.0.0.0' },
                 )
                 if not _ret:
-                    raise Exception(f'api_interface_create(): Failed to add {addr} network to ospf. err_str={str(err_str)}')
+                    raise Exception(f'interfaces_create(): Failed to add {addr} network to ospf. err_str={err_str}')
 
             bgp_config = fwglobals.g.router_cfg.get_bgp() # check if BGP enabled
             if bgp and bgp_config:
@@ -129,13 +132,14 @@ def interfaces_create(type, addr, host_if_name, dev_id, no_vppsb, no_ospf=False,
                     revert_params={ 'address': addr, 'local_asn': bgp_config.get('localAsn') },
                 )
                 if not _ret:
-                    raise Exception(f'api_interface_create(): Failed to add {addr} network to bgp. err_str={str(err_str)}')
+                    raise Exception(f'interfaces_create(): Failed to add {addr} network to bgp. err_str={err_str}')
 
             return ret
         except Exception as e:
             handler.revert(e)
             raise e
 
+@decorator_rpc
 def interface_delete(vpp_if_name, type, addr, no_ospf=False, no_bgp=False, no_features=False, ignore_errors=False):
     if not fw_os_utils.vpp_does_run():
         return
@@ -190,6 +194,7 @@ def interface_delete(vpp_if_name, type, addr, no_ospf=False, no_bgp=False, no_fe
             handler.revert(e)
             raise e
 
+@decorator_rpc
 def span_create(src_dev_id, dest_vpp_if_name):
     if not fw_os_utils.vpp_does_run():
         return
@@ -208,7 +213,8 @@ def span_create(src_dev_id, dest_vpp_if_name):
             handler.revert(e)
             raise e
 
-def api_span_delete(src_dev_id, ignore_errors=False):
+@decorator_rpc
+def span_delete(src_dev_id, ignore_errors=False):
     if not fw_os_utils.vpp_does_run():
         return
 

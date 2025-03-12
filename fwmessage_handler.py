@@ -172,13 +172,13 @@ class FwMessageHandler(FwObject):
             #
             if not outgoing_messages:
                 try:
-                    while not fwglobals.g.router_threads.teardown:
-                        if cli_message:
-                            msg = self.queue_outgoing_cli_msgs.get(block=True)
-                            break  # prevent infinite waiting on empty queue
-                        else:
-                            msg = self.queue_outgoing_messages.get(block=False, timeout=self.queue_incoming_timeout)
+                    if cli_message:
+                        msg = self.queue_outgoing_cli_msgs.get(block=True)
                         outgoing_messages.append(msg)
+                    else:
+                        while not fwglobals.g.router_threads.teardown:
+                            msg = self.queue_outgoing_messages.get(block=False, timeout=self.queue_incoming_timeout)
+                            outgoing_messages.append(msg)
                 except queue.Empty:
                     if incoming_msg:
                         self.log.error(f"handle_incoming_message: no response for {incoming_msg['request']} in {self.queue_incoming_timeout} seconds")

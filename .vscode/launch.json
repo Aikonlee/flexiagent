@@ -74,20 +74,6 @@
             }
         },
         {
-            "name": "fwtool",
-            "type": "python",
-            "request": "launch",
-            "program": "${workspaceFolder}/tools/fwtool/fwtool.py",
-            "console": "integratedTerminal",
-            "args": [
-                "jobs", "update",
-                "--job_id", "12345",
-                "--request", "upgrade-device-sw",
-                "--command", "Device upgrade pre-check",
-                "--job_error", "Failed to extract installed version"
-            ]
-        },
-        {
             "name": "fwagent reset",
             "type": "python",
             "request": "launch",
@@ -134,6 +120,12 @@
             "program": "${workspaceFolder}/fwagent.py",
             "args": [
                 "configure", "router", "interfaces", "create", "--type", "lan", "--host_if_name", "${input:showCli}", "--addr", "${input:showCli1}"
+                // "configure", "router", "interfaces", "create", "--type", "lan",
+                //     "--host_if_name", "test-eth0", "--addr", "66.66.66.66/24",
+                //     "--dev_id", "pci:0000:00:08.0"
+                // "configure", "jobs", "update", "--job_id", "12345",
+                //     "--request", "upgrade-device-sw", "--command", "Device upgrade pre-check",
+                //     "--job_error", "Failed to extract installed version"
             ],
             "cwd": "${workspaceRoot}",
             "justMyCode": false,
