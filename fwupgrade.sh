@@ -29,6 +29,7 @@ APT_URL_REGEXP="(http|https)://[a-zA-Z0-9./?=_%:-]*"
 SW_REPOSITORY="$(grep -Eoh "$APT_SOURCE_REGEXP" $APT_SOURCE_FILES | head -1 | cut -d '/' -f3 )"
 SW_REPOSITORY_GPG_KEY="$(grep -Eoh "$APT_SOURCE_REGEXP" $APT_SOURCE_FILES | head -1 | grep -Eoh "$APT_URL_REGEXP")/gpgkey/flexiwan.ng.source.gpg.key"
 AGENT_CHECK_TIMEOUT=360
+APT_LOCK_TIMEOUT=60
 SCRIPT_NAME="$(basename $BASH_SOURCE)"
 
 # Constants passed to the script by fwagent
@@ -200,7 +201,7 @@ apt_install() {
         return 1
     fi
 
-    install_cmd="apt-get -o Dpkg::Options::="--force-confold" -y install --allow-downgrades $1"
+    install_cmd="apt-get -o Dpkg::Lock::Timeout=$APT_LOCK_TIMEOUT -o Dpkg::Options::="--force-confold" -y install --allow-downgrades $1"
     log "apt_install: calling ${install_cmd}"
     out=$(${install_cmd} 2>&1); ret=${PIPESTATUS[0]}
     if [ ${ret} == 0 ]; then
