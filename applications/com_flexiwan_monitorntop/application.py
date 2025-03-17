@@ -87,7 +87,7 @@ class Application(FwApplicationInterface):
         """
         try:
             installed = os.popen("dpkg -l | grep -E '^ii' | grep -E 'ii\s+ntopng\s'").read()
-            dir_is_empty = exists('/etc/ntopng') and len(os.listdir('/etc/ntopng')) == 0
+            dir_is_empty = not exists('/etc/ntopng') or len(os.listdir('/etc/ntopng')) == 0
             if installed and not dir_is_empty:
                 self.log.info(f'NTOP-NG already installed, skipping')
                 return
