@@ -1891,6 +1891,96 @@ def reset_agent_cfg():
         os.remove(fwglobals.g.CONN_FAILURE_FILE)
     fwglobals.g.db.delete('agent/pending_replies')
 
+def is_systemd_resolved_running():
+    """
+    Checks if systemd-resolved is running or failed.
+    Returns True if running, False otherwise.
+    """
+    status = os.system('systemctl is-active --quiet systemd-resolved')
+    return status == 0
+
+def set_fallback_dns():
+    """
+    Sets a fallback DNS in /etc/systemd/resolved.conf.
+    """
+    config_file = '/etc/systemd/resolved.conf'
+    backup_file = config_file + '.orig'
+    fallback_dns = '1.1.1.1 8.8.8.8 9.9.9.9'
+
+    if not is_systemd_resolved_running():
+        fwglobals.log.info(f'set_fallback_dns(): systemd-resolved is not running. Skipping')
+        return
+
+    if not os.path.exists(config_file):
+        fwglobals.log.info(f'set_fallback_dns(): {config_file} does not exist. Skipping')
+        return
+
+    try:
+        # Create a backup of the original file if it doesn't exist
+        if not os.path.exists(backup_file):
+            shutil.copy(config_file, backup_file)
+
+        with open(config_file, 'r') as file:
+            lines = file.readlines()
+
+        updated = False
+        for i, line in enumerate(lines):
+            if re.match(r"^\s*#?FallbackDNS=", line):
+                lines[i] = f"FallbackDNS={fallback_dns}\n"
+                updated = True
+                break
+
+        if not updated:
+            # If no existing FallbackDNS line, add it under the [Resolve] section
+            for i, line in enumerate(lines):
+                if line.strip() == "[Resolve]":
+                    lines.insert(i + 1, f"FallbackDNS={fallback_dns}\n")
+                    updated = True
+                    break
+
+        if not updated:
+            fwglobals.log.warning(f'set_fallback_dns(): Unable to update fallback DNS')
+            return
+
+        with open(config_file, "w") as file:
+            file.writelines(lines)
+
+        os.system('sudo systemctl restart systemd-resolved')
+
+        counter = 5
+        is_service_started = False # simulate "do-while" loop
+        while not is_service_started and counter > 0:
+            time.sleep(1)
+            counter -= 1
+            is_service_started = is_systemd_resolved_running()
+
+        if is_service_started:
+            fwglobals.log.info(f'set_fallback_dns(): Fallback DNS updated to {fallback_dns}')
+        else:
+            raise Exception('systemd-resolved was not able to start after updated fallback DNS')
+    except Exception as e:
+        fwglobals.log.error(f'set_fallback_dns(): Error modifying DNS settings: {e}. Reverting')
+        unset_fallback_dns()
+
+def unset_fallback_dns():
+    """
+    Restores the original DNS configuration by copying back the backup file.
+    Removes the backup once restoration is complete.
+    """
+    config_file = '/etc/systemd/resolved.conf'
+    backup_file = config_file + '.orig'
+
+    if not os.path.exists(backup_file):
+        fwglobals.log.info(f'unset_fallback_dns(): {backup_file} does not exist. Skipping')
+        return
+
+    try:
+        shutil.move(backup_file, config_file)
+        os.system('sudo systemctl restart systemd-resolved')
+        fwglobals.log.info('unset_fallback_dns(): Fallback DNS restored to original config')
+    except Exception as e:
+        fwglobals.log.error(f'unset_fallback_dns(): Error restoring DNS settings: {e}')
+
 def reset_router_cfg():
     with FwFrr(fwglobals.g.FRR_DB_FILE) as db_frr:
         db_frr.clean()

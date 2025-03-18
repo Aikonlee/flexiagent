@@ -221,6 +221,17 @@ def start_router(params=None):
 
     cmd = {}
     cmd['cmd'] = {}
+    cmd['cmd']['func']    = "set_fallback_dns"
+    cmd['cmd']['module']  = "fwutils"
+    cmd['cmd']['descr']   = "set fallback DNS"
+    cmd['revert'] = {}
+    cmd['revert']['func']    = "unset_fallback_dns"
+    cmd['revert']['module']  = "fwutils"
+    cmd['revert']['descr']   = "set fallback DNS"
+    cmd_list.append(cmd)
+
+    cmd = {}
+    cmd['cmd'] = {}
     cmd['cmd']['func']    = "exec"
     cmd['cmd']['module']  = "fwutils"
     cmd['cmd']['params']  = { 'cmd': 'sudo modprobe vfio-pci  &&  (echo Y | sudo tee /sys/module/vfio/parameters/enable_unsafe_noiommu_mode)' }
