@@ -1916,16 +1916,14 @@ def set_fallback_dns():
         return
 
     try:
-        # Create a backup of the original file if it doesn't exist
-        if not os.path.exists(backup_file):
-            shutil.copy(config_file, backup_file)
+        shutil.copy(config_file, backup_file)
 
         with open(config_file, 'r') as file:
             lines = file.readlines()
 
         updated = False
         for i, line in enumerate(lines):
-            if re.match(r"^\s*#?FallbackDNS=", line):
+            if re.match(r"^\s*[#;]?\s*FallbackDNS\s*=\s*", line):
                 lines[i] = f"FallbackDNS={fallback_dns}\n"
                 updated = True
                 break
