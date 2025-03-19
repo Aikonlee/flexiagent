@@ -128,7 +128,7 @@ def remove_tun_from_vpp(addr):
                 del data['tun_vpp_if_addr']
 
             cmd = f'fwagent configure router interfaces delete --type lan --vpp_if_name {tun_vpp_if_name} --addr {addr}'
-            subprocess.check_output(cmd, shell=True, stderr=subprocess.STDOUT)
+            subprocess.check_call(cmd, shell=True, stderr=subprocess.STDOUT)
             logger.info(f'TUN removed from vpp. vpp_if_name={tun_vpp_if_name}')
     except subprocess.CalledProcessError as exc:
         logger.error(f'remove_tun_from_vpp({addr}): {str(exc.output)}')

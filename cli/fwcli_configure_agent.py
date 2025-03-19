@@ -27,8 +27,6 @@ sys.path.append(agent_root_dir)
 
 import fwnetplan
 
-from fwagent import decorator_lmc
-
 def argparse(configure_subparsers):
 
     # Following are examples of the supported commands:
@@ -44,6 +42,5 @@ def argparse(configure_subparsers):
     recovery_subparsers = recovery_parser.add_subparsers(dest='recovery', required=True)
     recovery_subparsers.add_parser('stop', help='Stop connection recovery')
 
-@decorator_lmc
 def connection_recovery_stop():
     fwnetplan.stop_recovery_netplan()

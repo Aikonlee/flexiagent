@@ -24,7 +24,7 @@ import fwglobals
 import fw_os_utils
 import fwutils
 
-from fwagent import decorator_rpc
+from fwagent import fw_rpc
 from fwcfg_request_handler import FwCfgMultiOpsWithRevert
 
 def argparse(configure_subparsers):
@@ -42,10 +42,10 @@ def argparse(configure_subparsers):
     router_interfaces_subparsers = interfaces_parser.add_subparsers(dest='interfaces')
 
     create_interfaces_cli = router_interfaces_subparsers.add_parser('create', help='Create VPP interface')
-    create_interfaces_cli.add_argument('--type', dest='params.type', choices=['wan', 'lan'], metavar='wan', help="Indicates if interface will be use to go to the internet", required=True)
-    create_interfaces_cli.add_argument('--addr', dest='params.addr', metavar='10.72.25.25', help="The IPv4 to configure on the VPP interface, use NONE for no address", required=True)
-    create_interfaces_cli.add_argument('--host_if_name', dest='params.host_if_name', metavar='vpp-vpn1', help="The name of the interface that will be created in Linux side", required=True)
-    create_interfaces_cli.add_argument('--dev_id', dest='params.dev_id', help="Device id", metavar='pci:0000:00:08.0', required=True)
+    create_interfaces_cli.add_argument('--type', dest='params.type', choices=['wan', 'lan'], metavar='INTERFACE_TYPE', help="Indicates if interface will be use to go to the internet", required=True)
+    create_interfaces_cli.add_argument('--addr', dest='params.addr', metavar='ADDRESS', help="The IPv4 to configure on the VPP interface, use NONE for no address", required=True)
+    create_interfaces_cli.add_argument('--host_if_name', dest='params.host_if_name', metavar='LINUX_INTERFACE_NAME', help="The name of the interface that will be created in Linux side", required=True)
+    create_interfaces_cli.add_argument('--dev_id', dest='params.dev_id', help="Device id", required=True)
     create_interfaces_cli.add_argument('--no_vppsb', dest='params.no_vppsb', help="If provided, VPPSB will not create Linux interface for it (but VPP will) - Do it if you know what you are doing", action='store_true')
     create_interfaces_cli.add_argument('--no_features', dest='params.no_features', help="If provided, features are not provisioned for the interface", action='store_true')
     create_interfaces_cli.add_argument('--no_ospf', dest='params.no_ospf', help="If provided, OSPF is not provisioned for the interface", action='store_true')
@@ -65,15 +65,15 @@ def argparse(configure_subparsers):
     router_span_subparsers = span_parser.add_subparsers(dest='span')
 
     create_span_cli = router_span_subparsers.add_parser('create', help='Create VPP span')
-    create_span_cli.add_argument('--src_dev_id', dest='params.src_dev_id', metavar='pci:0000:00:0a.00', help="Source device id", required=True)
-    create_span_cli.add_argument('--dest_vpp_if_name', dest='params.dest_vpp_if_name', metavar='tap-ntop0', help="Destination VPP interface name", required=True)
+    create_span_cli.add_argument('--src_dev_id', dest='params.src_dev_id', metavar='SOURCE_DEV_ID', help="Source device id", required=True)
+    create_span_cli.add_argument('--dest_vpp_if_name', dest='params.dest_vpp_if_name', metavar='VPP_INTERFACE_NAME', help="Destination VPP interface name", required=True)
 
     remove_span_cli = router_span_subparsers.add_parser('delete', help='Remove VPP span')
-    remove_span_cli.add_argument('--src_dev_id', dest='params.src_dev_id', metavar='pci:0000:00:0a.00', help="Source device id", required=True)
+    remove_span_cli.add_argument('--src_dev_id', dest='params.src_dev_id', metavar='SOURCE_DEV_ID', help="Source device id", required=True)
     remove_span_cli.add_argument('--ignore_errors', dest='params.ignore_errors', help="Ignore exceptions during removal", action='store_true')
 
 
-@decorator_rpc
+@fw_rpc
 def interfaces_create(type, addr, host_if_name, dev_id, no_vppsb, no_ospf=False, no_bgp=False,
                          no_features=False, tap=False):
     if not fw_os_utils.vpp_does_run():
@@ -139,7 +139,7 @@ def interfaces_create(type, addr, host_if_name, dev_id, no_vppsb, no_ospf=False,
             handler.revert(e)
             raise e
 
-@decorator_rpc
+@fw_rpc
 def interface_delete(vpp_if_name, type, addr, no_ospf=False, no_bgp=False, no_features=False, ignore_errors=False):
     if not fw_os_utils.vpp_does_run():
         return
@@ -194,7 +194,7 @@ def interface_delete(vpp_if_name, type, addr, no_ospf=False, no_bgp=False, no_fe
             handler.revert(e)
             raise e
 
-@decorator_rpc
+@fw_rpc
 def span_create(src_dev_id, dest_vpp_if_name):
     if not fw_os_utils.vpp_does_run():
         return
@@ -213,7 +213,7 @@ def span_create(src_dev_id, dest_vpp_if_name):
             handler.revert(e)
             raise e
 
-@decorator_rpc
+@fw_rpc
 def span_delete(src_dev_id, ignore_errors=False):
     if not fw_os_utils.vpp_does_run():
         return

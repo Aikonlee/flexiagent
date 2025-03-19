@@ -271,9 +271,8 @@ class Application(FwApplicationInterface):
         try:
             addr = 'NONE'
             cmd = f'sudo fwagent configure router interfaces delete --ignore_errors --type lan --vpp_if_name {interface} --addr {addr} --no_ospf --no_bgp --no_features'
-            subprocess.check_output(cmd, shell=True, stderr=subprocess.STDOUT)
+            subprocess.check_call(cmd, shell=True, stderr=subprocess.STDOUT)
             self.log.info(f'TAP removed from vpp. vpp_if_name={interface}')
-
         except subprocess.CalledProcessError as exc:
             self.log.error(f'monitorntop: remove_tap_from_vpp({addr}): {str(exc.output)}')
             raise exc
@@ -284,14 +283,10 @@ class Application(FwApplicationInterface):
     def _configure_span_in_vpp(self, src_dev_id, dst_tap):
         try:
             cmd = f'sudo fwagent configure router span create --src_dev_id {src_dev_id} --dest_vpp_if_name {dst_tap}'
-            response_data = json.loads(subprocess.check_output(cmd, shell=True, stderr=subprocess.STDOUT).decode())
-            if not response_data['ok']==1:
-                raise Exception(f'monitorntop: create_span_in_vpp({src_dev_id}, {dst_tap}): response_data={str(response_data)}')
-
+            subprocess.check_call(cmd, shell=True, stderr=subprocess.STDOUT)
             self.log.info(f'Span created in vpp. src_dev_id={src_dev_id}')
-
         except subprocess.CalledProcessError as exc:
-            self.log.error(f'monitorntop: create_span_in_vpp({src_dev_id}, {dst_tap}): {str(exc.output)}')
+            self.log.error(f'monitorntop: create_span_in_vpp({src_dev_id}, {dst_tap}): failed with {exc.returncode}: {str(exc.output)}')
             raise exc
         except Exception as e:
             self.log.error(f'monitorntop: create_tun_in_vpp({src_dev_id}, {dst_tap}): {str(e)}')
@@ -300,11 +295,10 @@ class Application(FwApplicationInterface):
     def _remove_span_from_vpp(self, src_dev_id):
         try:
             cmd = f'sudo fwagent configure router span delete --src_dev_id {src_dev_id} --ignore_errors'
-            subprocess.check_output(cmd, shell=True, stderr=subprocess.STDOUT)
+            subprocess.check_call(cmd, shell=True, stderr=subprocess.STDOUT)
             self.log.info(f'Span removed from vpp. src_dev_id={src_dev_id}')
-
         except subprocess.CalledProcessError as exc:
-            self.log.error(f'monitorntop: remove_span_from_vpp({src_dev_id}): {str(exc.output)}')
+            self.log.error(f'monitorntop: remove_span_from_vpp({src_dev_id}): failed with {exc.returncode}: {str(exc.output)}')
             raise exc
         except Exception as e:
             self.log.error(f'monitorntop: remove_tun_from_vpp({src_dev_id}): {str(e)}')

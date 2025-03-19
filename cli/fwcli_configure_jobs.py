@@ -25,9 +25,8 @@ import sys
 agent_root_dir = os.path.join(os.path.dirname(os.path.realpath(__file__)) , '..')
 sys.path.append(agent_root_dir)
 
-from build.config import config
-from fwagent import decorator_lmc
 from fwjobs import FwJobs
+from build.config import config
 
 def argparse(configure_subparsers):
 
@@ -40,12 +39,11 @@ def argparse(configure_subparsers):
     configure_jobs_subparsers = configure_jobs_parser.add_subparsers(dest='jobs')
 
     update_jobs_cli = configure_jobs_subparsers.add_parser('update', help='Update job')
-    update_jobs_cli.add_argument('--job_id',    dest='params.job_id',   required=True,  help="Job id", metavar='12345')
-    update_jobs_cli.add_argument('--request',   dest='params.request',  required=True,  help="Job request", metavar="'upgrade-device-sw'")
-    update_jobs_cli.add_argument('--command',   dest='params.command',  required=True,  help="Failed job command", metavar="'Device upgrade pre-check'")
-    update_jobs_cli.add_argument('--job_error', dest='params.job_error',required=True,  help="Job error", metavar="'Failed to extract installed version'")
+    update_jobs_cli.add_argument('--job_id', dest='params.job_id', help="Job id", required=True)
+    update_jobs_cli.add_argument('--request', dest='params.request', help="Job request", required=True)
+    update_jobs_cli.add_argument('--command', dest='params.command', help="Failed job command", required=True)
+    update_jobs_cli.add_argument('--job_error', dest='params.job_error', help="Job error", required=True)
 
-@decorator_lmc
 def update(job_id, request, command, job_error):
     with FwJobs(f'{config.folders.data}/.jobs.sqlite') as jobs:
         jobs.update_record(job_id, {'request': request, 'command': command, 'error': job_error})

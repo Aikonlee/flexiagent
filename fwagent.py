@@ -1479,7 +1479,7 @@ def handle_cli_command(args):
         return -1
 
     # Call function either locally in context of "this" agent or remotely
-    # in context of the running agent - see "decorator_rpc"/"is_rpc".
+    # in context of the running agent - see "fw_rpc"/"is_rpc".
     try:
         f = getattr(fwglobals.cli_modules[cli_module_name], cli_func_name)
         if not hasattr(f, 'is_rpc'):
@@ -1529,19 +1529,12 @@ def handle_cli_command(args):
         print(f'error: handle_cli_command: {cli_func_name}({cli_params if cli_params else ""}) failed with: {e}')
         return -1           # shell ERROR
 
-def decorator_rpc(func):
-    '''Marker for methods that should be called on instances that live in other process.
-       "RPC" stands here for Remote-Procedure-Call, as Pyro used for IPC supports RPC as well.
+def fw_rpc(func):
+    '''This is a decorator for methods that are supposed be invoked from other process.
+    The IPC is provided by the 3rd party module Pyro. We use "RPC", as Pyro supports RPC-s as well.
     '''
     func.is_rpc = True
     return func
-
-def decorator_lmc(func):
-    '''Marker for methods that should be called on instances that live in caller process.
-       "LMC" stands for Local Method Call.
-    '''
-    return func
-
 
 if __name__ == '__main__':
     import argcomplete
