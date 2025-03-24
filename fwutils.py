@@ -44,6 +44,7 @@ import zlib
 import psutil
 import yaml
 
+from configparser import ConfigParser
 from netaddr import IPAddress, IPNetwork
 from urllib.parse import urlparse
 
@@ -1918,30 +1919,20 @@ def set_fallback_dns():
     try:
         shutil.copy(config_file, backup_file)
 
-        with open(config_file, 'r') as file:
-            lines = file.readlines()
+        config = ConfigParser()
 
-        updated = False
-        for i, line in enumerate(lines):
-            if re.match(r"^\s*[#;]?\s*FallbackDNS\s*=\s*", line):
-                lines[i] = f"FallbackDNS={fallback_dns}\n"
-                updated = True
-                break
+        # by default, configparser converts the key and values to lowercase.
+        # In our case it does not correct. Hence, override it in order preserve original case
+        config.optionxform = str
 
-        if not updated:
-            # If no existing FallbackDNS line, add it under the [Resolve] section
-            for i, line in enumerate(lines):
-                if line.strip() == "[Resolve]":
-                    lines.insert(i + 1, f"FallbackDNS={fallback_dns}\n")
-                    updated = True
-                    break
+        config.read(config_file)
 
-        if not updated:
-            fwglobals.log.warning(f'set_fallback_dns(): Unable to update fallback DNS')
-            return
+        if not 'Resolve' in config:
+            config.add_section('Resolve')
+        config.set('Resolve', 'FallbackDNS', fallback_dns)
 
-        with open(config_file, "w") as file:
-            file.writelines(lines)
+        with open(config_file, 'w') as configfile:
+            config.write(configfile)
 
         os.system('sudo systemctl restart systemd-resolved')
 
