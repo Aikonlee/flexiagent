@@ -716,6 +716,8 @@ def firewall_handle_wan_addr_change(dev_id):
     :raises Exception: Raises exception if the VPP API call failed
     """
     firewall_params = fwglobals.g.router_cfg.get_firewall_policy()
+    if not firewall_params:
+        return
     inbound_rules = firewall_params.get('inbound')
     if not inbound_rules:
         return
