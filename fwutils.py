@@ -277,31 +277,36 @@ def get_gateway_arp_entries(gw):
         fwglobals.log.error(f'get_gateway_arp({gw}): failed to fetch arp for gateway. {str(e)}')
         return []
 
-def get_interface_gateway(if_name, if_dev_id=None):
-    """Get gateway.
+def get_interface_gateway(if_name, if_dev_id=None, cached=True):
+    """
+    Retrieve the gateway IP address and metric for a given network interface.
 
-    :param if_name:  name of the interface, gateway for which is returned
+    :param if_name:  name of the interface
     :param if_dev_id: Bus address of the interface, gateway for which is returned.
                      If provided, the 'if_name' is ignored. The name is fetched
                      from system by a Bus address.
-
-    :returns: Gateway ip address.
+    :param cached: If True, the gateway and metric are fetched from the agent cache;
+                   otherwise, they are retrieved directly from Linux.
+    :returns: Gateway ip address, metric
     """
+    if not cached:
+        return get_interface_gateway_from_linux(if_name)
+
     if not if_dev_id:
         if_dev_id = get_interface_dev_id(if_name)
 
     if if_dev_id:
         interface = get_linux_interfaces(if_dev_id=if_dev_id)
         if interface:
-            return interface.get('gateway'), interface.get('metric')
+            return interface.get('gateway', ''), interface.get('metric', '')
 
     return '', ''
 
-def _get_interface_gateway(if_name):
-    """Get gateway.
+def get_interface_gateway_from_linux(if_name):
+    """
+    Retrieve the gateway IP address and metric for a given interface directly from the Linux routing table.
 
-    :param if_name:  name of the interface, gateway for which is returned
-
+    :param if_name: The name of the interface.
     :returns: Gateway ip address.
     """
 
@@ -681,7 +686,7 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
                     interface['tap_name'] = tap_name
 
 
-            interface['gateway'], interface['metric'] = _get_interface_gateway(if_name)
+            interface['gateway'], interface['metric'] = get_interface_gateway_from_linux(if_name)
 
             dns_servers = linux_dns.get(if_name, {}).get('Current DNS Server')
             interface['dns_servers'] = [dns_servers] if dns_servers is not None else []
@@ -3717,7 +3722,12 @@ def get_reconfig_hash(prev_hash_val=None):
             name = tap_name
 
         addr = get_interface_address(name, log=False)
-        gw, metric = get_interface_gateway(name)
+
+        # The metric can't be fetched from the cache here because it stores only the configured metric,
+        # not the failover metric. If the metric has changed, relying on the cached value won't trigger
+        # a reconfiguration. Therefore, we fetch the metric directly from the system.
+        gw, metric = get_interface_gateway_from_linux(name)
+
 
         addr = addr.split('/')[0] if addr else ''
 
