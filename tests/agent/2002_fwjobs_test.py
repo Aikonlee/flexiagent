@@ -1,7 +1,10 @@
 import json
 import os
+import string
 import sys
+import shutil
 import pytest
+import random
 
 code_root = os.path.realpath(__file__).replace("\\", "/").split("/tests/")[0]
 test_root = code_root + "/tests/"
@@ -11,6 +14,7 @@ sys.path.append(code_root)
 sys.path.append(test_root)
 
 from fwjobs import FwJobs
+
 
 class TestJobs:
     @pytest.mark.parametrize(
@@ -64,3 +68,144 @@ class TestJobs:
         res2 = json.loads(res)
         assert type(res2) == list
         assert len(res2) == 16
+
+    @pytest.fixture(scope="function")
+    def my_setup_teardown(self):
+        """
+        Setup and teardown for a single test function.
+        """
+        print("\n-- Setup --")
+        # Perform setup actions here
+        orig_db = ".jobs.sqlite.good"
+        dest_db = f"{orig_db}_" + "".join(
+            random.choices(string.ascii_uppercase + string.digits, k=7)
+        )
+        setup_data = shutil.copy2(f"{test_dir}/{orig_db}", f"{test_dir}/{dest_db}")
+        print(f"==> Using temporary database {setup_data}")
+        yield setup_data  # Provide data to the test, if needed
+        print("\n-- Teardown --")
+        # Perform teardown actions here
+        print(f"==> Deleting temporary database {setup_data}")
+        os.remove(setup_data)
+
+    def test_slash(self, my_setup_teardown):
+        request = {
+            "entity": "agent",
+            "message": "add-tunnel",
+            "params": {
+                "dev_id": "pci:0000:13:00.00",
+                "dst": "192.168.84.184",
+                "dstPort": "4789",
+                "encryption-mode": "psk",
+                "ipsec": {
+                    "local-sa": {
+                        "crypto-alg": "aes-cbc-128",
+                        "crypto-key": "745504969b03964f92534b52f9e34d1e",
+                        "integr-alg": "sha-256-128",
+                        "integr-key": "cf6d57cde65e5403c5848f15aaf8d082",
+                        "spi": 32,
+                    },
+                    "remote-sa": {
+                        "crypto-alg": "aes-cbc-128",
+                        "crypto-key": "1166f9959dd1fcb28e8ea133239e235c",
+                        "integr-alg": "sha-256-128",
+                        "integr-key": "3f06d0176b4a81b3bd235f13ed9eb0af",
+                        "spi": 33,
+                    },
+                },
+                "loopback-iface": {
+                    "addr": "10.100.0.32/31",
+                    "mac": "02:00:27:fd:00:20",
+                    "mtu": 1500,
+                    "multilink": {"labels": ["5e78d448b6afaa390300c06a"]},
+                    "ospf-cost": "100",
+                    "ospf-dead-timer": 40,
+                    "ospf-hello-timer": 10,
+                    "routing": "ospf",
+                    "tcp-mss-clamp": 1310,
+                },
+                "remoteBandwidthMbps": {"rx": 100, "tx": 100},
+                "src": "192.168.84.183",
+                "srcPort": "4789",
+                "tunnel-id": 15,
+            },
+        }
+
+        jobs_db = my_setup_teardown
+        print("Running test with setup data:", jobs_db)
+
+        jobs = FwJobs(jobs_db)
+
+        jobs.start_recording("3256237/2", request, "test activity")
+
+        jobs.stop_recording("3256237/2", {"ok": 1})
+
+        filter = ["3256237/2"]
+
+        res = jobs.dump(filter)
+
+        assert len(res) == 1
+
+
+    def test_clean(self, my_setup_teardown):
+        request = {
+            "entity": "agent",
+            "message": "add-tunnel",
+            "params": {
+                "dev_id": "pci:0000:13:00.00",
+                "dst": "192.168.84.184",
+                "dstPort": "4789",
+                "encryption-mode": "psk",
+                "ipsec": {
+                    "local-sa": {
+                        "crypto-alg": "aes-cbc-128",
+                        "crypto-key": "745504969b03964f92534b52f9e34d1e",
+                        "integr-alg": "sha-256-128",
+                        "integr-key": "cf6d57cde65e5403c5848f15aaf8d082",
+                        "spi": 32,
+                    },
+                    "remote-sa": {
+                        "crypto-alg": "aes-cbc-128",
+                        "crypto-key": "1166f9959dd1fcb28e8ea133239e235c",
+                        "integr-alg": "sha-256-128",
+                        "integr-key": "3f06d0176b4a81b3bd235f13ed9eb0af",
+                        "spi": 33,
+                    },
+                },
+                "loopback-iface": {
+                    "addr": "10.100.0.32/31",
+                    "mac": "02:00:27:fd:00:20",
+                    "mtu": 1500,
+                    "multilink": {"labels": ["5e78d448b6afaa390300c06a"]},
+                    "ospf-cost": "100",
+                    "ospf-dead-timer": 40,
+                    "ospf-hello-timer": 10,
+                    "routing": "ospf",
+                    "tcp-mss-clamp": 1310,
+                },
+                "remoteBandwidthMbps": {"rx": 100, "tx": 100},
+                "src": "192.168.84.183",
+                "srcPort": "4789",
+                "tunnel-id": 15,
+            },
+        }
+
+        jobs_db = my_setup_teardown
+        print("Running test with setup data:", jobs_db)
+
+        jobs = FwJobs(jobs_db)
+
+        jobs.start_recording("3256237/2", request, "test activity")
+        jobs.stop_recording("3256237/2", {"ok": 1})
+
+        # destructive clean, omg
+        with FwJobs(jobs_db) as db_jobs:
+            db_jobs.clean()
+
+        jobs.log.warning = print
+        res = jobs.dump()
+
+        filter = ["3256237/2"]
+        res = jobs.dump(filter)
+
+        assert len(res) == 1

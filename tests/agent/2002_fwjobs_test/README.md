@@ -4,6 +4,8 @@ To run it on development machine, these packages could be missing
 
 ```sh
 pip install netaddr Pyro4 sqlitedict sqlitedict sqlitedict ruamel.yaml
+or better with apt
+apt install python3-netaddr python3-sqlitedict python3-pyro4 python3-pyroute2 python3-ruamel.yaml python3-websocket
 ```
 # legend
 
