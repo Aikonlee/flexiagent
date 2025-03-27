@@ -96,6 +96,8 @@ class FwJobs(FwObject):
 
         :returns: None.
         """
+        self.current_job_id = None
+        self.job_ids.clear()
         self.db.clear()
 
     def start_recording(self, job_id, request, activity=""):

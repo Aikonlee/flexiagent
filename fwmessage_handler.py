@@ -186,14 +186,22 @@ class FwMessageHandler(FwObject):
         while not fwglobals.g.router_threads.teardown:
             try:
                 msg = self.queue_incoming_messages.get_nowait()
-                fwglobals.g.jobs.start_recording(msg.get('jobid'), msg['request'])
+                try:
+                    fwglobals.g.jobs.start_recording(msg.get('jobid'), msg['request'])
+                except Exception as e:
+                    err_str = f"thread_handle_messages_func failed to start job recording: {str(e)}"
+                    self.log.error(err_str)
                 try:
                     msg['reply'] = self._handle_received_request(msg['request'], msg['msg'])
                 except Exception as e:
                     err_str = f"thread_handle_messages_func: {str(e)} {traceback.format_exc()}"
-                    fwglobals.g.jobs.update_job_error(err_str)
                     self.log.error(err_str)
                     msg['reply'] = {'ok':0, 'message': {'errors' : [err_str]}}
+                    try:
+                        fwglobals.g.jobs.update_job_error(err_str)
+                    except Exception as e:
+                        err_str = f"thread_handle_messages_func failed to update job error: {str(e)}"
+                        self.log.error(err_str)
                 fwglobals.g.jobs.stop_recording(msg.get('jobid'), msg['reply'])
                 self.queue_outgoing_messages.put(msg)
             except queue.Empty:
