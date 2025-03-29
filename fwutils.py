@@ -44,6 +44,7 @@ import zlib
 import psutil
 import yaml
 
+from configparser import ConfigParser
 from netaddr import IPAddress, IPNetwork
 from urllib.parse import urlparse
 
@@ -277,31 +278,36 @@ def get_gateway_arp_entries(gw):
         fwglobals.log.error(f'get_gateway_arp({gw}): failed to fetch arp for gateway. {str(e)}')
         return []
 
-def get_interface_gateway(if_name, if_dev_id=None):
-    """Get gateway.
+def get_interface_gateway(if_name, if_dev_id=None, cached=True):
+    """
+    Retrieve the gateway IP address and metric for a given network interface.
 
-    :param if_name:  name of the interface, gateway for which is returned
+    :param if_name:  name of the interface
     :param if_dev_id: Bus address of the interface, gateway for which is returned.
                      If provided, the 'if_name' is ignored. The name is fetched
                      from system by a Bus address.
-
-    :returns: Gateway ip address.
+    :param cached: If True, the gateway and metric are fetched from the agent cache;
+                   otherwise, they are retrieved directly from Linux.
+    :returns: Gateway ip address, metric
     """
+    if not cached:
+        return get_interface_gateway_from_linux(if_name)
+
     if not if_dev_id:
         if_dev_id = get_interface_dev_id(if_name)
 
     if if_dev_id:
         interface = get_linux_interfaces(if_dev_id=if_dev_id)
         if interface:
-            return interface.get('gateway'), interface.get('metric')
+            return interface.get('gateway', ''), interface.get('metric', '')
 
     return '', ''
 
-def _get_interface_gateway(if_name):
-    """Get gateway.
+def get_interface_gateway_from_linux(if_name):
+    """
+    Retrieve the gateway IP address and metric for a given interface directly from the Linux routing table.
 
-    :param if_name:  name of the interface, gateway for which is returned
-
+    :param if_name: The name of the interface.
     :returns: Gateway ip address.
     """
 
@@ -681,7 +687,7 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
                     interface['tap_name'] = tap_name
 
 
-            interface['gateway'], interface['metric'] = _get_interface_gateway(if_name)
+            interface['gateway'], interface['metric'] = get_interface_gateway_from_linux(if_name)
 
             dns_servers = linux_dns.get(if_name, {}).get('Current DNS Server')
             interface['dns_servers'] = [dns_servers] if dns_servers is not None else []
@@ -1663,6 +1669,9 @@ def vpp_tap_connect(linux_tap_if_name):
     subprocess.check_call("sudo vppctl %s" % vppctl_cmd, shell=True)
 
 def vpp_sw_if_index_to_dev_id(sw_if_index):
+    dev_id = fwglobals.g.db.get('router_api', {}).get('sw_if_index_to_dev_id', {}).get(sw_if_index)
+    if dev_id:
+        return dev_id
     vpp_if_name = vpp_sw_if_index_to_name(sw_if_index)
     return vpp_if_name_to_dev_id(vpp_if_name)
 
@@ -1888,6 +1897,84 @@ def reset_agent_cfg():
         os.remove(fwglobals.g.CONN_FAILURE_FILE)
     fwglobals.g.db.delete('agent/pending_replies')
 
+def is_systemd_resolved_running():
+    """
+    Checks if systemd-resolved is running or failed.
+    Returns True if running, False otherwise.
+    """
+    status = os.system('systemctl is-active --quiet systemd-resolved')
+    return status == 0
+
+def set_fallback_dns():
+    """
+    Sets a fallback DNS in /etc/systemd/resolved.conf.
+    """
+    config_file = '/etc/systemd/resolved.conf'
+    backup_file = config_file + '.orig'
+    fallback_dns = '1.1.1.1 8.8.8.8 9.9.9.9'
+
+    if not is_systemd_resolved_running():
+        fwglobals.log.info(f'set_fallback_dns(): systemd-resolved is not running. Skipping')
+        return
+
+    if not os.path.exists(config_file):
+        fwglobals.log.info(f'set_fallback_dns(): {config_file} does not exist. Skipping')
+        return
+
+    try:
+        shutil.copy(config_file, backup_file)
+
+        config = ConfigParser()
+
+        # by default, configparser converts the key and values to lowercase.
+        # In our case it does not correct. Hence, override it in order preserve original case
+        config.optionxform = str
+
+        config.read(config_file)
+
+        if not 'Resolve' in config:
+            config.add_section('Resolve')
+        config.set('Resolve', 'FallbackDNS', fallback_dns)
+
+        with open(config_file, 'w') as configfile:
+            config.write(configfile)
+
+        os.system('sudo systemctl restart systemd-resolved')
+
+        counter = 5
+        is_service_started = False # simulate "do-while" loop
+        while not is_service_started and counter > 0:
+            time.sleep(1)
+            counter -= 1
+            is_service_started = is_systemd_resolved_running()
+
+        if is_service_started:
+            fwglobals.log.info(f'set_fallback_dns(): Fallback DNS updated to {fallback_dns}')
+        else:
+            raise Exception('systemd-resolved was not able to start after updated fallback DNS')
+    except Exception as e:
+        fwglobals.log.error(f'set_fallback_dns(): Error modifying DNS settings: {e}. Reverting')
+        unset_fallback_dns()
+
+def unset_fallback_dns():
+    """
+    Restores the original DNS configuration by copying back the backup file.
+    Removes the backup once restoration is complete.
+    """
+    config_file = '/etc/systemd/resolved.conf'
+    backup_file = config_file + '.orig'
+
+    if not os.path.exists(backup_file):
+        fwglobals.log.info(f'unset_fallback_dns(): {backup_file} does not exist. Skipping')
+        return
+
+    try:
+        shutil.move(backup_file, config_file)
+        os.system('sudo systemctl restart systemd-resolved')
+        fwglobals.log.info('unset_fallback_dns(): Fallback DNS restored to original config')
+    except Exception as e:
+        fwglobals.log.error(f'unset_fallback_dns(): Error restoring DNS settings: {e}')
+
 def reset_router_cfg():
     with FwFrr(fwglobals.g.FRR_DB_FILE) as db_frr:
         db_frr.clean()
@@ -1903,8 +1990,13 @@ def reset_router_cfg():
         traffic_db.clean()
     with fwqos.FwQoS() as qos:
         qos.reset()
-    with FwJobs(fwglobals.g.JOBS_FILE) as db_jobs:
-        db_jobs.clean()
+    # jobs cleanup
+    if getattr(fwglobals.g, 'jobs', None):
+        fwglobals.g.jobs.clean()
+    else:
+        if os.path.exists(fwglobals.g.JOBS_FILE):
+            with FwJobs(fwglobals.g.JOBS_FILE) as db_jobs:
+                db_jobs.clean()
     fwfirewall.clean_db(reset_vxlan_nat_processed=True)
 
     fwnetplan.restore_linux_netplan_files_created_by_vpp()
@@ -1991,6 +2083,8 @@ def reset_router_api_db(enforce=False):
         router_api_db['vpp_if_name_to_tap_if_name'] = {}
     if not 'sw_if_index_to_tap_if_name' in router_api_db or enforce:
         router_api_db['sw_if_index_to_tap_if_name'] = {}
+    if not 'sw_if_index_to_dev_id' in router_api_db or enforce:
+        router_api_db['sw_if_index_to_dev_id'] = {}
     if not 'dhcpd' in router_api_db or enforce:
         router_api_db['dhcpd'] = {}
     if not 'interfaces' in router_api_db['dhcpd'] or enforce:
@@ -2583,7 +2677,7 @@ def remove_linux_bridges():
         return True
 
 def vpp_multilink_update_policy_rule(add, links, policy_id, fallback, order,
-                                     acl_index=None, priority=None, override_default_route=False,
+                                     rule_id, acl_index=None, priority=None, override_default_route=False,
                                      attach_to_wan=False):
     """Updates VPP with flexiwan policy rules.
     In general, policy rules instruct VPP to route packets to specific interface,
@@ -2673,6 +2767,12 @@ def vpp_multilink_update_policy_rule(add, links, policy_id, fallback, order,
         for vpp_if_name in vpp_if_names:
             vppctl_cmd = 'fwabf attach ip4 add policy %d priority %d %s' % (int(policy_id), priority, vpp_if_name)
             vpp_cli_execute([vppctl_cmd])
+
+    if acl_index and rule_id:
+        if add:
+            fwglobals.g.router_api.multilink.set_acl_to_rule_id(acl_index, rule_id)
+        else:
+            fwglobals.g.router_api.multilink.unset_acl_to_rule_id(acl_index)
 
     return (True, None)
 
@@ -3706,7 +3806,12 @@ def get_reconfig_hash(prev_hash_val=None):
             name = tap_name
 
         addr = get_interface_address(name, log=False)
-        gw, metric = get_interface_gateway(name)
+
+        # The metric can't be fetched from the cache here because it stores only the configured metric,
+        # not the failover metric. If the metric has changed, relying on the cached value won't trigger
+        # a reconfiguration. Therefore, we fetch the metric directly from the system.
+        gw, metric = get_interface_gateway_from_linux(name)
+
 
         addr = addr.split('/')[0] if addr else ''
 

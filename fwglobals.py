@@ -71,6 +71,7 @@ from fwwatchdog import FwRlock
 from fwikev2 import FwIKEv2
 from fw_traffic_identification import FwTrafficIdentifications
 from fwnotifications import FwNotifications
+from fw_nat_manager import FwNatSessionsManager
 from build.config import config
 
 # sync flag indicated if module implement sync logic.
@@ -118,6 +119,7 @@ request_handlers = {
     'activate-sim-slot':                 {'name': '_call_agent_api', 'processing': {'synchronous': True, 'exclusive': False}},
     'get-device-certificate':            {'name': '_call_agent_api'},
     'get-bgp-status':                    {'name': '_call_agent_api', 'processing': {'synchronous': True, 'exclusive': False}},
+    'get-router-stats':                  {'name': '_call_agent_api'},
     'get-dhcp-status':                   {'name': '_call_agent_api'},
 
     # Aggregated API
@@ -614,6 +616,7 @@ class Fwglobals(FwObject):
         self.traffic_identifications = FwTrafficIdentifications(self.TRAFFIC_ID_DB_FILE, logger=self.logger_add_application)
         self.message_handler  = FwMessageHandler()
         self.watchdog         = FwWatchdog()
+        self.nat_manager      = FwNatSessionsManager(cache_timeout=120)
 
         fwutils.set_default_linux_reverse_path_filter(2)  # RPF set to Loose mode
         fwutils.disable_ipv6()

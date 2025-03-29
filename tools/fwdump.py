@@ -128,6 +128,12 @@ g_dumpers = {
                                                    'cp /etc/resolvconf/resolv.conf.d/head   <temp_folder>/linux_resolvconf 2>/dev/null ; ' +
                                                    'cp /etc/resolvconf/resolv.conf.d/tail   <temp_folder>/linux_resolvconf 2>/dev/null ; ' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+    'linux_systemd_resolved_conf':  { 'shell_cmd': 'cp /etc/systemd/resolved.conf <temp_folder>/systemd_resolved.conf 2>/dev/null ; ' +
+                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+    'linux_systemd_resolved_conf_orig':  { 'shell_cmd': 'cp /etc/systemd/resolved.conf.orig <temp_folder>/systemd_resolved.conf.orig 2>/dev/null ; ' +
+                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+    'linux_systemd_resolved_status': { 'shell_cmd': 'systemd-resolve --status > <temp_folder>/systemd_resolved.status.log 2>/dev/null ; ' +
+                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
     'linux_invoked_under_root':     { 'shell_cmd': f'echo {have_root_privileges} > <dumper_out_file>' },
     'linux_routes':                 { 'shell_cmd': 'ip route > <dumper_out_file>' },
     'linux_sys_class_net':          { 'shell_cmd': 'ls -l /sys/class/net/ > <dumper_out_file>' },

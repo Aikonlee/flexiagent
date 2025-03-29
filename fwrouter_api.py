@@ -2055,13 +2055,16 @@ class FWROUTER_API(FwCfgRequestHandler):
         cache_by_dev_id = router_api_db['dev_id_to_sw_if_index']
         cache_tap_by_vpp_if_name = router_api_db['vpp_if_name_to_tap_if_name']
         cache_tap_by_sw_if_index = router_api_db['sw_if_index_to_tap_if_name']
+        cache_dev_id_by_index = router_api_db['sw_if_index_to_dev_id']
 
         dev_id = params.get('dev_id') if params else None
         if dev_id and (type == 'wan' or type == 'lan'):
             if add:
                 cache_by_dev_id[dev_id] = sw_if_index
+                cache_dev_id_by_index[sw_if_index] = dev_id
             else:
                 del cache_by_dev_id[dev_id]
+                del cache_dev_id_by_index[sw_if_index]
 
         if add:
             if type == 'tunnel':  # For tunnels use shortcut  - exploit vpp internals ;)
