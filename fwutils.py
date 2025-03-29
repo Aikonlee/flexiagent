@@ -1991,7 +1991,7 @@ def reset_router_cfg():
     with fwqos.FwQoS() as qos:
         qos.reset()
     # jobs cleanup
-    if fwglobals.g.jobs:
+    if getattr(fwglobals.g, 'jobs', None):
         fwglobals.g.jobs.clean()
     else:
         if os.path.exists(fwglobals.g.JOBS_FILE):
