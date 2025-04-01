@@ -305,19 +305,32 @@ def get_interface_gateway(if_name, if_dev_id=None, cached=True):
 
 def get_interface_gateway_from_linux(if_name):
     """
-    Retrieve the gateway IP address and metric for a given interface directly from the Linux routing table.
+    Retrieve the default gateway IP address and metric for a given interface from the Linux routing table.
+
+    In the case of PPPoE, our system creates multiple interfaces, but the IP and gateway
+    are set on different ones depending on the router state:
+      - When the router is stopped: the IP and gateway are on the 'ppp-<if_name>' interface.
+      - When the router is running: the IP and gateway are set on the 'tun_vppX' interface.
+
+    Hence, when requesting the metric and gateway for a PPPoE interface, we also check these
+    related interfaces to ensure we capture the correct route.
 
     :param if_name: The name of the interface.
-    :returns: Gateway ip address.
+    :return: A tuple (gateway_ip, metric_as_string). Returns ('', '') if no matching route is found.
     """
+    possible_interfaces = {if_name}
 
-    if fwpppoe.is_pppoe_interface(if_name=if_name):
-        pppoe_iface = fwglobals.g.pppoe.get_interface(if_name=if_name)
-        return pppoe_iface.gw, str(pppoe_iface.metric)
+    pppoe_connection = fwglobals.g.pppoe.get_connection(if_name=if_name)
+    if pppoe_connection:
+        if fwglobals.g.router_api.state_is_stopped():
+            possible_interfaces.add(f'{fwglobals.config.pppoe.if_name_prefix}-{if_name}')
+        elif fwglobals.g.router_api.state_is_started():
+            possible_interfaces.add(pppoe_connection.tun_vppsb_if_name)
 
+    # Retrieve the default route (0.0.0.0/0) from the Linux routing table.
     routes_linux = FwLinuxRoutes(prefix='0.0.0.0/0')
     for route in routes_linux.values():
-        if route.dev == if_name:
+        if route.dev in possible_interfaces:
             return route.via, str(route.metric)
 
     return '', ''
