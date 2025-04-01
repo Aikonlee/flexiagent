@@ -26,6 +26,7 @@ import json
 import os
 import shutil
 import subprocess
+import re
 
 from netaddr import IPNetwork
 
@@ -82,6 +83,9 @@ class FwDhcpServer(FwObject):
                 },
             }
         }
+
+        # Initialize an empty set to store IPs for which DHCP RELEASE messages will be dropped
+        self.ips_to_drop_release = set()
 
         self.load_config_from_file()
 
@@ -193,6 +197,16 @@ class FwDhcpServer(FwObject):
             self.config['Dhcp4'].setdefault('subnet4', self.default_config['Dhcp4']['subnet4'])
             self.config['Dhcp4'].setdefault('dhcp-ddns', self.default_config['Dhcp4']['dhcp-ddns'])
             self.config['Dhcp4'].setdefault('sanity-checks', self.default_config['Dhcp4']['sanity-checks'])
+
+            # When the agent loads, retrieve and store any existing IPs (used to drop DHCP RELEASE messages)
+            # from the DROP client-class in the configuration into memory.
+            for client_class in self.config['Dhcp4'].get('client-classes', []):
+                if client_class.get('name') == 'DROP':
+                    # Extract IP addresses from the 'test' string using regex and update the ips_to_drop_release set.
+                    matched_ips = re.findall(r'\b\d{1,3}(?:\.\d{1,3}){3}\b', client_class['test'])
+                    self.ips_to_drop_release.update(matched_ips)
+                    break
+
         except ValueError:
             # Kea's original (with examples) file may not be a valid JSON,
             # so we use the default config if parsing fails.
@@ -260,7 +274,7 @@ class FwDhcpServer(FwObject):
         # next id
         return max_id + 1
 
-    def add(self, dev_id, range_start, range_end, dns, static_assign, options, max_lease_time, default_lease_time):
+    def add(self, dev_id, range_start, range_end, dns, static_assign, options, max_lease_time, default_lease_time, preserve_ip=False):
         """Adds an interface to the /etc/kea/kea-dhcp4.conf configuration file in order to use dhcp server on it.
         """
         interfaces = fwglobals.g.router_cfg.get_interfaces(dev_id=dev_id)
@@ -275,6 +289,8 @@ class FwDhcpServer(FwObject):
         options_conf, routers_option = self._build_config_options(options, ifc_ip, dns)
         reservations_conf            = self._build_config_reservations(static_assign)
 
+        routers_list = routers_option.split(',')
+
         # remove current config for the subnet if exists
         for subnet in list(self.config['Dhcp4']['subnet4']):
             if IPNetwork(subnet['subnet']) in address:
@@ -283,7 +299,7 @@ class FwDhcpServer(FwObject):
         subnet_config = {
             'id': self._get_missing_or_next_id(),
             'subnet': f'{network}/{prefixlen}',
-            'pools': self._split_ip_range(range_start, range_end, routers_option.split(',')),
+            'pools': self._split_ip_range(range_start, range_end, routers_list),
             'option-data': options_conf,
             'reservations': reservations_conf
         }
@@ -301,6 +317,10 @@ class FwDhcpServer(FwObject):
         if not '*' in int_configs:
             self.config['Dhcp4']['interfaces-config'] = ['*']
 
+        if preserve_ip:
+            self.ips_to_drop_release.update(map(str.strip, routers_list))
+            self._configure_drop_class()
+
         # validate and write
         self._write_config_file()
 
@@ -309,6 +329,39 @@ class FwDhcpServer(FwObject):
         router_api_db = fwglobals.g.db['router_api'] # SqlDict can't handle in-memory modifications, so we have to replace whole top level dict
         router_api_db['dhcpd']['interfaces'].update({dev_id: None})
         fwglobals.g.db['router_api'] = router_api_db
+
+    def _configure_drop_class(self):
+        """
+        This function configures the DROP client-class in the DHCP server configuration.
+        It creates (or updates) a client-class named 'DROP' that matches the IPs in the
+        'ips_to_drop_release' set. The class is used to drop DHCP RELEASE messages for the
+        specified IPs, preventing the DHCP server from releasing them.
+        """
+        client_classes = self.config['Dhcp4'].setdefault('client-classes', [])
+        drop_class = next((cc for cc in client_classes if cc.get('name') == 'DROP'), None)
+
+        # If there are no IPs to drop, remove the DROP class (if it exists). Keeping it will match everything
+        if not self.ips_to_drop_release:
+            if drop_class is not None:
+                client_classes.remove(drop_class)
+
+            # kea does not allow empty list of "client-classes"
+            if len(client_classes) == 0:
+                del self.config['Dhcp4']['client-classes']
+
+            return
+
+        if drop_class is None:
+            drop_class = {'name': 'DROP', 'test': ''}
+            client_classes.append(drop_class)
+
+        conditions = [f"pkt.dst == {ip}" for ip in self.ips_to_drop_release]
+        if len(conditions) == 1:
+            test_str = f"pkt4.msgtype == 7 and {conditions[0]}"
+        else:
+            test_str = f"pkt4.msgtype == 7 and ({' or '.join(conditions)})"
+
+        drop_class['test'] = test_str
 
     def remove(self, dev_id):
         interfaces = fwglobals.g.router_cfg.get_interfaces(dev_id=dev_id)
@@ -319,8 +372,20 @@ class FwDhcpServer(FwObject):
 
         for subnet in list(self.config['Dhcp4']['subnet4']):
             if IPNetwork(subnet['subnet']) in address:
+                # remove the IPs from the list of IPs to drop release
+                for option in subnet.get('option-data', []):
+                    if option['name'] != 'routers':
+                        continue
+
+                    routers_list = option['data'].split(',')
+                    for router in routers_list:
+                        self.ips_to_drop_release.discard(router.strip())
+                    break
+
                 self.config['Dhcp4']['subnet4'].remove(subnet)
                 break
+
+        self._configure_drop_class()
 
         self._write_config_file()
 
