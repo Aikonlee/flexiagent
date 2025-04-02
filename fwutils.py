@@ -757,6 +757,9 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
                     interface['internetAccess'] = False
                 else:
                     interface['internetAccess'] = True
+
+                if interface['devId'] in fwglobals.g.wan_monitor.disabled_routes:
+                    interface['internetAccess'] = None
             else:
                 interface['internetAccess'] = False  # If interface has no GW
 
