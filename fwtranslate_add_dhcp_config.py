@@ -42,6 +42,7 @@ def add_dhcp_config(params):
     options             = params.get('options', [])
     max_lease_time      = params.get('maxLeaseTime')
     default_lease_time  = params.get('defaultLeaseTime')
+    preserve_ip         = params.get('preserveIpWhenOffline')
 
     cmd = {}
     cmd['cmd'] = {}
@@ -57,6 +58,7 @@ def add_dhcp_config(params):
         'options': options,
         'max_lease_time': max_lease_time,
         'default_lease_time': default_lease_time,
+        'preserve_ip': preserve_ip
     }
     cmd['revert'] = {}
     cmd['revert']['func']   = "remove"
