@@ -1495,6 +1495,11 @@ def handle_cli_command(args):
                 "cli_func_name":   cli_func_name,
                 "params":          cli_params,
             }
+            # add special parameter - ID of application that calls CLI
+            #
+            if args.appl_id:
+                cli_message.update({ "cli_appl_id": args.appl_id })
+
             reply = daemon_rpc('api', api_name='inject_requests', json_requests=cli_message)
             #
             # inject_requests() returns following object:
@@ -1522,8 +1527,8 @@ def handle_cli_command(args):
             print(ret_str)
         return 0            # shell OK
 
-    except AttributeError:
-        print(f'error: handle_cli_command: {cli_func_name}({cli_params if cli_params else ""}) failed: function not found in {cli_module_name}.py')
+    except AttributeError as ae:
+        print(f'error: handle_cli_command: {cli_func_name}({cli_params if cli_params else ""}) failed: {ae}')
         return -1           # shell ERROR
     except Exception as e:
         print(f'error: handle_cli_command: {cli_func_name}({cli_params if cli_params else ""}) failed with: {e}')
@@ -1576,6 +1581,8 @@ if __name__ == '__main__':
                     "--------------------------------------------------------------\n" + \
                     "Use 'fwagent.py <command> --help' for help on specific command",
         formatter_class=argparse.RawTextHelpFormatter)
+    parser.add_argument('--appl_id', help="for internal use")
+
     subparsers = parser.add_subparsers(help='Agent commands', dest='command')
     subparsers.required = True
     parser_version = subparsers.add_parser('version', help='Show components and their versions')

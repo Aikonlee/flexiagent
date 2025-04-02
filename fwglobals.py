@@ -368,6 +368,7 @@ class Fwglobals(FwObject):
         self.ROUTER_PENDING_CFG_FILE = self.DATA_PATH + '.requests.pending.sqlite'
         self.SYSTEM_CFG_FILE     = self.DATA_PATH + '.system.sqlite'
         self.APPLICATIONS_CFG_FILE = self.DATA_PATH + '.applications.sqlite'
+        self.APPLICATIONS_TRACKER_FILE = self.DATA_PATH + '.applications.tracker.json'
         self.JOBS_FILE           = self.DATA_PATH + '.jobs.sqlite'
         self.ROUTER_STATE_FILE   = self.DATA_PATH + '.router.state'
         self.CONN_FAILURE_FILE   = self.DATA_PATH + '.upgrade_failed'

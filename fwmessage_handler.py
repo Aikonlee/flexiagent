@@ -146,6 +146,21 @@ class FwMessageHandler(FwObject):
                 bypass_queue = processing.get('synchronous', False) if processing else False
                 lock_system  = processing.get('exclusive', True)    if processing else True
 
+                # The request could be a CLI command injected into daemon by the daemon itself,
+                # using shell. For example, when agent handles 'start-router' request, it notifies
+                # available applications of "on_router_is_started" event. Then some application
+                # might invoke "fwagent configure ..." CLI shell process. The shell process injects
+                # serialized CLI command into running daemon. At the moment of inject, the daemon
+                # holds the system lock taken on 'start-router' processing, so the CLI processing
+                # will be blocked on this lock. On the other hand the 'start-router' processing
+                # is blocked waiting for the CLI shell process to return.
+                # To avoid deadlock we should bypass message queue and should not lock the system.
+                #
+                if request['message'] == 'cli-command' and 'cli_appl_id' in request:
+                    if fwglobals.g.applications_api.api_tracker.check(request['cli_appl_id']):
+                        bypass_queue = True
+                        lock_system  = False
+
                 self.log.debug(incoming_msg['log_prefix'] + f"bypass_queue={bypass_queue}, lock_system={lock_system}")
 
                 if bypass_queue:
