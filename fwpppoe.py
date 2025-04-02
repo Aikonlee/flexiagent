@@ -599,14 +599,12 @@ class FwPppoeClient(FwObject):
         self.interfaces.clear()
         self.connections.clear()
 
-    def get_interface(self, if_name = None, dev_id = None):
-        """Get interface from database.
-        """
-        if not self.interfaces:
+    def _fetch_by_dev_id(self, lookup, if_name=None, dev_id=None):
+        if not lookup:
             return None
 
         if not dev_id and not if_name:
-            self.log.error('get_interface: both dev_id and if_name are missing')
+            self.log.error(f'_fetch_by_dev_id({lookup.tablename}): both dev_id and if_name are missing')
             return None
 
         # Derive dev_id from if_name if not provided.
@@ -617,12 +615,19 @@ class FwPppoeClient(FwObject):
             # interface is not PPPoE.
             return None
 
-        interface = self.interfaces.get(dev_id)
-        if not interface:
-            interface = self.interfaces.get(fwutils.dev_id_to_full(dev_id))
-        if not interface:
-            interface = self.interfaces.get(fwutils.dev_id_to_short(dev_id))
-        return interface
+        # Try to find the object using different dev_id formats.
+        result = lookup.get(dev_id)
+        if not result:
+            result = lookup.get(fwutils.dev_id_to_full(dev_id))
+        if not result:
+            result = lookup.get(fwutils.dev_id_to_short(dev_id))
+        return result
+
+    def get_connection(self, if_name=None, dev_id=None) -> FwPppoeConnection:
+        return self._fetch_by_dev_id(self.connections, if_name, dev_id)
+
+    def get_interface(self, if_name=None, dev_id=None) -> FwPppoeInterface:
+        return self._fetch_by_dev_id(self.interfaces, if_name, dev_id)
 
     def is_pppoe_interface(self, if_name = None, dev_id = None):
         """Check if interface is present in database.
