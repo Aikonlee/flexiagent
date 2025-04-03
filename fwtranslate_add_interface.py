@@ -375,7 +375,7 @@ def add_interface(params):
         cmd_list.append(cmd)
 
         fwtranslate_add_tunnel.set_loopback_ip_and_bring_up \
-            (cmd_list, addr, loopback_cache_key)
+            (cmd_list, addr, loopback_cache_key, False, mtu)
 
 
     # enable DHCP packets detection in VPP
