@@ -320,8 +320,14 @@ def get_interface_gateway_from_linux(if_name):
     """
     possible_interfaces = {if_name}
 
+    # For PPPoE connections, the gateway is the remote end of the point-to-point link.
+    # Unlike regular interfaces, this gateway does not appear in the Linux routing table.
+    # Instead, you can retrieve it from the output of "ifconfig ppp-enp0s10".
+    pppoe_gw = None
+
     pppoe_connection = fwglobals.g.pppoe.get_connection(if_name=if_name)
     if pppoe_connection:
+        pppoe_gw = pppoe_connection.interface.gw
         if fwglobals.g.router_api.state_is_stopped():
             possible_interfaces.add(f'{fwglobals.config.pppoe.if_name_prefix}-{if_name}')
         elif fwglobals.g.router_api.state_is_started():
@@ -331,7 +337,7 @@ def get_interface_gateway_from_linux(if_name):
     routes_linux = FwLinuxRoutes(prefix='0.0.0.0/0')
     for route in routes_linux.values():
         if route.dev in possible_interfaces:
-            return route.via, str(route.metric)
+            return pppoe_gw if pppoe_gw else route.via, str(route.metric)
 
     return '', ''
 
