@@ -59,6 +59,7 @@ class FwPppoeConnection():
         self.linux_if_name = ''
         self.ppp_if_name = ''
         self.if_name = ''
+        self.interface: FwPppoeInterface = None
 
         self._initialize_interface_names()
 
@@ -506,6 +507,7 @@ class FwPppoeClient(FwObject):
         conn.mru = pppoe_iface.mru
         conn.metric = pppoe_iface.metric
         conn.usepeerdns = pppoe_iface.usepeerdns
+        conn.interface = pppoe_iface
         self.connections[dev_id] = conn
 
     def _remove_connection(self, dev_id):
