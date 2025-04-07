@@ -29,6 +29,9 @@ from scripts_logger import Logger
 
 logger = Logger()
 
+import sys
+agent_dir = "/usr/share/flexiwan/agent"
+sys.path.append(agent_dir)
 import fw_os_utils
 
 from application_cfg import config
@@ -93,7 +96,7 @@ def get_saved_vpp_interface_name():
 def create_tun_in_vpp(addr):
     out = None
     try:
-        fwagent_cmd = f'router interfaces create --type lan --host_if_name vpp_remotevpn --addr {addr} --dev_id app_com.flexiwan.remotevpn --no_vppsb'
+        fwagent_cmd = f'configure router interfaces create --type lan --host_if_name vpp_remotevpn --addr {addr} --dev_id app_com.flexiwan.remotevpn --no_vppsb'
         response_data = fw_os_utils.run_fwagent_command(fwagent_cmd, "com.flexiwan.remotevpn")
         tun_vpp_if_name = response_data.get('tun_vpp_if_name')
         if not tun_vpp_if_name:
@@ -129,7 +132,7 @@ def remove_tun_from_vpp(addr):
             if 'tun_vpp_if_addr' in data:
                 del data['tun_vpp_if_addr']
 
-            fwagent_cmd = f'router interfaces delete --type lan --vpp_if_name {tun_vpp_if_name} --addr {addr}'
+            fwagent_cmd = f'configure router interfaces delete --type lan --vpp_if_name {tun_vpp_if_name} --addr {addr}'
             fw_os_utils.run_fwagent_command(fwagent_cmd, "com.flexiwan.remotevpn")
             logger.info(f'TUN removed from vpp. vpp_if_name={tun_vpp_if_name}')
     except subprocess.CalledProcessError as exc:

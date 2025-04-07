@@ -140,7 +140,7 @@ def interfaces_create(type, addr, host_if_name, dev_id, no_vppsb, no_ospf=False,
             raise e
 
 @fw_rpc
-def interface_delete(vpp_if_name, type, addr, no_ospf=False, no_bgp=False, no_features=False, ignore_errors=False):
+def interfaces_delete(vpp_if_name, type, addr, no_ospf=False, no_bgp=False, no_features=False, ignore_errors=False):
     if not fw_os_utils.vpp_does_run():
         return
 

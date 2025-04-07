@@ -342,46 +342,39 @@ class FwApplicationsTracker:
             json.dump({"last_saved": [], "applications": {}}, f)
 
     def _load_data(self):
-        with self.lock:
-            with open(self.filename, 'r', encoding="utf-8") as f:
-                return json.load(f)
+        with open(self.filename, 'r', encoding="utf-8") as f:
+            return json.load(f)
 
     def _save_data(self, data):
-        with self.lock:
-            with open(self.filename, 'w', encoding="utf-8") as f:
-                json.dump(data, f)
+        with open(self.filename, 'w', encoding="utf-8") as f:
+            json.dump(data, f)
 
     def save(self, identifier):
-        data  = self._load_data()
-        apps  = data["applications"]
-        stack = data["last_saved"]
+        with self.lock:
+            data  = self._load_data()
+            apps  = data["applications"]
 
-        if identifier in apps:
-            apps[identifier] += 1
-        else:
-            apps[identifier] = 1
-
-        stack.append(identifier)
-        self._save_data(data)
+            if identifier in apps:
+                apps[identifier] += 1
+            else:
+                apps[identifier] = 1
+            self._save_data(data)
 
     def delete(self, identifier):
-        data  = self._load_data()
-        apps  = data["applications"]
-        stack = data["last_saved"]
+        with self.lock:
+            data  = self._load_data()
+            apps  = data["applications"]
 
-        if identifier not in apps:
-            raise Exception(f"FwApplicationsTracker.delete(): '{identifier}' not found")
+            if identifier not in apps:
+                raise Exception(f"FwApplicationsTracker.delete(): '{identifier}' not found")
 
-        apps[identifier] -= 1
-        if apps[identifier] <= 0:
-            del apps[identifier]
-        if stack[-1] != identifier:  # it is supposed to be a stack!
-            raise Exception(f"FwApplicationsTracker.delete(): '{identifier}' is not expected: lasts={stack}")
-        stack.pop()
-        self._save_data(data)
+            apps[identifier] -= 1
+            if apps[identifier] <= 0:
+                del apps[identifier]
+            self._save_data(data)
 
     def check(self, identifier):
-        data = self._load_data()
-        if not data["last_saved"]:
-            return False
-        return data["last_saved"][-1] == identifier
+        with self.lock:
+            data  = self._load_data()
+            apps  = data["applications"]
+            return (apps.get(identifier, 0) > 0)

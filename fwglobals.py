@@ -360,6 +360,7 @@ class Fwglobals(FwObject):
         self.RETRY_INTERVAL_LONG_MIN = 50
         self.RETRY_INTERVAL_LONG_MAX = 70
         self.DATA_PATH           = self.config.folders.data + '/'
+        self.DATA_PATH_RAM       = '/dev/shm/'
         self.FWAGENT_CONF_FILE   = self.DATA_PATH + self.config.filenames.agent_conf  # Optional, if not present, defaults are taken
         self.DEBUG_CONF_FILE     = self.DATA_PATH + 'debug_conf.yaml'
         self.DEVICE_TOKEN_FILE   = self.DATA_PATH + self.config.filenames.device_token
@@ -368,7 +369,7 @@ class Fwglobals(FwObject):
         self.ROUTER_PENDING_CFG_FILE = self.DATA_PATH + '.requests.pending.sqlite'
         self.SYSTEM_CFG_FILE     = self.DATA_PATH + '.system.sqlite'
         self.APPLICATIONS_CFG_FILE = self.DATA_PATH + '.applications.sqlite'
-        self.APPLICATIONS_TRACKER_FILE = self.DATA_PATH + '.applications.tracker.json'
+        self.APPLICATIONS_TRACKER_FILE = self.DATA_PATH_RAM + '.applications.tracker.json'
         self.JOBS_FILE           = self.DATA_PATH + '.jobs.sqlite'
         self.ROUTER_STATE_FILE   = self.DATA_PATH + '.router.state'
         self.CONN_FAILURE_FILE   = self.DATA_PATH + '.upgrade_failed'
@@ -453,6 +454,7 @@ class Fwglobals(FwObject):
         self.default_vxlan_port            = 4789
         self.DEADLOCK_PROBE_INTERVAL       = 5   # seconds, between snapshot-ing thread frames
         self.DEADLOCK_THRESHOLD_PROBES     = 60  # number of probes before deadlock recovery is triggered
+        self.MESSAGE_HANDLER_QUEUE_TIMEOUT = 300 # 5 min for waiting for system to execute received request
         self.agent_initialized             = False
 
         # Config limit for QoS scheduler memory usage (limits to 'x' % of configured VPP memory)

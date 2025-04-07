@@ -48,7 +48,6 @@ class FwMessageHandler(FwObject):
         self.queue_incoming_messages = queue.Queue(maxsize=100)    # 100 should be more than enough: most requests are sequential on flexiManage
         self.queue_outgoing_messages = queue.Queue()
         self.queue_outgoing_cli_msgs = queue.Queue()
-        self.queue_incoming_timeout  = 180 # seconds
         self.thread_handle_messages  = fwthread.FwThread(
                                             target=self.thread_handle_messages_func,
                                             name='Message Receiver',
@@ -171,7 +170,7 @@ class FwMessageHandler(FwObject):
                     outgoing_messages.append(incoming_msg)
                 else:
                     try:
-                        self.queue_incoming_messages.put(incoming_msg, block=cli_message, timeout=self.queue_incoming_timeout)
+                        self.queue_incoming_messages.put(incoming_msg, block=cli_message, timeout=fwglobals.g.MESSAGE_HANDLER_QUEUE_TIMEOUT)
                     except (queue.Full, Exception) as e:
                         if isinstance(e, queue.Full):
                             err_str = 'flexiEdge message queue is full'
@@ -188,15 +187,15 @@ class FwMessageHandler(FwObject):
             if not outgoing_messages:
                 try:
                     if cli_message:
-                        msg = self.queue_outgoing_cli_msgs.get(block=True)
+                        msg = self.queue_outgoing_cli_msgs.get(block=True, timeout=fwglobals.g.MESSAGE_HANDLER_QUEUE_TIMEOUT)
                         outgoing_messages.append(msg)
                     else:
                         while not fwglobals.g.router_threads.teardown:
-                            msg = self.queue_outgoing_messages.get(block=False, timeout=self.queue_incoming_timeout)
+                            msg = self.queue_outgoing_messages.get(block=False)
                             outgoing_messages.append(msg)
                 except queue.Empty:
-                    if incoming_msg:
-                        self.log.error(f"handle_incoming_message: no response for {incoming_msg['request']} in {self.queue_incoming_timeout} seconds")
+                    if cli_message:
+                        self.log.debug(f"handle_incoming_message: no response for {incoming_msg['request']} in {fwglobals.g.MESSAGE_HANDLER_QUEUE_TIMEOUT} seconds")
                 except Exception as e:
                     err_str = f"handle_incoming_message: on popping replies: {str(e)}"
                     if incoming_msg:
