@@ -82,6 +82,7 @@ class Application(FwApplicationInterface):
                 return
 
             # Install ntop repository
+            self.log.info("Install NTOP-NG repository")
             distro = os.popen('lsb_release -rs').read().strip()
             base_url = 'https://packages.ntop.org/apt-stable'
             key_url = f'{base_url}/ntop.key'
@@ -97,6 +98,7 @@ class Application(FwApplicationInterface):
             fw_os_utils.run_linux_commands(commands)
 
             # Installing ntop packages
+            self.log.info("Install NTOP-NG packages")
             commands = [
                 'apt-get clean all',
                 'apt-get update',
@@ -147,17 +149,22 @@ class Application(FwApplicationInterface):
         # At the end of the file include the relevant config
         # Interfaces
         for interface in params['interfaces']:
-            # PPPoE is a TUN interface, and spanning between TAP and TUN is not supported in VPP.
-            # Additionally, the DPDK TUN interface used by PPPoE lacks proper span functionality.
-            # As a workaround, for PPPoE interfaces, use the Linux interface name directly
-            # without TAP and span configuration.
-            #
-            if interface['ifType'] == 'pppoe':
-                new_lines.append(f'-i={config.pppoe.if_name_prefix}-{interface["ifName"]}\n')
-                continue
+            if type(interface)==dict:
+                # PPPoE is a TUN interface, and spanning between TAP and TUN is not supported in VPP.
+                # Additionally, the DPDK TUN interface used by PPPoE lacks proper span functionality.
+                # As a workaround, for PPPoE interfaces, use the Linux interface name directly
+                # without TAP and span configuration.
+                #
+                if interface['ifType'] == 'pppoe':
+                    new_lines.append(f'-i={config.pppoe.if_name_prefix}-{interface["ifName"]}\n')
+                    continue
 
-            tap_name = self._get_tap_name_from_if_name(interface['ifName'])
-            new_lines.append(f'-i={tap_name}\n')
+                tap_name = self._get_tap_name_from_if_name(interface['ifName'])
+                new_lines.append(f'-i={tap_name}\n')
+            elif type(interface)==str:
+                new_lines.append(f'-i={interface}\n')
+            else:
+                self.log.error(f"_provision_ntop_conf_file: unknown interface type {interface}")
         # Port
         new_lines.append(f'-w={params.get("serverPort", "9000")}\n')
         # Login
@@ -205,6 +212,7 @@ class Application(FwApplicationInterface):
         try:
             self.stop()
 
+            self.log.info("Uninstalling NTOP-NG packages")
             commands = []
             if not files_only:
                 commands.append('sudo apt remove -y pfring-dkms nprobe ntopng n2disk cento')
@@ -424,12 +432,13 @@ class Application(FwApplicationInterface):
         return response
 
     def set_password(self, password):
-        # To configure password, setup the conf with no interfaces
+        self.log.info("Setting NTOP-NG password")
+        # To configure password, setup the conf only loopback interface
         # Assuming that after setting the password, the conf will be initialized properly
         # In the configure function
         self._provision_ntop_conf_file({
             'serverPort':self.serverPort,
-            'interfaces': []
+            'interfaces': ['lo']  # Set loopback interface when setting the password
         })
         os.system(f'sudo systemctl restart ntopng')
         # Try to execute an API with a timeout of 30 sec
@@ -487,7 +496,7 @@ class Application(FwApplicationInterface):
             parsed = json.loads(resp.text.splitlines()[-1])
             return (parsed['rsp'], None)
         except Exception as e:
-            self.log.error(f"Error executing NTOPNG request {str(e)}")
+            # self.log.error(f"Error executing NTOPNG request {str(e)}")
             return ({}, "Exec Request Error")
 
     def exec_application_action(self, **params):
