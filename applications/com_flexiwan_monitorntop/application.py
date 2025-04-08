@@ -158,17 +158,22 @@ class Application(FwApplicationInterface):
         # At the end of the file include the relevant config
         # Interfaces
         for interface in params['interfaces']:
-            # PPPoE is a TUN interface, and spanning between TAP and TUN is not supported in VPP.
-            # Additionally, the DPDK TUN interface used by PPPoE lacks proper span functionality.
-            # As a workaround, for PPPoE interfaces, use the Linux interface name directly
-            # without TAP and span configuration.
-            #
-            if interface['ifType'] == 'pppoe':
-                new_lines.append(f'-i={config.pppoe.if_name_prefix}-{interface["ifName"]}\n')
-                continue
+            if type(interface)==dict:
+                # PPPoE is a TUN interface, and spanning between TAP and TUN is not supported in VPP.
+                # Additionally, the DPDK TUN interface used by PPPoE lacks proper span functionality.
+                # As a workaround, for PPPoE interfaces, use the Linux interface name directly
+                # without TAP and span configuration.
+                #
+                if interface['ifType'] == 'pppoe':
+                    new_lines.append(f'-i={config.pppoe.if_name_prefix}-{interface["ifName"]}\n')
+                    continue
 
-            tap_name = self._get_tap_name_from_if_name(interface['ifName'])
-            new_lines.append(f'-i={tap_name}\n')
+                tap_name = self._get_tap_name_from_if_name(interface['ifName'])
+                new_lines.append(f'-i={tap_name}\n')
+            elif type(interface)==str:
+                new_lines.append(f'-i={interface}\n')
+            else:
+                self.log.error(f"_provision_ntop_conf_file: unknown interface type {interface}")
         # Port
         new_lines.append(f'-w={params.get("serverPort", "9000")}\n')
         # Login
@@ -443,12 +448,13 @@ class Application(FwApplicationInterface):
         return response
 
     def set_password(self, password):
-        # To configure password, setup the conf with no interfaces
+        self.log.info("Setting NTOP-NG password")
+        # To configure password, setup the conf only loopback interface
         # Assuming that after setting the password, the conf will be initialized properly
         # In the configure function
         self._provision_ntop_conf_file({
             'serverPort':self.serverPort,
-            'interfaces': []
+            'interfaces': ['lo']  # Set loopback interface when setting the password
         })
         os.system(f'sudo systemctl restart ntopng')
         # Try to execute an API with a timeout of 30 sec
@@ -476,6 +482,7 @@ class Application(FwApplicationInterface):
         if not set_password_success: # Not able to set password
             self.log.error(f"Unable to set password for NTOP-NG after {t} trials")
             raise Exception("Unable to set password for NTOP-NG")
+        self.log.info("Setting NTOP-NG password - Success")
 
     def get_fwdump_files(self):
         return [
@@ -506,7 +513,7 @@ class Application(FwApplicationInterface):
             parsed = json.loads(resp.text.splitlines()[-1])
             return (parsed['rsp'], None)
         except Exception as e:
-            self.log.error(f"Error executing NTOPNG request {str(e)}")
+            # self.log.error(f"Error executing NTOPNG request {str(e)}")
             return ({}, "Exec Request Error")
 
     def exec_application_action(self, **params):
