@@ -82,6 +82,7 @@ class Application(FwApplicationInterface):
                 return
 
             # Install ntop repository
+            self.log.info("Install NTOP-NG repository")
             distro = os.popen('lsb_release -rs').read().strip()
             base_url = 'https://packages.ntop.org/apt-stable'
             key_url = f'{base_url}/ntop.key'
@@ -97,6 +98,7 @@ class Application(FwApplicationInterface):
             fw_os_utils.run_linux_commands(commands)
 
             # Installing ntop packages
+            self.log.info("Install NTOP-NG packages")
             commands = [
                 'apt-get clean all',
                 'apt-get update',
@@ -210,6 +212,7 @@ class Application(FwApplicationInterface):
         try:
             self.stop()
 
+            self.log.info("Uninstalling NTOP-NG packages")
             commands = []
             if not files_only:
                 commands.append('sudo apt remove -y pfring-dkms nprobe ntopng n2disk cento')
@@ -463,7 +466,6 @@ class Application(FwApplicationInterface):
         if not set_password_success: # Not able to set password
             self.log.error(f"Unable to set password for NTOP-NG after {t} trials")
             raise Exception("Unable to set password for NTOP-NG")
-        self.log.info("Setting NTOP-NG password - Success")
 
     def get_fwdump_files(self):
         return [
