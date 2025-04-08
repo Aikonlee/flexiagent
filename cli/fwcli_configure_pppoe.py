@@ -20,10 +20,16 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 ################################################################################
 import fwglobals
-from fwagent import daemon_rpc, daemon_is_alive
-from  fwpppoe import FwPppoeClient
+
+from fwagent import fw_rpc
 
 def argparse(configure_subparsers):
+
+    # Following are examples of the supported commands:
+    # >> fwagent configure pppoe interfaces create --if_name eth0 --enabled True --user flexiwan1 \
+    #                                              --password flexiwan1 --mtu 1492 --mru 1500 \
+    #                                              --metric 100 --usepeerdns True
+
     configure_router_parser = configure_subparsers.add_parser('pppoe', help='Configure router')
     configure_router_subparsers = configure_router_parser.add_subparsers(dest='pppoe')
 
@@ -47,28 +53,19 @@ def argparse(configure_subparsers):
     remove_interfaces_cli.add_argument('--if_name', dest='params.if_name', help="Linux interface name", required=False)
     remove_interfaces_cli.add_argument('--dev_id', dest='params.dev_id', help="Device id", required=False)
 
+@fw_rpc
 def interfaces_create(if_name, dev_id, user, password, mtu, mru, usepeerdns, metric, enabled, nameserver1='', nameserver2=''):
     nameservers = []
     if nameserver1:
         nameservers.append(nameserver1)
     if nameserver2:
         nameservers.append(nameserver2)
+    fwglobals.g.pppoe.add_interface(
+        user=user, password=password, mtu=int(mtu), mru=int(mru),
+        usepeerdns=usepeerdns=='True', metric=int(metric),
+        enabled=enabled=='True', nameservers=nameservers,
+        if_name=if_name, dev_id=dev_id)
 
-    daemon_rpc(
-        'api',
-        api_object='fwglobals.g.pppoe',
-        api_name='add_interface',
-        user=user, password=password, mtu=int(mtu),
-        mru=int(mru), usepeerdns=usepeerdns=='True',
-        metric=int(metric), enabled=enabled=='True',
-        nameservers=nameservers,
-        if_name=if_name, dev_id=dev_id
-    )
-
+@fw_rpc
 def interfaces_delete(if_name, dev_id):
-    daemon_rpc(
-        'api',
-        api_object='fwglobals.g.pppoe',
-        api_name='remove_interface',
-        if_name=if_name, dev_id=dev_id
-    )
+    fwglobals.g.pppoe.remove_interface(if_name=if_name, dev_id=dev_id)

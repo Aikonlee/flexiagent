@@ -65,17 +65,6 @@ class Application(FwApplicationInterface):
         self.serverPort = data.get('serverPort', '9000')
         self.affinity = data.get('affinity', 0)
         self.app_running = self.is_app_running()
-
-        # TBD: Executor is a temporary solution for the CLI command deadlock:
-        # 1. manage calls an API to configure / start / stop that takes a global lock
-        # 2. application start / stop calls CLI command
-        # 3. CLI command takes again the global lock but as another process
-        # 4. CLI waits for the lock to release
-        # 5. API is waiting for CLI to finish -> deadlock
-        # To solve it, the start/stop are executed as a process without waiting for their response
-        # The API finishes and then the start/stop run after it
-        # At the moment the API is not providing the status of start/stop if they failed
-        self.executor = concurrent.futures.ThreadPoolExecutor(max_workers=1)
         self.watchdog_counter = 0
 
     def install(self, params):
@@ -251,8 +240,8 @@ class Application(FwApplicationInterface):
             host_name = self._get_tap_name_from_if_name(interface)
             dev_id = f'app_com.flexiwan.monitorntop_{interface}'
             addr = 'NONE'
-            cmd = f'sudo fwagent configure router interfaces create --type lan --host_if_name {host_name} --addr {addr} --no_vppsb --no_ospf --no_bgp --no_features --tap --dev_id {dev_id}'
-            response_data = json.loads(subprocess.check_output(cmd, shell=True, stderr=subprocess.STDOUT).decode())
+            fwagent_cmd = f'configure router interfaces create --type lan --host_if_name {host_name} --addr {addr} --no_vppsb --no_ospf --no_bgp --no_features --tap --dev_id {dev_id}'
+            response_data = fw_os_utils.run_fwagent_command(fwagent_cmd, self.identifier)
             vpp_name = response_data.get('tun_vpp_if_name')
             if not vpp_name:
                 raise Exception(f'monitorntop: create_tap_in_vpp({addr}): The name of the interface created in VPP was not returned as expected. response_data={str(response_data)}')
@@ -270,8 +259,8 @@ class Application(FwApplicationInterface):
     def _remove_tap_from_vpp(self, interface):
         try:
             addr = 'NONE'
-            cmd = f'sudo fwagent configure router interfaces delete --ignore_errors --type lan --vpp_if_name {interface} --addr {addr} --no_ospf --no_bgp --no_features'
-            subprocess.check_output(cmd, shell=True, stderr=subprocess.STDOUT)
+            fwagent_cmd = f'configure router interfaces delete --ignore_errors --type lan --vpp_if_name {interface} --addr {addr} --no_ospf --no_bgp --no_features'
+            fw_os_utils.run_fwagent_command(fwagent_cmd, self.identifier)
             self.log.info(f'TAP removed from vpp. vpp_if_name={interface}')
 
         except subprocess.CalledProcessError as exc:
@@ -283,15 +272,12 @@ class Application(FwApplicationInterface):
 
     def _configure_span_in_vpp(self, src_dev_id, dst_tap):
         try:
-            cmd = f'sudo fwagent configure router span create --src_dev_id {src_dev_id} --dest_vpp_if_name {dst_tap}'
-            response_data = json.loads(subprocess.check_output(cmd, shell=True, stderr=subprocess.STDOUT).decode())
-            if not response_data['ok']==1:
-                raise Exception(f'monitorntop: create_span_in_vpp({src_dev_id}, {dst_tap}): response_data={str(response_data)}')
-
+            fwagent_cmd = f'configure router span create --src_dev_id {src_dev_id} --dest_vpp_if_name {dst_tap}'
+            fw_os_utils.run_fwagent_command(fwagent_cmd, self.identifier)
             self.log.info(f'Span created in vpp. src_dev_id={src_dev_id}')
 
         except subprocess.CalledProcessError as exc:
-            self.log.error(f'monitorntop: create_span_in_vpp({src_dev_id}, {dst_tap}): {str(exc.output)}')
+            self.log.error(f'monitorntop: create_span_in_vpp({src_dev_id}, {dst_tap}): failed with {exc.returncode}: {str(exc.output)}')
             raise exc
         except Exception as e:
             self.log.error(f'monitorntop: create_tun_in_vpp({src_dev_id}, {dst_tap}): {str(e)}')
@@ -299,43 +285,18 @@ class Application(FwApplicationInterface):
 
     def _remove_span_from_vpp(self, src_dev_id):
         try:
-            cmd = f'sudo fwagent configure router span delete --src_dev_id {src_dev_id} --ignore_errors'
-            subprocess.check_output(cmd, shell=True, stderr=subprocess.STDOUT)
+            fwagent_cmd = f'configure router span delete --src_dev_id {src_dev_id} --ignore_errors'
+            fw_os_utils.run_fwagent_command(fwagent_cmd, self.identifier)
             self.log.info(f'Span removed from vpp. src_dev_id={src_dev_id}')
 
         except subprocess.CalledProcessError as exc:
-            self.log.error(f'monitorntop: remove_span_from_vpp({src_dev_id}): {str(exc.output)}')
+            self.log.error(f'monitorntop: remove_span_from_vpp({src_dev_id}): failed with {exc.returncode}: {str(exc.output)}')
             raise exc
         except Exception as e:
             self.log.error(f'monitorntop: remove_tun_from_vpp({src_dev_id}): {str(e)}')
             raise e
 
     def start(self, restart=False):
-        def _start(self):
-            # Add tap interfaces to vpp
-            data = self._read_db_data()
-            interfaces = data.get('interfaces', [])
-            data['taps'] = []
-
-            for interface in interfaces:
-                # PPPoE should not have a tap interface. See explanation in _configure_tap_in_vpp
-                if interface['ifType'] == 'pppoe':
-                    continue
-
-                vpp_tap_name = self._configure_tap_in_vpp(interface['ifName'])
-                self._configure_span_in_vpp(interface['devId'], vpp_tap_name)
-                data['taps'].append({'devId':interface['devId'], 'vpp_tap_name':vpp_tap_name})
-
-            self._write_db_data(data)
-
-            # Sleep a bit before restarting the service to make sure everything configured
-            time.sleep(5)
-            os.system(f'sudo systemctl restart ntopng')
-            self.log.info(f'NTOP-NG is being started')
-            self.watchdog_counter = 0
-            self.app_running = True
-            self.set_affinity(self.affinity)
-
         # don't start if vpp is down
         router_is_running = fw_os_utils.vpp_does_run()
         if not router_is_running:
@@ -345,27 +306,47 @@ class Application(FwApplicationInterface):
             self.log.info(f'start({restart}): restarting NTOP-NG')
             self.stop()
 
-        self.executor.submit(_start, self)
+        # Add tap interfaces to vpp
+        data = self._read_db_data()
+        interfaces = data.get('interfaces', [])
+        data['taps'] = []
+
+        for interface in interfaces:
+            # PPPoE should not have a tap interface. See explanation in _configure_tap_in_vpp
+            if interface['ifType'] == 'pppoe':
+                continue
+
+            vpp_tap_name = self._configure_tap_in_vpp(interface['ifName'])
+            self._configure_span_in_vpp(interface['devId'], vpp_tap_name)
+            data['taps'].append({'devId':interface['devId'], 'vpp_tap_name':vpp_tap_name})
+
+        self._write_db_data(data)
+
+        # Sleep a bit before restarting the service to make sure everything configured
+        time.sleep(5)
+        os.system(f'sudo systemctl restart ntopng')
+        self.log.info(f'NTOP-NG is being started')
+        self.watchdog_counter = 0
+        self.app_running = True
+        self.set_affinity(self.affinity)
 
     def stop(self):
-        def _stop(self):
-            self.log.info(f'Stopping NTOPNG')
-            if self.is_app_running():
-                os.system(f'sudo systemctl stop ntopng')
-                self.watchdog_counter = 0
-                self.app_running = False
+        self.log.info(f'Stopping NTOPNG')
+        if self.is_app_running():
+            os.system(f'sudo systemctl stop ntopng')
+            self.watchdog_counter = 0
+            self.app_running = False
 
-            if fw_os_utils.vpp_does_run() and self.is_daemon_running():
-                # Remove tap interfaces from vpp
-                data = self._read_db_data()
-                interfaces = data.get('taps', [])
+        if fw_os_utils.vpp_does_run() and self.is_daemon_running():
+            # Remove tap interfaces from vpp
+            data = self._read_db_data()
+            interfaces = data.get('taps', [])
 
-                for interface in interfaces:
-                    self._remove_span_from_vpp(interface['devId'])
-                    self._remove_tap_from_vpp(interface['vpp_tap_name'])
+            for interface in interfaces:
+                self._remove_span_from_vpp(interface['devId'])
+                self._remove_tap_from_vpp(interface['vpp_tap_name'])
 
-            self.log.info(f'NTOP-NG is stopped')
-        self.executor.submit(_stop, self)
+        self.log.info(f'NTOP-NG is stopped')
 
     def set_affinity(self, affinity_in):
         # Convert affinity to number

@@ -29,6 +29,12 @@ from fwjobs import FwJobs
 from build.config import config
 
 def argparse(configure_subparsers):
+
+    # Following are examples of the supported commands:
+    # >> fwagent configure jobs update --job_id 12345 --request 'upgrade-device-sw' \
+    #                                  --command 'Device upgrade pre-check' \
+    #                                  --job_error 'Failed to extract installed version'
+
     configure_jobs_parser = configure_subparsers.add_parser('jobs', help='Configure jobs')
     configure_jobs_subparsers = configure_jobs_parser.add_subparsers(dest='jobs')
 

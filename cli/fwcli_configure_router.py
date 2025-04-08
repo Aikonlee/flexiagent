@@ -23,10 +23,18 @@
 import fwglobals
 import fw_os_utils
 import fwutils
-from fwagent import daemon_rpc
+
+from fwagent import fw_rpc
 from fwcfg_request_handler import FwCfgMultiOpsWithRevert
 
 def argparse(configure_subparsers):
+
+    # Following are examples of the supported commands:
+    #   >> fwagent configure router interfaces create --type lan --host_if_name vpp-vpn1 --addr 10.72.25.25/24 --no_vppsb --no_ospf --no_bgp --no_features --tap --dev_id pci:0000:00:08.0
+    #   >> fwagent configure router interfaces delete --ignore_errors --type lan --vpp_if_name tap-vpn0 --addr 10.72.25.25/24 --no_ospf --no_bgp --no_features
+    #   >> fwagent configure router span create --src_dev_id pci:0000:00:0a.00 --dest_vpp_if_name tap-ntop0
+    #   >> fwagent configure router span delete --src_dev_id pci:0000:00:0a.00 --ignore_errors
+
     configure_router_parser = configure_subparsers.add_parser('router', help='Configure router')
     configure_router_subparsers = configure_router_parser.add_subparsers(dest='router')
 
@@ -46,7 +54,7 @@ def argparse(configure_subparsers):
 
     remove_interfaces_cli = router_interfaces_subparsers.add_parser('delete', help='Remove VPP interface')
     remove_interfaces_cli.add_argument('--type', dest='params.type', choices=['wan', 'lan'], metavar='INTERFACE_TYPE', help="Indicates if interface is used to go to the internet", required=True)
-    remove_interfaces_cli.add_argument('--addr', dest='params.addr', metavar='ADDRESS', help="The IPv4 of VPP interface to remove, use NONE if no address is used", required=True)
+    remove_interfaces_cli.add_argument('--addr', dest='params.addr', metavar='IP_ADDRESS', help="The IPv4 of VPP interface to remove, use NONE if no address is used", required=True)
     remove_interfaces_cli.add_argument('--vpp_if_name', dest='params.vpp_if_name', metavar='VPP_INTERFACE_NAME', help="VPP interface name", required=True)
     remove_interfaces_cli.add_argument('--ignore_errors', dest='params.ignore_errors', help="Ignore exceptions during removal", action='store_true')
     remove_interfaces_cli.add_argument('--no_features', dest='params.no_features', help="If provided, features are not removed from the interface", action='store_true')
@@ -64,40 +72,26 @@ def argparse(configure_subparsers):
     remove_span_cli.add_argument('--src_dev_id', dest='params.src_dev_id', metavar='SOURCE_DEV_ID', help="Source device id", required=True)
     remove_span_cli.add_argument('--ignore_errors', dest='params.ignore_errors', help="Ignore exceptions during removal", action='store_true')
 
-def interfaces_create(type, addr, host_if_name, dev_id, no_vppsb=False,
-                      no_features=False, no_ospf=False, no_bgp=False, tap=False):
+
+@fw_rpc
+def interfaces_create(type, addr, host_if_name, dev_id, no_vppsb, no_ospf=False, no_bgp=False,
+                         no_features=False, tap=False):
+    if not fw_os_utils.vpp_does_run():
+        return
+
     if addr != 'NONE' and not fwutils.is_ipv4(addr):
         raise Exception(f'addr {addr} is not valid IPv4 address')
     if len(host_if_name) > 15:
         raise Exception(f'host_if_name {host_if_name} cannot have more then 15 characters')
-    ret = daemon_rpc(
-        'api',
-        api_module='fwcli_configure_router',
-        api_name='api_interface_create',
-        type=type, addr=addr, host_if_name=host_if_name, dev_id=dev_id, no_vppsb=no_vppsb,
-        features=not no_features, ospf=not no_ospf, bgp=not no_bgp, tap=tap
-    )
-    return ret
 
-def interfaces_delete(vpp_if_name, type, addr, ignore_errors=False,
-                      no_features=False, no_ospf=False, no_bgp=False):
-    if addr != 'NONE' and not fwutils.is_ipv4(addr):
-        raise Exception(f'addr {addr} is not valid IPv4 address')
-    daemon_rpc(
-        'api',
-        api_module='fwcli_configure_router',
-        api_name='api_interface_delete',
-        type=type, addr=addr, vpp_if_name=vpp_if_name, ignore_errors=ignore_errors,
-        features=not no_features, ospf=not no_ospf, bgp=not no_bgp
-    )
-
-def api_interface_create(type, addr, host_if_name, dev_id, no_vppsb, ospf=True, bgp=True,
-                         features=True, tap=False):
-    if not fw_os_utils.vpp_does_run():
-        return
+    # Convert user friendly command line options into developer friendly variables :)
+    #
+    ospf     = not no_ospf
+    bgp      = not no_bgp
+    features = not no_features
 
     ret = {}
-    with FwCfgMultiOpsWithRevert(lock=fwglobals.g.handle_request_lock) as handler:
+    with FwCfgMultiOpsWithRevert() as handler:
         try:
             # create tun
             tun_vpp_if_name = handler.exec(
@@ -127,7 +121,7 @@ def api_interface_create(type, addr, host_if_name, dev_id, no_vppsb, ospf=True, 
                     revert_params={ 'address': addr, 'area': '0.0.0.0' },
                 )
                 if not _ret:
-                    raise Exception(f'api_interface_create(): Failed to add {addr} network to ospf. err_str={str(err_str)}')
+                    raise Exception(f'interfaces_create(): Failed to add {addr} network to ospf. err_str={err_str}')
 
             bgp_config = fwglobals.g.router_cfg.get_bgp() # check if BGP enabled
             if bgp and bgp_config:
@@ -138,18 +132,28 @@ def api_interface_create(type, addr, host_if_name, dev_id, no_vppsb, ospf=True, 
                     revert_params={ 'address': addr, 'local_asn': bgp_config.get('localAsn') },
                 )
                 if not _ret:
-                    raise Exception(f'api_interface_create(): Failed to add {addr} network to bgp. err_str={str(err_str)}')
+                    raise Exception(f'interfaces_create(): Failed to add {addr} network to bgp. err_str={err_str}')
 
             return ret
         except Exception as e:
-            fwglobals.log.error(f'api_interface_create({type}, {addr}, {host_if_name}) failed. {str(e)}')
             handler.revert(e)
+            raise e
 
-def api_interface_delete(vpp_if_name, type, addr, ospf=True, bgp=True, features=True, ignore_errors=False):
+@fw_rpc
+def interfaces_delete(vpp_if_name, type, addr, no_ospf=False, no_bgp=False, no_features=False, ignore_errors=False):
     if not fw_os_utils.vpp_does_run():
         return
 
-    with FwCfgMultiOpsWithRevert(lock=fwglobals.g.handle_request_lock) as handler:
+    if addr != 'NONE' and not fwutils.is_ipv4(addr):
+        raise Exception(f'addr {addr} is not valid IPv4 address')
+
+    # Convert user friendly command line options into developer friendly variables :)
+    #
+    ospf     = not no_ospf
+    bgp      = not no_bgp
+    features = not no_features
+
+    with FwCfgMultiOpsWithRevert() as handler:
         try:
             if ospf:
                 ret, err_str = handler.exec(
@@ -187,34 +191,16 @@ def api_interface_delete(vpp_if_name, type, addr, ospf=True, bgp=True, features=
             )
 
         except Exception as e:
-            fwglobals.log.error(f'api_interface_delete({vpp_if_name}, {type}, {addr}) failed. {str(e)}')
             handler.revert(e)
+            raise e
 
+@fw_rpc
 def span_create(src_dev_id, dest_vpp_if_name):
-    ret = daemon_rpc(
-        'api',
-        api_module='fwcli_configure_router',
-        api_name='api_span_create',
-        src_dev_id=src_dev_id, dest_vpp_if_name=dest_vpp_if_name
-    )
-    return ret
-
-def span_delete(src_dev_id, ignore_errors=False):
-    daemon_rpc(
-        'api',
-        api_module='fwcli_configure_router',
-        api_name='api_span_delete',
-        src_dev_id=src_dev_id
-    )
-
-def api_span_create(src_dev_id, dest_vpp_if_name):
     if not fw_os_utils.vpp_does_run():
         return
 
-    ret = {}
-    with FwCfgMultiOpsWithRevert(lock=fwglobals.g.handle_request_lock) as handler:
+    with FwCfgMultiOpsWithRevert() as handler:
         try:
-            # create span
             handler.exec(
                 func=fwutils.create_span_in_vpp,
                 params={ 'src_dev_id':src_dev_id, 'dest_vpp_if_name':dest_vpp_if_name, 'recreate_if_exists': True }
@@ -223,23 +209,21 @@ def api_span_create(src_dev_id, dest_vpp_if_name):
                 revert_func=fwutils.delete_span_from_vpp,
                 revert_params={ 'src_dev_id':src_dev_id }
             )
-
-            return {'ok': 1}
         except Exception as e:
-            fwglobals.log.error(f'api_span_create({src_dev_id}, {dest_vpp_if_name}) failed. {str(e)}')
             handler.revert(e)
+            raise e
 
-def api_span_delete(src_dev_id, ignore_errors=False):
+@fw_rpc
+def span_delete(src_dev_id, ignore_errors=False):
     if not fw_os_utils.vpp_does_run():
         return
 
-    with FwCfgMultiOpsWithRevert(lock=fwglobals.g.handle_request_lock) as handler:
+    with FwCfgMultiOpsWithRevert() as handler:
         try:
             handler.exec(
                 func=fwutils.delete_span_from_vpp,
                 params={ 'src_dev_id':src_dev_id, 'ignore_errors': ignore_errors },
             )
-
         except Exception as e:
-            fwglobals.log.error(f'api_span_delete({src_dev_id }) failed. {str(e)}')
             handler.revert(e)
+            raise e
