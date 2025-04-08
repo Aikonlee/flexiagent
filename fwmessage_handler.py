@@ -47,7 +47,7 @@ class FwMessageHandler(FwObject):
 
         self.queue_incoming_messages = queue.Queue(maxsize=100)    # 100 should be more than enough: most requests are sequential on flexiManage
         self.queue_outgoing_messages = queue.Queue()
-        self.queue_incoming_timeout  = 180 # seconds
+        self.queue_outgoing_cli_msgs = queue.Queue()
         self.thread_handle_messages  = fwthread.FwThread(
                                             target=self.thread_handle_messages_func,
                                             name='Message Receiver',
@@ -63,7 +63,7 @@ class FwMessageHandler(FwObject):
         self.thread_handle_messages.stop()
         super().finalize()
 
-    def handle_incoming_message(self, incoming_msg=None, block=False):
+    def handle_incoming_message(self, incoming_msg=None):
         """Handles request received from flexiManage.
 
         :param incoming_msg: the received message in following format:
@@ -82,9 +82,21 @@ class FwMessageHandler(FwObject):
                             The 'incoming_msg' might be None. In that case this
                             function just retrieves the asynchronous replies for
                             the messages that were received earlier.
-        :param block: if True, pushing request into incoming queue / popping replies
-                            from outgoing queue will be blocked on no space / no response
-                            until the space / response becomes available.
+
+                            The 'incoming_msg' can include CLI command as follows:
+                            {
+                                'seq':  12345
+                                'msg': {
+                                    "message": "cli-command",
+                                    "cli_module_name": "fwcli_configure_router"
+                                    "cli_func_name": "interfaces_create"
+                                    "params": {
+                                        "addr": "8.8.8.8/32",
+                                        "host_if_name": "test",
+                                        "type":"lan"
+                                    }
+                                }
+                            }
 
         :returns: list of replies to be sent to flexiManage.
                   This list might include reply to the 'incoming_msg' message,
@@ -99,13 +111,26 @@ class FwMessageHandler(FwObject):
                                     "message": <dict or error string or ''>
                                 }
                             }
-
+                  In case of CLI command the reply includes 'ret' value:
+                            {
+                                'seq': 12345
+                                'msg': {
+                                    "ok":      [0|1]
+                                    "message": <error string if "ok" is 0 or ''>
+                                    "ret":     object/string returned by the CLI command
+                                }
+                            }
         """
         bypass_queue      = False
         outgoing_messages = []
+        cli_message       = incoming_msg['msg']['message'] == 'cli-command' if incoming_msg else False
+
         try:
             if incoming_msg:
-                incoming_msg.update({'request': fwutils.fix_received_message(incoming_msg['msg'])})
+                if cli_message:
+                    incoming_msg.update({'request': incoming_msg['msg']})  # no need to fix CLI command
+                else:
+                    incoming_msg.update({'request': fwutils.fix_received_message(incoming_msg['msg'])})
                 self._log_request(incoming_msg)
 
                 # Non configuration requests, like 'exec_timeout' are supposed
@@ -120,7 +145,22 @@ class FwMessageHandler(FwObject):
                 bypass_queue = processing.get('synchronous', False) if processing else False
                 lock_system  = processing.get('exclusive', True)    if processing else True
 
-                self.log.debug(incoming_msg['log_prefix'] + f"block={block}, bypass_queue={bypass_queue}, lock_system={lock_system}")
+                # The request could be a CLI command injected into daemon by the daemon itself,
+                # using shell. For example, when agent handles 'start-router' request, it notifies
+                # available applications of "on_router_is_started" event. Then some application
+                # might invoke "fwagent configure ..." CLI shell process. The shell process injects
+                # serialized CLI command into running daemon. At the moment of inject, the daemon
+                # holds the system lock taken on 'start-router' processing, so the CLI processing
+                # will be blocked on this lock. On the other hand the 'start-router' processing
+                # is blocked waiting for the CLI shell process to return.
+                # To avoid deadlock we should bypass message queue and should not lock the system.
+                #
+                if request['message'] == 'cli-command' and 'cli_appl_id' in request:
+                    if fwglobals.g.applications_api.api_tracker.check(request['cli_appl_id']):
+                        bypass_queue = True
+                        lock_system  = False
+
+                self.log.debug(incoming_msg['log_prefix'] + f"bypass_queue={bypass_queue}, lock_system={lock_system}")
 
                 if bypass_queue:
                     fwthread.set_request_processing_thread()
@@ -130,7 +170,7 @@ class FwMessageHandler(FwObject):
                     outgoing_messages.append(incoming_msg)
                 else:
                     try:
-                        self.queue_incoming_messages.put(incoming_msg, block=block, timeout=self.queue_incoming_timeout)
+                        self.queue_incoming_messages.put(incoming_msg, block=cli_message, timeout=fwglobals.g.MESSAGE_HANDLER_QUEUE_TIMEOUT)
                     except (queue.Full, Exception) as e:
                         if isinstance(e, queue.Full):
                             err_str = 'flexiEdge message queue is full'
@@ -142,20 +182,20 @@ class FwMessageHandler(FwObject):
                         incoming_msg.update({'reply': { 'ok':0, 'message': err_str }})
                         outgoing_messages.append(incoming_msg)
 
-            # Fetch ready-to-send replies.
-            # Escape fetching to avoid unexpected blocking on timeout,
-            # if 'block=True' and we have the reply in hands already ('bypass_queue=True').
+            # Fetch ready-to-send replies, if we do not have one in hands already.
             #
-            if not (bypass_queue and block):
+            if not outgoing_messages:
                 try:
-                    while not fwglobals.g.router_threads.teardown:
-                        msg = self.queue_outgoing_messages.get(block=block, timeout=self.queue_incoming_timeout)
+                    if cli_message:
+                        msg = self.queue_outgoing_cli_msgs.get(block=True, timeout=fwglobals.g.MESSAGE_HANDLER_QUEUE_TIMEOUT)
                         outgoing_messages.append(msg)
-                        if block:
-                            break   # prevent emptying queue in blocking mode - otherwise we might block indefinitely as requests might come and come
+                    else:
+                        while not fwglobals.g.router_threads.teardown:
+                            msg = self.queue_outgoing_messages.get(block=False)
+                            outgoing_messages.append(msg)
                 except queue.Empty:
-                    if block and incoming_msg:
-                        self.log.error(f"handle_incoming_message: no response for {incoming_msg['request']} in {self.queue_incoming_timeout} seconds")
+                    if cli_message:
+                        self.log.debug(f"handle_incoming_message: no response for {incoming_msg['request']} in {fwglobals.g.MESSAGE_HANDLER_QUEUE_TIMEOUT} seconds")
                 except Exception as e:
                     err_str = f"handle_incoming_message: on popping replies: {str(e)}"
                     if incoming_msg:
@@ -178,7 +218,7 @@ class FwMessageHandler(FwObject):
             return final_outgoing_messages
 
         except Exception as e:
-            self.log.excep("handle_incoming_message: %s%s" % {{str(e)}, ": "+json.dumps(incoming_msg) if incoming_msg else ""})
+            self.log.excep(f"handle_incoming_message: {str(e)}: {json.dumps(incoming_msg) if incoming_msg else ''}")
             return []
 
     def thread_handle_messages_func(self, ticks):
@@ -203,7 +243,11 @@ class FwMessageHandler(FwObject):
                         err_str = f"thread_handle_messages_func failed to update job error: {str(e)}"
                         self.log.error(err_str)
                 fwglobals.g.jobs.stop_recording(msg.get('jobid'), msg['reply'])
-                self.queue_outgoing_messages.put(msg)
+
+                if msg['request']['message'] == "cli-command":
+                    self.queue_outgoing_cli_msgs.put(msg)
+                else:
+                    self.queue_outgoing_messages.put(msg)
             except queue.Empty:
                 return
             except Exception as e:

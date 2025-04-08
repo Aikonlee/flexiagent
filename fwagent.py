@@ -718,20 +718,32 @@ class FwAgent(FwObject):
         :param ignore_errors: if False, failure to inject some of the loaded
                               requests will cause this function to return, so
                               rest of loaded requests will be not executed.
-        :param json_requests: string with one request or with list of requests
-                              formatted as json. E.g.
-                                '[ {"message": "get-device-stats"}, {"message": "get-device-info"} ]'
+        :param json_requests: EITHER
+                                string with one request or with list of requests
+                                formatted as json. E.g.
+                                    '[ {"message": "get-device-stats"}, {"message": "get-device-info"} ]'
+                              OR
+                                single request as a dict
                               String format is exactly same as a content of 'filename'.
                               The 'filename' is ignored, if 'json_requests' is provided.
         :returns: reply if one request only was injected. 'None' otherwise.
                   Note, to get reply for multiple requests you can inject aggregated request.
         """
-        def _inject_single_request(request, seq=1, ignore_errors=False):
+        def _inject_single_request(request, seq=None, ignore_errors=False):
+                if not seq:
+                    # Create C-like static variable that counts invocations of this method
+                    #
+                    if not hasattr(_inject_single_request, 'seq'):
+                        _inject_single_request.seq = 0  # Initialize counter once
+                    else:
+                        _inject_single_request.seq += 1
+                    seq = _inject_single_request.seq
+
                 incoming_message = {
                     'seq':          seq,
                     'msg':          request
                 }
-                outgoing_messages = fwglobals.g.message_handler.handle_incoming_message(incoming_message, block=True)
+                outgoing_messages = fwglobals.g.message_handler.handle_incoming_message(incoming_message)
                 if not outgoing_messages and ignore_errors == False:
                     raise Exception(f'failed to inject request #{seq} in {filename}: got no reply')
                 reply = outgoing_messages[0]['msg']
@@ -744,7 +756,10 @@ class FwAgent(FwObject):
 
         if not json_requests:
             with open(filename, 'r') as f:  json_requests = f.read()
-        requests = json.loads(json_requests)
+        if isinstance(json_requests, str):
+            requests = json.loads(json_requests)
+        elif isinstance(json_requests, dict):
+            requests = json_requests
 
         if type(requests) is list:   # Take care of file with list of requests
             for (idx, req) in enumerate(requests):
@@ -1405,18 +1420,17 @@ def handle_cli_command(args):
     {
         command: 'configure',
         configure: 'router',
+        router: 'interfaces',
         interfaces: 'create',
         params.addr: '8.8.8.8/32',
         params.host_if_name: 'test',
         params.type: 'lan',
-        router: 'interfaces'
     }
 
     The derived CLI module name will be: "fwcli_configure_router"
     The derived function name will be: "interfaces_create"
 
     Comments inside the function are based on the example above.
-
     """
     cli_module_name = f'fwcli'
     cli_func_name        = ''
@@ -1432,8 +1446,8 @@ def handle_cli_command(args):
 
         cli_func_name += f'_{step}' # -> _interfaces
         # start building cli params immediately whenever the step argument
-        # IS already a function name, for example, with this command:
-        # fwagent configure jobs update ...
+        # is already a function name, for example, with this command:
+        # fwagent configure router interfaces create...
         if not step in args.__dict__:
             _build_cli_params()
             return
@@ -1464,19 +1478,68 @@ def handle_cli_command(args):
         print(f'failed to identify function out of command')
         return -1
 
+    # Call function either locally in context of "this" agent or remotely
+    # in context of the running agent - see "fw_rpc"/"is_rpc".
     try:
         f = getattr(fwglobals.cli_modules[cli_module_name], cli_func_name)
-        ret = f(**cli_params)
-        if ret:
-            ret_str = str(ret) if type(ret) != dict else json.dumps(ret, indent=2, sort_keys=True)
-            print(ret_str)
-    except AttributeError:
-        print(f'{cli_func_name}({cli_params if cli_params else ""}) failed: function not found in {cli_module_name}.py')
-        return -1
-    except Exception as e:
-        print(f'{cli_func_name}({cli_params if cli_params else ""}) failed: {str(e)}')
-        return -1
+        if not hasattr(f, 'is_rpc'):
+            ret_val = f(**cli_params)
+        else:
+            # We are going to invoke function as RPC on running agent daemon.
+            # Format command as a flexiManage->flexiEdge message.
+            # This is needed to fit message queue handling infrastructure.
+            #
+            cli_message = {
+                "message":         "cli-command",
+                "cli_module_name": cli_module_name,
+                "cli_func_name":   cli_func_name,
+                "params":          cli_params,
+            }
+            # add special parameter - ID of application that calls CLI
+            #
+            if args.appl_id:
+                cli_message.update({ "cli_appl_id": args.appl_id })
 
+            reply = daemon_rpc('api', api_name='inject_requests', json_requests=cli_message)
+            #
+            # inject_requests() returns following object:
+            #   {
+            #     'seq': 12345
+            #     'msg': {
+            #         "ok":      [0|1]
+            #         "message": <error string if "ok" is 0 or ''>
+            #         "ret":     <return value of CLI target function or error string if "ok" is 0>
+            #     }
+            #   }
+            #
+            if not reply:
+                raise Exception("inject_requests() didn't return reply")
+            if reply.get('ok') == 0:
+                err = reply.get('message', reply.get('ret', "unknown error"))
+                raise Exception(err)
+            ret_val = reply.get('ret', {})
+
+        if ret_val:
+            if isinstance(ret_val, dict):
+                ret_str = json.dumps(ret_val, indent=2, sort_keys=True)
+            else:
+                ret_str = str(ret_val)
+            print(ret_str)
+        return 0            # shell OK
+
+    except AttributeError as ae:
+        print(f'error: handle_cli_command: {cli_func_name}({cli_params if cli_params else ""}) failed: {ae}')
+        return -1           # shell ERROR
+    except Exception as e:
+        print(f'error: handle_cli_command: {cli_func_name}({cli_params if cli_params else ""}) failed with: {e}')
+        return -1           # shell ERROR
+
+def fw_rpc(func):
+    '''This is a decorator for methods that are supposed be invoked from other process.
+    The IPC is provided by the 3rd party module Pyro. We use "RPC", as Pyro supports RPC-s as well.
+    '''
+    func.is_rpc = True
+    return func
 
 if __name__ == '__main__':
     import argcomplete
@@ -1518,6 +1581,8 @@ if __name__ == '__main__':
                     "--------------------------------------------------------------\n" + \
                     "Use 'fwagent.py <command> --help' for help on specific command",
         formatter_class=argparse.RawTextHelpFormatter)
+    parser.add_argument('--appl_id', help="for internal use")
+
     subparsers = parser.add_subparsers(help='Agent commands', dest='command')
     subparsers.required = True
     parser_version = subparsers.add_parser('version', help='Show components and their versions')

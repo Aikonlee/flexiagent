@@ -28,6 +28,10 @@ sys.path.append(agent_root_dir)
 import fwnetplan
 
 def argparse(configure_subparsers):
+
+    # Following are examples of the supported commands:
+    # >> fwagent configure agent connection recovery stop
+
     configure_agent_parser = configure_subparsers.add_parser('agent', help='Configure agent commands')
     configure_agent_subparsers = configure_agent_parser.add_subparsers(dest='agent', required=True)
 
@@ -39,8 +43,4 @@ def argparse(configure_subparsers):
     recovery_subparsers.add_parser('stop', help='Stop connection recovery')
 
 def connection_recovery_stop():
-    try:
-        fwnetplan.stop_recovery_netplan()
-    except Exception:
-        return { 'message': 'Recovery mode stop failure', 'ok': 0 }
-    return {'message': 'Recovery mode stop success', 'ok': 1}
+    fwnetplan.stop_recovery_netplan()

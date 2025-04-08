@@ -177,7 +177,7 @@ g_dumpers = {
     #
     'fwagent_cache':                { 'shell_cmd': 'fwagent show --agent cache > <dumper_out_file>' },
     'fwagent_conf':                 { 'shell_cmd': 'mkdir -p <temp_folder>/fwagent && ' +
-                                                   'cp -r /etc/flexiwan/agent/* <temp_folder>/fwagent/ 2>/dev/null' },
+                                                   'cp -r /etc/flexiwan/agent/. <temp_folder>/fwagent/ 2>/dev/null' },
     'fwagent_device_signature':     { 'shell_cmd': 'fwagent show --configuration signature > <dumper_out_file>' },
     'fwagent_logs': 				{ 'shell_cmd': 'mkdir -p <temp_folder>/logs && ' +
                                                    'cp /var/log/flexiwan/agent.log  <temp_folder>/fwagent.log 2>/dev/null ;' + # save latest log into root folder for convenience

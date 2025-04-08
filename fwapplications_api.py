@@ -25,6 +25,8 @@ import glob
 import importlib
 import os
 import pathlib
+import json
+import threading
 
 import fwglobals
 import fwthread
@@ -55,6 +57,8 @@ class FWAPPLICATIONS_API(FwCfgRequestHandler):
 
         cfg = FwApplicationsCfg()
         FwCfgRequestHandler.__init__(self, fwapplication_translators, cfg)
+
+        self.api_tracker = FwApplicationsTracker(fwglobals.g.APPLICATIONS_TRACKER_FILE)
 
         self.application_thread = None
         self.processing_request = False
@@ -256,12 +260,16 @@ class FWAPPLICATIONS_API(FwCfgRequestHandler):
         if not identifier:
             raise Exception("identifier is required")
 
-        app = self.app_instances[identifier]
-        func = getattr(app, method, None)
-        if not func:
-            return True
-        ret = func(**params) if params else func()
-        return ret
+        self.api_tracker.save(identifier)
+        try:
+            app = self.app_instances[identifier]
+            func = getattr(app, method, None)
+            if not func:
+                return True
+            ret = func(**params) if params else func()
+            return ret
+        finally:
+            self.api_tracker.delete(identifier)
 
     def _call_application_api_safe(self, identifier, method, params=None, default_ret=None):
         try:
@@ -317,3 +325,56 @@ def call_applications_hook(hook, identifier=None, params=None):
 
     with FWAPPLICATIONS_API() as applications_api:
         return applications_api.call_hook(hook, identifier=identifier, params=params)
+
+class FwApplicationsTracker:
+    """Wraps text file with application identifiers. The identifiers are recorded into this file
+    before invocation application's API and are deleted from it after application's API returns.
+    This is needed to prevent deadlock between fwagent daemon process and application process,
+    which might happen as follows for example: request is received from flexiManage, it takes
+    global lock (handle_request_lock) and triggers application code to invoke fwagent cli
+    (fwgent configure ....) in a separate shell. This shell process is blocked on the global lock,
+    so it does not return. And the request handling waits for shell process to return.
+    """
+    def __init__(self, filename):
+        self.filename = filename
+        self.lock = threading.Lock()
+        with open(self.filename, 'w', encoding="utf-8") as f:
+            json.dump({"last_saved": [], "applications": {}}, f)
+
+    def _load_data(self):
+        with open(self.filename, 'r', encoding="utf-8") as f:
+            return json.load(f)
+
+    def _save_data(self, data):
+        with open(self.filename, 'w', encoding="utf-8") as f:
+            json.dump(data, f)
+
+    def save(self, identifier):
+        with self.lock:
+            data  = self._load_data()
+            apps  = data["applications"]
+
+            if identifier in apps:
+                apps[identifier] += 1
+            else:
+                apps[identifier] = 1
+            self._save_data(data)
+
+    def delete(self, identifier):
+        with self.lock:
+            data  = self._load_data()
+            apps  = data["applications"]
+
+            if identifier not in apps:
+                raise Exception(f"FwApplicationsTracker.delete(): '{identifier}' not found")
+
+            apps[identifier] -= 1
+            if apps[identifier] <= 0:
+                del apps[identifier]
+            self._save_data(data)
+
+    def check(self, identifier):
+        with self.lock:
+            data  = self._load_data()
+            apps  = data["applications"]
+            return (apps.get(identifier, 0) > 0)

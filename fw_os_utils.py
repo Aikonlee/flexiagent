@@ -19,6 +19,7 @@
 ################################################################################
 
 import importlib.util
+import json
 import os
 import subprocess
 import time
@@ -80,6 +81,26 @@ def run_linux_commands(commands, exception_on_error=True):
         if ret and exception_on_error:
             raise Exception(f'failed to run "{command}". error code is {ret}')
     return True
+
+def run_fwagent_command(cmd, appl_id=None):
+    '''Wrapper for the "fwagent ..." command that applications might use to access running fwagent
+    daemon in order to monitor or to configure its various aspects.
+    This wrapper ensures that no deadlock happen between "fwagent ..." shell process and daemon,
+    if "fwagent ..." is called in context of the daemon process.
+        For example, the deadlock might happen, when the daemon receives 'start-router' request,
+    locks system, starts router and notifies available applications of "on_router_is_started" event.
+    While handling this event, some application might invoke "fwagent configure router interfaces
+    create -addr ..." shell command, and the shell process will be blocked on the system lock,
+    while trying to modify router configuration. That creates the deadlock.
+
+    :param cmd:         Options of the 'fwagent' command to be run.
+    :param appl_id:     Application identifier. It is stored in the 'identifier' field
+                        of the FwApplicationInterface abstract class.
+    '''
+    exec_cmd = f'fwagent --appl_id={appl_id} {cmd}' if appl_id else f'fwagent {cmd}'
+    out      = subprocess.check_output(exec_cmd, shell=True, stderr=subprocess.STDOUT).decode()
+    out_dict = json.loads(out) if out else {}
+    return out_dict
 
 def load_python_module(entry_point, module_name):
     module = None

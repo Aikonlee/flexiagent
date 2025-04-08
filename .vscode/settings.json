@@ -1,5 +1,6 @@
 {
     "cSpell.words": [
+        "appl",
         "autoupgrade",
         "autosense",
         "bootup",
@@ -36,7 +37,7 @@
         "fwrecover",
         "fwrouter",
         "fwroutes",
-        "fwsqlitedict"
+        "fwsqlitedict",
         "fwstats",
         "fwstun",
         "fwsystem",
@@ -88,7 +89,7 @@
         "vtysh",
         "vxlan",
         "uparse",
-    ]
+    ],
     "editor.rulers": [ 80 , 100 ],
     "workbench.colorCustomizations": {
         "editorRuler.foreground": "#203829"
