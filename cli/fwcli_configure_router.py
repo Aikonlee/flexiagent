@@ -53,9 +53,9 @@ def argparse(configure_subparsers):
     create_interfaces_cli.add_argument('--tap', dest='params.tap', help="If provided, interface is provisioned as tap, otherwise as tun (default)", action='store_true')
 
     remove_interfaces_cli = router_interfaces_subparsers.add_parser('delete', help='Remove VPP interface')
-    remove_interfaces_cli.add_argument('--type', dest='params.type', choices=['wan', 'lan'], metavar='wan', help="Indicates if interface is used to go to the internet", required=True)
-    remove_interfaces_cli.add_argument('--addr', dest='params.addr', metavar='10.72.25.25', help="The IPv4 of VPP interface to remove, use NONE if no address is used", required=True)
-    remove_interfaces_cli.add_argument('--vpp_if_name', dest='params.vpp_if_name', metavar='tap-vpn0', help="VPP interface name", required=True)
+    remove_interfaces_cli.add_argument('--type', dest='params.type', choices=['wan', 'lan'], metavar='INTERFACE_TYPE', help="Indicates if interface is used to go to the internet", required=True)
+    remove_interfaces_cli.add_argument('--addr', dest='params.addr', metavar='IP_ADDRESS', help="The IPv4 of VPP interface to remove, use NONE if no address is used", required=True)
+    remove_interfaces_cli.add_argument('--vpp_if_name', dest='params.vpp_if_name', metavar='VPP_INTERFACE_NAME', help="VPP interface name", required=True)
     remove_interfaces_cli.add_argument('--ignore_errors', dest='params.ignore_errors', help="Ignore exceptions during removal", action='store_true')
     remove_interfaces_cli.add_argument('--no_features', dest='params.no_features', help="If provided, features are not removed from the interface", action='store_true')
     remove_interfaces_cli.add_argument('--no_ospf', dest='params.no_ospf', help="If provided, OSPF is not removed from the interface", action='store_true')
