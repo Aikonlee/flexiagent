@@ -699,8 +699,7 @@ class FwCfgRequestHandler(FwObject):
             remove_req = _req.replace("modify-", "remove-")
             old_params = self.cfg_db.get_request_params(modify_request)
             add_req    = _req.replace("modify-", "add-")
-            new_params = copy.deepcopy(old_params)
-            fwutils.dict_deep_update(new_params, _params)
+            new_params = _params
             return [
                 { 'message': remove_req, 'params' : old_params },
                 { 'message': add_req,    'params' : new_params }
@@ -839,29 +838,38 @@ class FwCfgRequestHandler(FwObject):
                 except the parameters specified by 'ignore_params'.
         """
 
-        def _compare_modify_params(_modify_params, _existing_params, _ignore_params):
+        def _compare_modify_params(params1, params2, _ignore_params):
             """Recursive function for dict deep comparison.
             """
-            for key, value in _modify_params.items():
+            for key, value in params1.items():
                 if isinstance(value, dict):
                     if not _compare_modify_params(value,
-                                _existing_params.get(key,{}), _ignore_params.get(key,{})):
+                                params2.get(key,{}), _ignore_params.get(key,{})):
                         return False
                 else:
                     if key in _ignore_params:
                         continue
-                    if not key in _existing_params:
+                    if not key in params2:
                         if not value:
                             continue  # ignore new falsy parameter even if it does not exist (falsy means None, False, "", etc.)
-                        self.log.debug(f"compare_modify_params: _modify_params: key '{key}' not found in '_existing_params.get(key)'")
+                        self.log.debug(f"compare_modify_params: params1: key '{key}' not found in 'params2.get(key)'")
                         return False
-                    if value != _existing_params[key]:
-                        self.log.debug(f"compare_modify_params: _modify_params['{key}']={value} != {_existing_params.get(key)}")
+                    if value != params2[key]:
+                        self.log.debug(f"compare_modify_params: params1['{key}']={value} != {params2.get(key)}")
                         return False
             return True
 
         existing_params = self.cfg_db.get_request_params(request)
-        return _compare_modify_params(request['params'], existing_params, ignore_params)
+        # validate the new request against the existing request
+        # Checks if new request has additions to be processed
+        self.log.debug(f"compare_modify_params new (params1) with the existing (params2) for additions")
+        compare1 = _compare_modify_params(request['params'], existing_params, ignore_params)
+        if compare1:
+            # compare the existing request against the new request
+            # Checks if new request has deletions to be processed
+            self.log.debug(f"compare_modify_params existing (params1) with the new (params2) for deletions")
+            compare2 = _compare_modify_params(existing_params, request['params'], ignore_params)
+        return True if compare1 and compare2 else False
 
 class FwCfgMultiOpsWithRevert():
     """This class is used as a helper function to perform several operations, one after the other, 4
