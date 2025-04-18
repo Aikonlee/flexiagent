@@ -9,10 +9,8 @@ from tempfile import TemporaryDirectory
 
 code_root = os.path.realpath(__file__).replace("\\", "/").split("/tests/")[0]
 test_root = code_root + "/tests/"
-test_name = os.path.realpath(__file__)
 test_dir = __file__.replace(".py", "")
 sys.path.append(code_root)
-sys.path.append(test_root)
 
 from fwjobs import FwJobs
 
@@ -174,7 +172,6 @@ class TestJobs:
         # old job should no longer be there, after cleanup
         filter = ["3256237/2"]
         res = jobs.dump(filter)
-
         assert len(res) == 0
 
     def test_clean_and_add_job(self, my_setup_teardown):
@@ -305,3 +302,50 @@ class TestJobs:
         filter = ["3256237/2"]
         res = jobs.dump(filter)
         assert len(res) == 0
+
+    def test_rotation_success(self, my_tmp_setup_teardown):
+        """
+        Test to verify a happy path to record a job
+        """
+
+        jobs_db = my_tmp_setup_teardown
+        print("Running test with setup data:", jobs_db)
+
+        jobs = FwJobs(jobs_db)
+        jobs.log.warning = print
+        # overwrite max stored jobs
+        jobs.max_stored_jobs = 2
+
+        assert jobs.current_job_id == None
+        assert jobs.job_ids.__len__() == 0
+        res = jobs.dump()
+        assert len(res) == 0
+
+        # Add job #1
+        jobs.start_recording("1", request, "test activity #1")
+        assert jobs.current_job_id == "1"
+        jobs.stop_recording("1", {"ok": 1})
+        assert jobs.job_ids.__len__() == 1
+
+        # Add job #2
+        jobs.start_recording("2", request, "test activity #2")
+        assert jobs.current_job_id == "2"
+        jobs.stop_recording("2", {"ok": 1})
+        assert jobs.job_ids.__len__() == 2
+
+        # Add job #3, check rotation done right
+        jobs.start_recording("3", request, "test activity #3")
+        assert jobs.current_job_id == "3"
+        jobs.stop_recording("3", {"ok": 1})
+        # after adding new job and rotation, the total number of jobs should
+        # not exceed 2
+        assert jobs.job_ids.__len__() == 2
+        # old job should no longer be there, after rotation
+        filter = ["1"]
+        res = jobs.dump(filter)
+        assert len(res) == 0
+
+        # last added job should be there, after rotation
+        filter = ["3"]
+        res = jobs.dump(filter)
+        assert len(res) == 1
