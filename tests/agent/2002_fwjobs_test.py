@@ -5,12 +5,12 @@ import sys
 import shutil
 import pytest
 import random
+from tempfile import TemporaryDirectory
 
 code_root = os.path.realpath(__file__).replace("\\", "/").split("/tests/")[0]
 test_root = code_root + "/tests/"
 test_name = os.path.realpath(__file__)
 test_dir = __file__.replace(".py", "")
-tmp_dir = "/tmp"
 sys.path.append(code_root)
 sys.path.append(test_root)
 
@@ -114,7 +114,7 @@ class TestJobs:
     @pytest.fixture(scope="function")
     def my_setup_teardown(self):
         """
-        Setup and teardown for a single test function.
+        Setup and teardown for a good jobs database manipulation.
         """
         print("\n-- Setup --")
         # Perform setup actions here
@@ -122,13 +122,11 @@ class TestJobs:
         dest_db = f"{orig_db}_" + "".join(
             random.choices(string.ascii_uppercase + string.digits, k=7)
         )
-        setup_data = shutil.copy2(f"{test_dir}/{orig_db}", f"{test_dir}/{dest_db}")
-        print(f"==> Using temporary database {setup_data}")
-        yield setup_data  # Provide data to the test, if needed
-        print("\n-- Teardown --")
-        # Perform teardown actions here
-        print(f"==> Deleting temporary database {setup_data}")
-        os.remove(setup_data)
+        with TemporaryDirectory() as tmp_dir:
+            setup_data = shutil.copy2(f"{test_dir}/{orig_db}", f"{tmp_dir}/{dest_db}")
+            print(f"==> Using temporary jobs database {setup_data}")
+            yield setup_data  # Provide data to the test, if needed
+            print("\n-- Teardown --")
 
     def test_slash(self, my_setup_teardown):
 
@@ -211,19 +209,18 @@ class TestJobs:
     @pytest.fixture(scope="function")
     def my_tmp_setup_teardown(self):
         """
-        Setup and teardown for a single test function.
+        Setup and teardown for temporary jobs database manipulation.
         """
         print("\n-- Setup --")
         # Perform setup actions here
-        setup_data = f"{tmp_dir}/tmp_db_" + "".join(
-            random.choices(string.ascii_uppercase + string.digits, k=7)
-        )
-        print(f"==> Using temporary database {setup_data}")
-        yield setup_data  # Provide data to the test, if needed
-        print("\n-- Teardown --")
-        # Perform teardown actions here
-        print(f"==> Deleting temporary database {setup_data}")
-        os.remove(setup_data)
+        with TemporaryDirectory() as tmp_dir:
+            setup_data = f"{tmp_dir}/tmp_db_" + "".join(
+                random.choices(string.ascii_uppercase + string.digits, k=7)
+            )
+            print(f"==> Using temporary jobs database {setup_data}")
+            yield setup_data  # Provide data to the test, if needed
+            print("\n-- Teardown --")
+            # Perform teardown actions here
 
     def test_clean_empty_db(self, my_tmp_setup_teardown):
         """
@@ -272,3 +269,39 @@ class TestJobs:
         filter = ["3256237/2"]
         res = jobs.dump(filter)
         assert len(res) == 1
+
+    def test_db_clean(self, my_tmp_setup_teardown):
+        """
+        Test to verify that after deleting db externally, the jobs instance stays in sync
+        """
+
+        jobs_db = my_tmp_setup_teardown
+        print("Running test with setup data:", jobs_db)
+
+        jobs = FwJobs(jobs_db)
+        jobs.log.warning = print
+
+        assert jobs.current_job_id == None
+        assert jobs.job_ids.__len__() == 0
+        res = jobs.dump()
+        assert len(res) == 0
+
+        jobs.start_recording("3256237/2", request, "test activity")
+        assert jobs.current_job_id == "3256237/2"
+        jobs.stop_recording("3256237/2", {"ok": 1})
+
+        assert jobs.job_ids.__len__() == 1
+        res = jobs.dump()
+        assert len(res) == 1
+        filter = ["3256237/2"]
+        res = jobs.dump(filter)
+        assert len(res) == 1
+
+        # clean the database
+        os.remove(jobs_db)
+
+        res = jobs.dump()
+        assert len(res) == 0
+        filter = ["3256237/2"]
+        res = jobs.dump(filter)
+        assert len(res) == 0
