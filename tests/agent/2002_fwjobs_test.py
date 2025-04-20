@@ -294,8 +294,9 @@ class TestJobs:
         res = jobs.dump(filter)
         assert len(res) == 1
 
-        # clean the database
-        os.remove(jobs_db)
+        # clean the database using another instance of jobs
+        with FwJobs(jobs_db) as another_jobs:
+            another_jobs.clean()
 
         res = jobs.dump()
         assert len(res) == 0
