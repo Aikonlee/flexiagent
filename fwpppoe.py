@@ -413,6 +413,33 @@ class FwPppoeInterface():
     def __str__(self):
         return f'user:{self.user}, password:{self.password}, mtu:{self.mtu}, mru:{self.mru}, usepeerdns:{self.usepeerdns}, nameservers: {self.nameservers}, metric:{self.metric}, enabled:{self.is_enabled}, connected:{self.is_connected}, addr:{self.addr}, gw:{self.gw}'
 
+class FwPppoeRLock(FwRlock):
+    """
+    A specialized reentrant lock for PPPoE that prevents deadlocks with cache operations.
+
+    This lock prevents deadlocks by enforcing a strict lock acquisition order:
+    cache lock MUST be acquired BEFORE PPPoE lock.
+
+    The deadlock scenario this prevents:
+    - Thread A (e.g. STUN): holds cache lock, tries to get PPPoE lock
+    - Thread B (PPPoE): holds PPPoE lock, tries to get cache lock
+    - Result: both threads wait forever (deadlock)
+
+    Why this happens in our code:
+    - Functions with cache lock often call is_pppoe_interface() which needs PPPoE lock
+    - PPPoE thread holding the PPPoE lock sometimes calls get_interface_dev_id() which needs cache lock
+
+    This implementation forces cache lock acquisition before PPPoE lock, making it
+    impossible for any thread to hold PPPoE lock while waiting for cache lock.
+    """
+    def __init__(self):
+        super().__init__()
+
+    def acquire(self):
+        # Always acquire the cache lock before the PPPoE lock to prevent deadlocks
+        with fwglobals.g.cache.lock:
+            return super().acquire()
+
 class FwPppoeClient(FwObject):
     """The object that represents PPPoE client.
     It is used as a high level API from Flexiagent and EdgeUI.
@@ -431,7 +458,7 @@ class FwPppoeClient(FwObject):
         self.chap_config = FwPppoeSecretsConfig(path, 'chap-secrets')
         self.pap_config = FwPppoeSecretsConfig(path, 'pap-secrets')
         self._populate_users()
-        self.lock = FwRlock()
+        self.lock = FwPppoeRLock()
 
     def initialize(self):
         """Start all PPPoE connections and PPPoE thread.
