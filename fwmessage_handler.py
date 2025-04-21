@@ -141,7 +141,9 @@ class FwMessageHandler(FwObject):
                 # and thread suspending mechanism (see self._handle_received_request()).
                 #
                 request, original_request = incoming_msg['request'], incoming_msg['msg']
-                processing   = fwglobals.request_handlers.get(request.get('message',''),{}).get('processing')
+                processing = original_request.get('processing')
+                if not processing:      # load defaults if not specified explicitly in request
+                    processing = fwglobals.request_handlers.get(request.get('message',''),{}).get('processing')
                 bypass_queue = processing.get('synchronous', False) if processing else False
                 lock_system  = processing.get('exclusive', True)    if processing else True
 

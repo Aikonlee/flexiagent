@@ -27,10 +27,8 @@ import fnmatch
 import time
 
 from fwobject import FwObject
-from fwwatchdog import FwRlock
 
 import fw_os_utils
-import fwglobals
 
 try:
     from vpp_papi import VPPApiClient
@@ -45,8 +43,12 @@ class VPP_API_CLIENT(VPPApiClient):
     It's main method is call(), it invokes VPP API functions.
     """
     def __init__(self, log, vpp_json_dir='/usr/share/vpp/api/'):
-        """Constructor method
-        """
+
+        # keep these imports here to solve circular import dependencies when running tests,
+        # like tests/router/1051_firewall_wan_nat_addr_test.py.
+        import fwglobals
+        from fwwatchdog import FwRlock
+
         self.jsonfiles = []
         for root, _, filenames in os.walk(vpp_json_dir):
             for filename in fnmatch.filter(filenames, '*.api.json'):
