@@ -743,6 +743,9 @@ class FwAgent(FwObject):
                     'seq':          seq,
                     'msg':          request
                 }
+                request.update({   # bypass queue to have response immediately
+                    'processing': { 'synchronous' : True }
+                })
                 outgoing_messages = fwglobals.g.message_handler.handle_incoming_message(incoming_message)
                 if not outgoing_messages and ignore_errors == False:
                     raise Exception(f'failed to inject request #{seq} in {filename}: got no reply')
