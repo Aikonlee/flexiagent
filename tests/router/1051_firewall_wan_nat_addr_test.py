@@ -193,6 +193,24 @@ def check_04_nat_pool_inbound_port_forward(test_file):
             return False
     return True
 
+def check_05_nat_pool_removal(test_file):
+    """
+    Function to validate if NAT addresses are removed correctly
+
+    :param test_file: The name of the test file that represents this test case
+    :type test_file: String
+    :return: Return True if the test file configured VPP in the expected way
+    :rtype: Boolean
+    """
+    vpp_api = VPP_API()
+    vpp_out = vpp_api.vpp.call('nat44_address_dump')
+    vpp_api.disconnect_from_vpp()
+    # One address corresponds to interface WAN address.
+    # If there are more entries then it indicates that the addresses are not removed
+    if len(vpp_out) > 1:
+        return False
+    return True
+
 
 def check_wan_nat_rules_removal():
     vpp_api = VPP_API()
