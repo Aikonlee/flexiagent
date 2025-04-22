@@ -22,16 +22,19 @@
 import json
 import os
 import subprocess
-
+import sys
 import yaml
 
 from scripts_logger import Logger
 
 logger = Logger()
 
-import sys
-agent_dir = "/usr/share/flexiwan/agent"
+current_dir = os.path.dirname(os.path.realpath(__file__))
+applications_dir = os.path.join(current_dir, "../")
+sys.path.append(applications_dir)
+agent_dir = os.path.join(applications_dir, "../../")
 sys.path.append(agent_dir)
+
 import fw_os_utils
 
 from application_cfg import config
@@ -76,16 +79,9 @@ def remove_tc_commands(vpn_tun_is_up):
         if vpn_tun_is_up:
             tc_cmd.append('sudo tc qdisc del dev t_remotevpn handle ffff: ingress')
 
-        run_linux_commands(tc_cmd, exception_on_error=False)
+        fw_os_utils.run_linux_commands(tc_cmd, exception_on_error=False)
     except:
         pass
-
-def run_linux_commands(commands, exception_on_error=True):
-    for command in commands:
-        ret = os.system(command)
-        if ret and exception_on_error:
-            raise Exception(f'failed to run "{command}". error code is {ret}')
-    return True
 
 def get_saved_vpp_interface_name():
     with open(app_database_file, 'r') as json_file:

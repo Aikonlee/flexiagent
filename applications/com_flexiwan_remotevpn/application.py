@@ -58,15 +58,7 @@ class Application(FwApplicationInterface):
 
             os.system('mkdir -p /etc/openvpn/server')
 
-            # copy the scripts to openvpn directory
-            path = os.path.dirname(os.path.realpath(__file__))
-            shutil.copyfile('{}/scripts/auth.py'.format(path), '/etc/openvpn/server/auth-script.py')
-            shutil.copyfile('{}/scripts/up.py'.format(path), '/etc/openvpn/server/up-script.py')
-            shutil.copyfile('{}/scripts/down.py'.format(path), '/etc/openvpn/server/down-script.py')
-            shutil.copyfile('{}/scripts/client-connect.py'.format(path), '/etc/openvpn/server/client-connect.py')
-            shutil.copyfile('{}/scripts/scripts_logger.py'.format(path), '/etc/openvpn/server/scripts_logger.py')
-            shutil.copyfile('{}/scripts/script_utils.py'.format(path), '/etc/openvpn/server/script_utils.py')
-            shutil.copyfile('{}/application_cfg.py'.format(path), '/etc/openvpn/server/application_cfg.py')
+            self._create_symbol_links()
 
             distro = os.popen('lsb_release -cs').read().strip()
             try:
@@ -82,15 +74,9 @@ class Application(FwApplicationInterface):
                 ]
             )
 
-            commands = [
+            fw_os_utils.run_linux_commands([
                 'apt install -y ca-certificates && apt-get update && apt-get install -y openvpn',
-
-                'chmod +x /etc/openvpn/server/auth-script.py',
-                'chmod +x /etc/openvpn/server/up-script.py',
-                'chmod +x /etc/openvpn/server/down-script.py',
-                'chmod +x /etc/openvpn/server/client-connect.py',
-            ]
-            fw_os_utils.run_linux_commands(commands)
+            ])
             self.log.info(f'application installed successfully')
 
         except Exception as e:
@@ -131,6 +117,31 @@ class Application(FwApplicationInterface):
         except Exception as e:
             self.log.error(f"configure({params}): {str(e)}")
             raise e
+
+    def _create_symbol_links(self, skip_if_exist=False):
+        """Create symbolic links for the OpenVPN scripts.
+        :param skip_if_exist: if True, skip creating the symbolic link if it already exists
+        :returns: None
+        """
+        recreate_int = 0 if skip_if_exist else 1
+
+        path = os.path.dirname(os.path.realpath(__file__))
+        files_map = {
+            f'{path}/scripts/auth.py':           '/etc/openvpn/server/auth-script.py',
+            f'{path}/scripts/up.py':             '/etc/openvpn/server/up-script.py',
+            f'{path}/scripts/down.py':           '/etc/openvpn/server/down-script.py',
+            f'{path}/scripts/client-connect.py': '/etc/openvpn/server/client-connect.py',
+            f'{path}/scripts/scripts_logger.py': '/etc/openvpn/server/scripts_logger.py',
+            f'{path}/scripts/script_utils.py':   '/etc/openvpn/server/script_utils.py',
+            f'{path}/application_cfg.py':        '/etc/openvpn/server/application_cfg.py',
+        }
+
+        commands = []
+        for src, dst in files_map.items():
+            # If the target path (dst) is not a symbolic link, or a recreate_int flag is set,
+            # then (re)create a symbolic link from src to dst, forcibly replacing any existing one.
+            commands.append(f'([ ! -L {dst} ] || [ {recreate_int} ]) && ln -sf {src} {dst} && chmod +x {dst}')
+        fw_os_utils.run_linux_commands(commands)
 
     def uninstall(self, files_only=False):
         """Remove Open VPN server from host.
@@ -308,6 +319,8 @@ class Application(FwApplicationInterface):
             self.stop()
 
         self.log.info(f'daemon is being started')
+
+        self._create_symbol_links(skip_if_exist=True)
         os.system(f'sudo openvpn --config {cfg["openvpn_server_conf_file"]} --daemon')
 
     def stop(self):
