@@ -53,8 +53,6 @@ import fwapplications_api
 import fwlte
 import fw_os_utils
 
-g = fwglobals.Fwglobals()
-
 fwglobals.initialize()
 
 have_root_privileges = fwutils.check_root_access(log_errors=False)
@@ -84,8 +82,8 @@ g_dumpers = {
     'linux_cpu':                    { 'shell_cmd': 'cat /proc/cpuinfo > <dumper_out_file>' },
     'linux_dhcpd':                  { 'shell_cmd': 'mkdir -p <temp_folder>/linux_dhcpd/ && ' +
                                                    'cp /etc/kea/*.conf* <temp_folder>/linux_dhcpd 2>/dev/null ; ' +
-                                                   f'cp {g.DHCP_LOG_FILE} <temp_folder>/linux_dhcpd 2>/dev/null ; ' +
-                                                   f'cp {g.KEA_DHCP_LEASE_DB_FILE} <temp_folder>/linux_dhcpd 2>/dev/null ; ' +
+                                                   f'cp {fwglobals.g.DHCP_LOG_FILE} <temp_folder>/linux_dhcpd 2>/dev/null ; ' +
+                                                   f'cp {fwglobals.g.KEA_DHCP_LEASE_DB_FILE} <temp_folder>/linux_dhcpd 2>/dev/null ; ' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
     'linux_disk':                   { 'shell_cmd': 'df -h > <dumper_out_file>' },
 
@@ -147,7 +145,7 @@ g_dumpers = {
     ############################################################################
     # VPP related stuff in Linux - !!! PLEASE KEEP ALPHABET ORDER !!!
     #
-    'linux_vpp_api_trace':          { 'shell_cmd': 'cp /tmp/*%s <temp_folder>/ 2>/dev/null ;' % g.VPP_TRACE_FILE_EXT +
+    'linux_vpp_api_trace':          { 'shell_cmd': 'cp /tmp/*%s <temp_folder>/ 2>/dev/null ;' % fwglobals.g.VPP_TRACE_FILE_EXT +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
     'linux_vpp_startup_conf':       { 'shell_cmd': 'mkdir -p <temp_folder>/vpp_startup_conf && cp /etc/vpp/* <temp_folder>/vpp_startup_conf/ 2>/dev/null ;' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
@@ -165,7 +163,7 @@ g_dumpers = {
 
     'frr_ip_route':                 { 'shell_cmd': f'vtysh -c "show ip route json" > <temp_folder>/frr/frr_ip_route.json 2>/dev/null ;' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'frr_log':                      { 'shell_cmd': f'cp {g.FRR_LOG_FILE} <temp_folder>/frr/frr.log 2>/dev/null ;' +
+    'frr_log':                      { 'shell_cmd': f'cp {fwglobals.g.FRR_LOG_FILE} <temp_folder>/frr/frr.log 2>/dev/null ;' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
     'frr_ospf_neighbors':           { 'shell_cmd': f'vtysh -c "show ip ospf neighbor all json" > <temp_folder>/frr/frr_ip_ospf_neighbors.json 2>/dev/null ;' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
@@ -188,10 +186,10 @@ g_dumpers = {
                                                    'cp /var/log/dpkg.log* <temp_folder>/logs/ 2>/dev/null ;' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
     'hostapd.log':                  { 'shell_cmd': 'mkdir -p <temp_folder>/logs && ' +
-                                                   f'cp {g.HOSTAPD_LOG_FILE} <temp_folder>/logs/hostapd.log 2>/dev/null ;' +
+                                                   f'cp {fwglobals.g.HOSTAPD_LOG_FILE} <temp_folder>/logs/hostapd.log 2>/dev/null ;' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
     'hostapd.log.backup':           { 'shell_cmd': 'mkdir -p <temp_folder>/logs && ' +
-                                                   f'cp {g.HOSTAPD_LOG_FILE_BACKUP} <temp_folder>/logs/hostapd.log.backup 2>/dev/null ;' +
+                                                   f'cp {fwglobals.g.HOSTAPD_LOG_FILE_BACKUP} <temp_folder>/logs/hostapd.log.backup 2>/dev/null ;' +
                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
 
     'fwagent_db_applications':      { 'shell_cmd': 'fwagent show --database applications > <dumper_out_file>' },
@@ -519,3 +517,5 @@ if __name__ == '__main__':
                         help="folder where to keep not zipped dumped info")
     args = parser.parse_args()
     main(args)
+
+fwglobals.finalize()

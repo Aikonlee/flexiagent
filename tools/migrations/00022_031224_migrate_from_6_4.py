@@ -44,6 +44,7 @@ def _migrate_recovery_netplan_yamls(upgrade):
     for old_filename in glob.glob(f"/etc/netplan/*{old_extension}"):
         new_filename = old_filename.split(old_extension)[0] + new_extension
         shutil.move(old_filename, new_filename)
+    fwglobals.finalize()
 
 
 def migrate(prev_version=None, new_version=None, upgrade='upgrade'):

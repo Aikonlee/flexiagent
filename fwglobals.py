@@ -23,7 +23,6 @@
 import copy
 import glob
 import json
-import hashlib
 import os
 import Pyro4
 import random
@@ -193,7 +192,8 @@ request_handlers = {
 }
 
 g             = None
-g_initialized = False
+g_initialized = 0
+log           = None
 
 @Pyro4.expose
 class Fwglobals(FwObject):
@@ -472,7 +472,10 @@ class Fwglobals(FwObject):
         self.FWAGENT_DAEMON_NAME = f'{self.config.commands.agent.cmd}.daemon'
         self.FWAGENT_DAEMON_URI  = 'PYRO:%s@%s:%d' % (self.FWAGENT_DAEMON_NAME, self.FWAGENT_DAEMON_HOST, self.FWAGENT_DAEMON_PORT)
 
-        self.db = FwSqliteDict(self.DATA_DB_FILE)  # IMPORTANT! set the db variable regardless of agent initialization
+        self.sqlite_dicts = {}
+
+        # IMPORTANT! set the db variable regardless of agent initialization
+        self.db = self.create_sqlite_dict(self.DATA_DB_FILE)
 
         # Load signal to string map
         self.signal_names = dict((getattr(signal, n), n) \
@@ -489,6 +492,11 @@ class Fwglobals(FwObject):
                 cli_import = __import__(f'cli.{cli_module_name}')
                 cli_module = getattr(cli_import, cli_module_name)
                 cli_modules.update({cli_module_name: cli_module})
+
+    def finalize(self):
+        for sqlite_dict in self.sqlite_dicts.values():
+            sqlite_dict.finalize()
+        self.sqlite_dicts = {}
 
     def load_configuration_from_file(self):
         """Load configuration from YAML file.
@@ -567,6 +575,19 @@ class Fwglobals(FwObject):
             loaded = yaml.load(debug_conf_file, Loader=yaml.SafeLoader)
             fwutils.dict_deep_update(self.cfg.debug, loaded)
 
+    def create_sqlite_dict(self, filename, table_name="", autocommit=True):
+        '''This function is needed to track all opened SqliteDict files.
+        That enables us to close all SqliteDicts at the end of shutdown,
+        after finalization all other objects and stopping all other threads.
+        In this way we ensure that no one accesses SqliteDict after its closure,
+        thus preventing hang of SqliteDict internal thread that serves queries.
+        '''
+        key = filename + table_name
+        if not key in self.sqlite_dicts:
+            sqlite_dict = FwSqliteDict(filename, table_name=table_name, autocommit=autocommit)
+            sqlite_dict.initialize()
+            self.sqlite_dicts.update({key: sqlite_dict})
+        return self.sqlite_dicts[key]
 
     def create_agent(self):
         """Create the fwagent and the rest of supporting objects (that are globals for historical reasons).
@@ -666,7 +687,6 @@ class Fwglobals(FwObject):
         del self.logger_add_application
         del self.fwagent
         self.fwagent = None
-        self.db.close()
 
     def initialize_agent(self):
         """Restore VPP if needed and start various features.
@@ -1103,4 +1123,17 @@ def initialize(log_level=FWLOG_LEVEL_INFO, quiet=False, debug_conf_file=None):
             log.set_target(to_terminal=False)
         global g
         g = Fwglobals(log=log, debug_conf_file=debug_conf_file)
-        g_initialized = True
+        g_initialized = 1
+    else:
+        g_initialized += 1
+
+def finalize():
+    global g_initialized
+    if g_initialized:
+        g_initialized -= 1
+        if g_initialized == 0:
+            global g
+            g.finalize()
+            del g
+            global log
+            del log

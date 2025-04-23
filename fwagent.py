@@ -271,7 +271,8 @@ class FwAgent(FwObject):
         ip_list = ', '.join(all_ip_list[0:min(4,len(all_ip_list))])
         serial = fwutils.get_machine_serial()
         url = fwglobals.g.cfg.MANAGEMENT_URL  + "/api/connect/register"
-        cpu_info = fwsystem_checker_common.Checker().get_cpu_info()
+        with fwsystem_checker_common.Checker() as checker:
+            cpu_info = checker.get_cpu_info()
         linux_version, codename = fwutils.get_linux_distro()
 
         data = {'token': self.token.rstrip(),
@@ -1681,7 +1682,12 @@ if __name__ == '__main__':
         if not fwutils.check_root_access():
             sys.exit(1)
 
-    fwglobals.log.debug("---> exec " + str(args), to_terminal=False)
-    ret = command_functions[args.command](args)
-    if type(ret) == int:
-        sys.exit(ret)
+    try:
+        fwglobals.log.debug("---> exec " + str(args), to_terminal=False)
+        ret = command_functions[args.command](args)
+        if type(ret) == int:
+            sys.exit(ret)
+    finally:
+        fwglobals.finalize()
+
+

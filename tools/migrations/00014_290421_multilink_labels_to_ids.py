@@ -43,6 +43,7 @@ def migrate(prev_version=None, new_version=None, upgrade=True):
         print("* Migrating multilink labels...")
         fwglobals.initialize()
         os.system("rm -rf %s" % fwglobals.g.MULTILINK_DB_FILE)
+        fwglobals.finalize()
     except Exception as e:
         print("Migration error: %s : %s" % (__file__, str(e)))
 

@@ -426,8 +426,8 @@ class FwPppoeClient(FwObject):
         self.path = path + 'peers/'
         self.resolv_path = path + 'resolv/'
         self.thread_pppoec = None
-        self.interfaces = SqliteDict(db_file, 'interfaces', autocommit=True)
-        self.connections = SqliteDict(db_file, 'connections', autocommit=True)
+        self.interfaces = fwglobals.g.create_sqlite_dict(db_file, table_name='interfaces')
+        self.connections = fwglobals.g.create_sqlite_dict(db_file, table_name='connections')
         self.chap_config = FwPppoeSecretsConfig(path, 'chap-secrets')
         self.pap_config = FwPppoeSecretsConfig(path, 'pap-secrets')
         self._populate_users()
@@ -468,11 +468,6 @@ class FwPppoeClient(FwObject):
                 self.thread_pppoec = None
             self.stop()
             super().finalize()
-
-        self.interfaces.close()
-        self.interfaces = None
-        self.connections.close()
-        self.connections = None
 
     def _populate_users(self):
         """Populate PPPoE users

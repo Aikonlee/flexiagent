@@ -85,6 +85,8 @@ def main():
     if arg_clean_cfg:
         fwutils.reset_device_config(pppoe=True, recovery_netplan=True)
 
+    fwglobals.finalize()
+
     if not arg_quiet:
         print ("Done")
 

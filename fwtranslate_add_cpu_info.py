@@ -46,7 +46,8 @@ def add_cpu_info(params):
     """
     cmd_list = []
 
-    cpu_info = fwsystem_checker_common.Checker().get_cpu_info()
+    with fwsystem_checker_common.Checker() as checker:
+        cpu_info = checker.get_cpu_info()
 
     cmd = {}
     cmd['cmd'] = {}

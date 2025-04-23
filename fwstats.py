@@ -392,7 +392,8 @@ class FwStatistics(FwObject):
                 previous_reconfig             = self.device_info.get('reconfig')
                 info['reconfig']              = '' if fwglobals.g.loadsimulator else fwutils.get_reconfig_hash(previous_reconfig)
                 info['ikev2']                 = fwglobals.g.ikev2.get_certificate_expiration()
-                info['cpuInfo']               = fwsystem_checker_common.Checker().get_cpu_info()
+                with fwsystem_checker_common.Checker() as checker:
+                    info['cpuInfo'] = checker.get_cpu_info()
 
             self.device_info = info
 
