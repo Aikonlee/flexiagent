@@ -2012,13 +2012,8 @@ def reset_router_cfg():
         traffic_db.clean()
     with fwqos.FwQoS() as qos:
         qos.reset()
-    # jobs cleanup
-    if getattr(fwglobals.g, 'jobs', None):
-        fwglobals.g.jobs.clean()
-    else:
-        if os.path.exists(fwglobals.g.JOBS_FILE):
-            with FwJobs(fwglobals.g.JOBS_FILE) as db_jobs:
-                db_jobs.clean()
+    with FwJobs(fwglobals.g.JOBS_FILE) as db_jobs:
+        db_jobs.clean()
     fwfirewall.clean_db(reset_vxlan_nat_processed=True)
 
     fwnetplan.restore_linux_netplan_files_created_by_vpp()
