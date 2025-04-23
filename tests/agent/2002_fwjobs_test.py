@@ -6,6 +6,7 @@ import shutil
 import pytest
 import random
 from tempfile import TemporaryDirectory
+from itertools import pairwise
 
 code_root = os.path.realpath(__file__).replace("\\", "/").split("/tests/")[0]
 test_root = code_root + "/tests/"
@@ -76,11 +77,10 @@ class TestJobs:
         ],
     )
     def test_dump(self, jobs_db, filter, expected_count):
-        jobs = FwJobs(jobs_db)
-        assert jobs is not None
-        res = jobs.dump() if not filter else jobs.dump(filter)
-
-        assert len(res) == expected_count
+        with FwJobs(jobs_db) as jobs:
+            assert jobs is not None
+            res = jobs.dump() if not filter else jobs.dump(filter)
+            assert len(res) == expected_count
 
     @pytest.mark.parametrize(
         "jobs_db",
@@ -108,6 +108,16 @@ class TestJobs:
         res2 = json.loads(res)
         assert type(res2) == list
         assert len(res2) == 16
+
+    def test_dump_correct_order(self):
+        jobs_db = f"{test_dir}/.jobs.sqlite.good"
+        with FwJobs(jobs_db) as jobs:
+            res = jobs.dump()
+            assert len(res) == 16
+            print(res)
+            for prev, curr in pairwise(res):
+                change = curr["timestamp"] - prev["timestamp"]
+                assert change > 0
 
     @pytest.fixture(scope="function")
     def my_setup_teardown(self):
@@ -306,7 +316,7 @@ class TestJobs:
 
     def test_rotation_success(self, my_tmp_setup_teardown):
         """
-        Test to verify a happy path to record a job
+        Test to verify a happy path to rotate jobs database
         """
 
         jobs_db = my_tmp_setup_teardown
@@ -348,5 +358,57 @@ class TestJobs:
 
         # last added job should be there, after rotation
         filter = ["3"]
+        res = jobs.dump(filter)
+        assert len(res) == 1
+
+    def test_rotation_success_chronologically(self, my_tmp_setup_teardown):
+        """
+        Test to verify a the oldest (by timestamp) jobs gets deleted
+        during rotation
+        """
+
+        jobs_db = my_tmp_setup_teardown
+        print("Running test with setup data:", jobs_db)
+
+        jobs = FwJobs(jobs_db)
+        jobs.log.warning = print
+        # overwrite max stored jobs
+        jobs.max_stored_jobs = 2
+
+        assert jobs.current_job_id == None
+        assert jobs.job_ids.__len__() == 0
+        res = jobs.dump()
+        assert len(res) == 0
+
+        # Add job #3
+        job_id = "3"
+        jobs.start_recording(job_id, request, f"test activity #{job_id}")
+        assert jobs.current_job_id == job_id
+        jobs.stop_recording(job_id, {"ok": 1})
+        assert jobs.job_ids.__len__() == 1
+
+        # Add job #2
+        job_id = "2"
+        jobs.start_recording(job_id, request, f"test activity #{job_id}")
+        assert jobs.current_job_id == job_id
+        jobs.stop_recording(job_id, {"ok": 1})
+        assert jobs.job_ids.__len__() == 2
+
+        # Add job #3, check rotation done right
+        job_id = "1"
+        jobs.start_recording(job_id, request, f"test activity #{job_id}")
+        assert jobs.current_job_id == job_id
+        jobs.stop_recording(job_id, {"ok": 1})
+
+        # after adding new job and rotation, the total number of jobs should
+        # not exceed 2
+        assert jobs.job_ids.__len__() == 2
+        # old job should no longer be there, after rotation
+        filter = ["3"]
+        res = jobs.dump(filter)
+        assert len(res) == 0
+
+        # last added job should be there, after rotation
+        filter = ["1"]
         res = jobs.dump(filter)
         assert len(res) == 1
