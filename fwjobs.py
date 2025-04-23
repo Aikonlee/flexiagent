@@ -63,6 +63,10 @@ class FwJobs(FwObject):
     }
     """
 
+    @property
+    def job_ids(self):
+        return list(self.db.keys())
+
     def __init__(self, db_file):
         """Constructor method
 
@@ -71,9 +75,6 @@ class FwJobs(FwObject):
         FwObject.__init__(self)
 
         self.db = FwSqliteDict(db_file)
-        # Holds the list of job ids. Made in order to avoid costly list generation
-        # during jobs collection manipulation.
-        self.job_ids = list(self.db.keys())
         self.max_stored_jobs = 16
         # Holds the id of the job which is currently being executed.
         self.current_job_id = None
@@ -97,7 +98,6 @@ class FwJobs(FwObject):
         :returns: None.
         """
         self.current_job_id = None
-        self.job_ids.clear()
         self.db.clear()
 
     def start_recording(self, job_id, request, activity=""):
@@ -124,8 +124,7 @@ class FwJobs(FwObject):
 
         # pop the oldest item in the database, if max size exceeded
         if len(self.db) >= self.max_stored_jobs:
-            self.db.pop(self.job_ids.pop(0))
-        self.job_ids.append(self.current_job_id)
+            self.db.pop(self.job_ids[0])
         datetime_now = datetime.now()
         request_name = request['message'] if request['message'] != 'aggregated' else "aggregated(%s)" % (str(list(map(lambda x: x['message'], request['params']['requests']))))
         self.db[self.current_job_id] = {
@@ -241,11 +240,12 @@ class FwJobs(FwObject):
 
         :returns: The list of requested jobs stored in database.
         """
+        stored_job_ids = self.job_ids
         jobs = []
         db_keys = (
-            list(filter(lambda job_id: job_id in job_ids, self.job_ids))
+            list(filter(lambda job_id: job_id in job_ids, stored_job_ids))
             if job_ids
-            else self.job_ids )
+            else stored_job_ids )
         for job_id in sorted(db_keys):
             job = self.db.get(job_id, None)
             if not job:
@@ -308,9 +308,9 @@ class FwJobs(FwObject):
 
         :returns: The list of job ids matching the requests.
         """
-        job_ids = []
+        requested_job_ids = []
         for job_id in self.job_ids:
             if self.db.get(job_id, {}).get('request', '') in requests:
-                job_ids.append(job_id)
+                requested_job_ids.append(job_id)
 
-        return job_ids
+        return requested_job_ids
