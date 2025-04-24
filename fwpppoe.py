@@ -413,33 +413,6 @@ class FwPppoeInterface():
     def __str__(self):
         return f'user:{self.user}, password:{self.password}, mtu:{self.mtu}, mru:{self.mru}, usepeerdns:{self.usepeerdns}, nameservers: {self.nameservers}, metric:{self.metric}, enabled:{self.is_enabled}, connected:{self.is_connected}, addr:{self.addr}, gw:{self.gw}'
 
-class FwPppoeRLock(FwRlock):
-    """
-    A specialized reentrant lock for PPPoE that prevents deadlocks with cache operations.
-
-    This lock prevents deadlocks by enforcing a strict lock acquisition order:
-    cache lock MUST be acquired BEFORE PPPoE lock.
-
-    The deadlock scenario this prevents:
-    - Thread A (e.g. STUN): holds cache lock, tries to get PPPoE lock
-    - Thread B (PPPoE): holds PPPoE lock, tries to get cache lock
-    - Result: both threads wait forever (deadlock)
-
-    Why this happens in our code:
-    - Functions with cache lock often call is_pppoe_interface() which needs PPPoE lock
-    - PPPoE thread holding the PPPoE lock sometimes calls get_interface_dev_id() which needs cache lock
-
-    This implementation forces cache lock acquisition before PPPoE lock, making it
-    impossible for any thread to hold PPPoE lock while waiting for cache lock.
-    """
-    def __init__(self):
-        super().__init__()
-
-    def acquire(self):
-        # Always acquire the cache lock before the PPPoE lock to prevent deadlocks
-        with fwglobals.g.cache.lock:
-            return super().acquire()
-
 class FwPppoeClient(FwObject):
     """The object that represents PPPoE client.
     It is used as a high level API from Flexiagent and EdgeUI.
@@ -458,7 +431,7 @@ class FwPppoeClient(FwObject):
         self.chap_config = FwPppoeSecretsConfig(path, 'chap-secrets')
         self.pap_config = FwPppoeSecretsConfig(path, 'pap-secrets')
         self._populate_users()
-        self.lock = FwPppoeRLock()
+        self.lock = FwRlock()
 
     def initialize(self):
         """Start all PPPoE connections and PPPoE thread.
@@ -628,6 +601,39 @@ class FwPppoeClient(FwObject):
         self.interfaces.clear()
         self.connections.clear()
 
+    def _fetch_dev_id_by_if_name(self, if_name):
+        """
+        Fetch PPPoE dev_id by interface name.
+
+        Args:
+            if_name: The interface name to look for
+
+        Returns:
+            str: The device ID if found, empty string otherwise
+        """
+        with self.lock:
+            if not self.connections:
+                return ''
+
+            for dev_id, conn in self.connections.items():
+                interface_names = {
+                    conn.if_name,
+                    conn.ppp_if_name,
+                    conn.tun_if_name,
+                    conn.tun_vpp_if_name,
+                    conn.tun_vppsb_if_name,
+                    conn.linux_if_name,
+                }
+
+                # Remove None/empty values for a better comparison
+                interface_names.discard(None)
+                interface_names.discard('')
+
+                if if_name in interface_names:
+                    return dev_id
+
+            return ''
+
     def _fetch_by_dev_id(self, lookup, if_name=None, dev_id=None):
         if not lookup:
             return None
@@ -638,7 +644,7 @@ class FwPppoeClient(FwObject):
 
         # Derive dev_id from if_name if not provided.
         if not dev_id:
-            dev_id = fwutils.get_interface_dev_id(if_name)
+            dev_id = self._fetch_dev_id_by_if_name(if_name)
         if not dev_id:
             # Interface may not have a dev_id (e.g., BVI for bridged), meaning the provided
             # interface is not PPPoE.
@@ -674,7 +680,7 @@ class FwPppoeClient(FwObject):
 
         if not dev_id:
             if if_name:
-                dev_id = fwutils.get_interface_dev_id(if_name)
+                dev_id = self._fetch_dev_id_by_if_name(if_name)
             else:
                 self.log.error(f'add_interface: both dev_id and if_name are missing')
                 return
@@ -707,7 +713,7 @@ class FwPppoeClient(FwObject):
         """Remove interface from database.
         """
         if not dev_id and if_name:
-            dev_id = fwutils.get_interface_dev_id(if_name)
+            dev_id = self._fetch_dev_id_by_if_name(if_name)
 
         if_name = fwutils.dev_id_to_linux_if(dev_id)
         if not if_name:
@@ -880,9 +886,9 @@ class FwPppoeClient(FwObject):
         if not self.connections:
             return ''
 
-        dev_id = fwutils.get_interface_dev_id(if_name)
+        dev_id = self._fetch_dev_id_by_if_name(if_name)
         conn = self.connections.get(dev_id)
-        return conn.ppp_if_name
+        return conn.ppp_if_name if conn else None
 
     def build_dev_id_to_vpp_if_name_map(self):
         dev_id_vpp_if_name = {}
