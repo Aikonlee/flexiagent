@@ -641,6 +641,21 @@ class Fwglobals(FwObject):
         # Increase ARP table size to avoid DNS resolution failures on scale
         fwutils.set_linux_arp_table_size()
 
+        # On the first agent start stop the recovery mode.
+        # Remember, recovery yaml-s have static addresses. So, if the device was in recovered mode
+        # in other location, which means the recovery yaml-s were in use, and now it is powered on
+        # at the new location, the recovery yaml-s might not match the network, thus breaking
+        # the connectivity. To prevent this, we disable recovery yaml-s and give the recovery
+        # mechanism to enable them back later if needed.
+        #
+        # IMPORTANT: do this before agent initialization, as FWROUTER_API messes with yaml-s on
+        # initialization.
+        #
+        vpp_runs = fw_os_utils.vpp_does_run()
+        if not vpp_runs:
+            from fwnetplan import stop_recovery_netplan
+            stop_recovery_netplan()
+
         self.initialize_agent()
         return self.fwagent
 
