@@ -596,6 +596,39 @@ class FwPppoeClient(FwObject):
         self.interfaces.clear()
         self.connections.clear()
 
+    def _fetch_dev_id_by_if_name(self, if_name):
+        """
+        Fetch PPPoE dev_id by interface name.
+
+        Args:
+            if_name: The interface name to look for
+
+        Returns:
+            str: The device ID if found, empty string otherwise
+        """
+        with self.lock:
+            if not self.connections:
+                return ''
+
+            for dev_id, conn in self.connections.items():
+                interface_names = {
+                    conn.if_name,
+                    conn.ppp_if_name,
+                    conn.tun_if_name,
+                    conn.tun_vpp_if_name,
+                    conn.tun_vppsb_if_name,
+                    conn.linux_if_name,
+                }
+
+                # Remove None/empty values for a better comparison
+                interface_names.discard(None)
+                interface_names.discard('')
+
+                if if_name in interface_names:
+                    return dev_id
+
+            return ''
+
     def _fetch_by_dev_id(self, lookup, if_name=None, dev_id=None):
         if not lookup:
             return None
@@ -606,7 +639,7 @@ class FwPppoeClient(FwObject):
 
         # Derive dev_id from if_name if not provided.
         if not dev_id:
-            dev_id = fwutils.get_interface_dev_id(if_name)
+            dev_id = self._fetch_dev_id_by_if_name(if_name)
         if not dev_id:
             # Interface may not have a dev_id (e.g., BVI for bridged), meaning the provided
             # interface is not PPPoE.
@@ -642,7 +675,7 @@ class FwPppoeClient(FwObject):
 
         if not dev_id:
             if if_name:
-                dev_id = fwutils.get_interface_dev_id(if_name)
+                dev_id = self._fetch_dev_id_by_if_name(if_name)
             else:
                 self.log.error(f'add_interface: both dev_id and if_name are missing')
                 return
@@ -675,7 +708,7 @@ class FwPppoeClient(FwObject):
         """Remove interface from database.
         """
         if not dev_id and if_name:
-            dev_id = fwutils.get_interface_dev_id(if_name)
+            dev_id = self._fetch_dev_id_by_if_name(if_name)
 
         if_name = fwutils.dev_id_to_linux_if(dev_id)
         if not if_name:
@@ -848,9 +881,9 @@ class FwPppoeClient(FwObject):
         if not self.connections:
             return ''
 
-        dev_id = fwutils.get_interface_dev_id(if_name)
+        dev_id = self._fetch_dev_id_by_if_name(if_name)
         conn = self.connections.get(dev_id)
-        return conn.ppp_if_name
+        return conn.ppp_if_name if conn else None
 
     def build_dev_id_to_vpp_if_name_map(self):
         dev_id_vpp_if_name = {}
