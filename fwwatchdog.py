@@ -110,12 +110,7 @@ class FwWatchdogDeadlock(FwObject):
                     prev_frame = snapshots.get(thd.name, {}).get('frame')
                     counter = 0 if curr_frame != prev_frame else counter + 1
 
-                    if thd.ident not in thread_locks:
-                        # If thread didn't take any lock yet, it is not deadlocked.
-                        # It probably waits for lock taken by other thread.
-                        #
-                        counter = 0
-                    elif [s for s in curr_frame if re.search(r'rt\.request_cond_var.wait_for',s)]:
+                    if [s for s in curr_frame if re.search(r'rt\.request_cond_var.wait_for',s)]:
                         # If thread is blocked because there is undergoing configuration modification,
                         # e.g. start-router initiated by VPP watchdog, reset probe counter to prevent
                         # false alarm. The latest might happen if undergoing configuration is so heavy,
