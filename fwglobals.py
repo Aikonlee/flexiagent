@@ -323,10 +323,11 @@ class Fwglobals(FwObject):
                 'BLACKLIST_INTERFACES': {},
                 'THREADS': {
                     'snapshots': {},
-                    'locks':     {},
+                    'thread_to_locks': {},
+                    'lock_to_thread': {},
                 },
             }
-            self.lock                       = FwRlock()
+            self.lock                       = FwRlock("FwCache")
             self.linux_interfaces           = self.db['LINUX_INTERFACES']
             self.dev_id_to_vpp_if_name      = self.db['DEV_ID_TO_VPP_IF_NAME']
             self.dev_id_to_vpp_tap_name     = self.db['DEV_ID_TO_VPP_TAP_NAME']
@@ -339,7 +340,8 @@ class Fwglobals(FwObject):
             self.lte                        = self.db['LTE']
             self.blacklist_interfaces       = self.db['BLACKLIST_INTERFACES']
             self.thread_snapshots           = self.db['THREADS']['snapshots']
-            self.thread_locks               = self.db['THREADS']['locks']
+            self.thread_to_locks            = self.db['THREADS']['thread_to_locks']
+            self.thread_lock_to_thread      = self.db['THREADS']['lock_to_thread']
             self.thread_lock                = threading.Lock()
 
 
@@ -449,7 +451,7 @@ class Fwglobals(FwObject):
         self.DUMP_FOLDER                   = f'{self.config.folders.logs}/{self.config.commands.dump.cmd}'
         self.DEFAULT_DNS_SERVERS           = ['8.8.8.8', '8.8.4.4']
         self.router_threads                = FwRouterThreading() # Primitives used for synchronization of router configuration and monitoring threads
-        self.handle_request_lock           = FwRlock()
+        self.handle_request_lock           = FwRlock("handle_request_lock")
         self.is_gcp_vm                     = fwutils.detect_gcp_vm()
         self.default_vxlan_port            = 4789
         self.DEADLOCK_PROBE_INTERVAL       = 5   # seconds, between snapshot-ing thread frames

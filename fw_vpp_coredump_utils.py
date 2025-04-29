@@ -268,7 +268,7 @@ def vpp_coredump_process():
     global FW_VPP_COREDUMP_LOCK
     if FW_VPP_COREDUMP_LOCK is None:
         from fwwatchdog import FwRlock      # Solve circular dependencies in this ugly way
-        FW_VPP_COREDUMP_LOCK = FwRlock()
+        FW_VPP_COREDUMP_LOCK = FwRlock("FW_VPP_COREDUMP")
 
     if FW_VPP_COREDUMP_LOCK.locked():
         fwglobals.log.trace("vpp_coredump_process: FW VPP Coredump process thread is in progress ")

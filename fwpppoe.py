@@ -431,7 +431,7 @@ class FwPppoeClient(FwObject):
         self.chap_config = FwPppoeSecretsConfig(path, 'chap-secrets')
         self.pap_config = FwPppoeSecretsConfig(path, 'pap-secrets')
         self._populate_users()
-        self.lock = FwRlock()
+        self.lock = FwRlock("FwPppoeClient")
 
     def initialize(self):
         """Start all PPPoE connections and PPPoE thread.

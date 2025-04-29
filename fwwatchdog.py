@@ -36,10 +36,11 @@ import fwutils
 from fwobject import FwObject
 
 class FwRlock():
-    def __init__(self):
+    def __init__(self, name):
         self.lock    = threading.RLock()
         self.owner   = None
         self.counter = 0
+        self.name    = name  # for debugging purposes
 
     def locked(self):
         return bool(self.owner)
@@ -48,23 +49,32 @@ class FwRlock():
         ret = self.lock.acquire()
         self.counter += 1
         if self.counter == 1:
-            self.owner = threading.get_ident()
+            thread = threading.current_thread()
+            self.owner = thread.ident
             with fwglobals.g.cache.thread_lock:
-                num_taken_locks  = fwglobals.g.cache.thread_locks.get(self.owner, 0)
-                num_taken_locks += 1
-                fwglobals.g.cache.thread_locks.update({self.owner: num_taken_locks})
+                thread_to_locks = fwglobals.g.cache.thread_to_locks
+                if self.owner in thread_to_locks:
+                    thread_to_locks[self.owner]['num_taken_locks'] += 1
+                else:
+                    thread_name = getattr(thread, 'name', "unnamed")
+                    thread_to_locks.update({
+                        self.owner: {
+                            'num_taken_locks': 1,
+                            'thread_name': thread_name
+                        }
+                    })
+                fwglobals.g.cache.thread_lock_to_thread.update({self.name: self.owner})
         return ret
 
     def release(self):
         self.counter -= 1
         if self.counter == 0:
             with fwglobals.g.cache.thread_lock:
-                num_taken_locks  = fwglobals.g.cache.thread_locks[self.owner]
-                num_taken_locks -= 1
-                if num_taken_locks:
-                    fwglobals.g.cache.thread_locks.update({self.owner: num_taken_locks})
-                else:
-                    del fwglobals.g.cache.thread_locks[self.owner]
+                thread_to_locks = fwglobals.g.cache.thread_to_locks
+                thread_to_locks[self.owner]['num_taken_locks'] -= 1
+                if thread_to_locks[self.owner]['num_taken_locks'] == 0:
+                    del thread_to_locks[self.owner]
+                del fwglobals.g.cache.thread_lock_to_thread[self.name]
             self.owner = None
         self.lock.release()
 
@@ -82,7 +92,7 @@ class FwWatchdogDeadlock(FwObject):
             return
 
         # Work on copy to avoid locking
-        thread_locks = copy.deepcopy(fwglobals.g.cache.thread_locks)
+        thread_locks = copy.deepcopy(fwglobals.g.cache.thread_to_locks)
 
         # If Message Handler thread handles received request,
         # which means there is undergoing router configuration, other threads might be blocked.

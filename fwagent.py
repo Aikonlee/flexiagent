@@ -1151,7 +1151,7 @@ class FwagentDaemon(FwObject):
             for thd in threading.enumerate():
                 frame = traceback.format_stack(sys._current_frames()[thd.ident])
                 threads_verbose.update({thd.name: frame})
-                threads_summary.update({thd.name: ""})
+                threads_summary.update({thd.name: thd.ident})
             threads_summary_str = json.dumps(threads_summary, indent=2, sort_keys=True)
             threads_verbose_str = json.dumps(threads_verbose, indent=2, sort_keys=True)
             return threads_summary_str + threads_verbose_str
