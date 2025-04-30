@@ -336,7 +336,7 @@ def add_interface(params):
 
     elif is_loopback:
         # add a virtual/logical loopback interface
-        add_to_netplan = False
+        add_to_netplan = True
         dhcp = 'no'
         addr = params['addr']
         loopback_cache_key = 'loop_edge_%s' % dev_id
@@ -373,9 +373,6 @@ def add_interface(params):
             },
         }
         cmd_list.append(cmd)
-
-        fwtranslate_add_tunnel.set_loopback_ip_and_bring_up \
-            (cmd_list, addr, loopback_cache_key, False, mtu)
 
 
     # enable DHCP packets detection in VPP

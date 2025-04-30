@@ -404,10 +404,6 @@ def add_remove_netplan_interface(is_add, dev_id, ip, gw, metric, dhcp, type, dns
     old_ethernets = {}
     type = type.upper()
 
-    # no need to add the virtual loopback interface to netplan
-    if fwutils.is_loopback_interface(dev_id=dev_id):
-        return (True, None)
-
     if fwutils.is_vlan_interface(dev_id=dev_id):
         return add_remove_netplan_vlan(is_add, dev_id, ip, gw, metric, dhcp, type, dnsServers, dnsDomains)
 
@@ -563,9 +559,10 @@ def add_remove_netplan_interface(is_add, dev_id, ip, gw, metric, dhcp, type, dns
         # Note we do that directly by 'ip route del' command
         # and not relay on 'netplan apply', as in last case VPPSB does not handle
         # properly kernel NETLINK messsages and does not update VPP FIB.
-        (old_gw,old_ifname,_,_,old_metric) = fwutils.get_default_route(ifname)
-        if (is_add == False) or (old_ifname and ((gw != old_gw) or (metric != old_metric))):
-            fwutils.remove_linux_default_route(ifname)
+        if type.upper() == 'WAN':
+            (old_gw,old_ifname,_,_,old_metric) = fwutils.get_default_route(ifname)
+            if (is_add == False) or (old_ifname and ((gw != old_gw) or (metric != old_metric))):
+                fwutils.remove_linux_default_route(ifname)
 
         fwutils.netplan_apply('add_remove_netplan_interface')
 
