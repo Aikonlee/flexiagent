@@ -126,13 +126,20 @@ class FwFrr(FwObject):
             # If two modify-interfaces are on the same bridge,
             # and we execute two remove-interfaces (due to "aggregated" request with two "modify-interface"),
             # the second remove throws an error because the network is already deleted from OSPF but it will have a record in our DB.
-            # To resolve this, we check if the bridged network exists in FRR before removing it.
             #
+            # For bridge interfaces, ensure OSPF is not removed when there are other
+            # interfaces under this bridge network address
+            #
+            # To resolve above issues:
+            # For bridge interfaces, before removal from OSPF configuration,
+            # check if no other interfaces are under the same bridge
             bridged_addr = fwutils.is_bridged_interface(dev_id)
-
-            ret, err_str = self.run_ospf_remove(ospf_network['address'], ospf_network['area'], skip_if_not_exists=(bridged_addr is not None))
-            if not ret:
-                self.log.excep(f"ospf_network_remove({dev_id}): failed to update frr: {err_str}")
+            if bridged_addr:
+                bridged_interfaces = fwglobals.g.router_cfg.get_interfaces(ip=ospf_network['address'])
+            if not bridged_addr or len(bridged_interfaces) == 1:
+                ret, err_str = self.run_ospf_remove(ospf_network['address'], ospf_network['area'])
+                if not ret:
+                    self.log.excep(f"ospf_network_remove({dev_id}): failed to update frr: {err_str}")
 
         self.log.debug(f"ospf_network_remove({dev_id}): {str(ospf_network)}")
         del ospf[dev_id]['network']
