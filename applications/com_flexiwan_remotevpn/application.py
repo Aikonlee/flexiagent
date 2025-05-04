@@ -123,8 +123,6 @@ class Application(FwApplicationInterface):
         :param skip_if_exist: if True, skip creating the symbolic link if it already exists
         :returns: None
         """
-        recreate_int = 0 if skip_if_exist else 1
-
         path = os.path.dirname(os.path.realpath(__file__))
         files_map = {
             f'{path}/scripts/auth.py':           '/etc/openvpn/server/auth-script.py',
@@ -138,10 +136,20 @@ class Application(FwApplicationInterface):
 
         commands = []
         for src, dst in files_map.items():
-            # If the target path (dst) is not a symbolic link, or a recreate_int flag is set,
-            # then (re)create a symbolic link from src to dst, forcibly replacing any existing one.
-            commands.append(f'([ ! -L {dst} ] || [ {recreate_int} ]) && ln -sf {src} {dst} && chmod +x {dst}')
+            # Create a symlink and ensure the target is executable
+            cmd = f'ln -sf {src} {dst} && chmod +x {dst}'
+
+            if skip_if_exist:
+                # Only run if the file is not a symlink or not executable
+                # "|| true" ensures the entire line doesn't fail if the condition is not met
+                # since run_linux_commands raises on failure
+                conditional_cmd = f'([ ! -L {dst} ] || [ ! -x {dst} ]) && {cmd} || true'
+                commands.append(conditional_cmd)
+            else:
+                commands.append(cmd)
+
         fw_os_utils.run_linux_commands(commands)
+
 
     def uninstall(self, files_only=False):
         """Remove Open VPN server from host.
