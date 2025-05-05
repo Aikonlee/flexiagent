@@ -327,7 +327,7 @@ def get_interface_gateway_from_linux(if_name):
 
     pppoe_connection = fwglobals.g.pppoe.get_connection(if_name=if_name)
     if pppoe_connection:
-        pppoe_gw = pppoe_connection.interface.gw
+        pppoe_gw = pppoe_connection.gw
         if fwglobals.g.router_api.state_is_stopped():
             possible_interfaces.add(f'{fwglobals.config.pppoe.if_name_prefix}-{if_name}')
         elif fwglobals.g.router_api.state_is_started():
