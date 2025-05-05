@@ -28,7 +28,7 @@ import fwutils
 from fwwatchdog import FwRlock
 
 tunnel_stats_global = {}
-tunnel_stats_global_lock = FwRlock()
+tunnel_stats_global_lock = FwRlock("tunnel_stats")
 fping_processes = {}
 
 TIMEOUT = 15

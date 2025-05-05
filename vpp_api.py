@@ -57,7 +57,7 @@ class VPP_API_CLIENT(VPPApiClient):
             raise Exception("VPP_API_CLIENT: no vpp *.api.json files were found")
         VPPApiClient.__init__(self, apifiles=self.jsonfiles, use_socket=False, read_timeout=fwglobals.g.cfg.VROUTER_API_READ_TIMEOUT, loglevel='WARNING')
         self.logger.addHandler(SysLogHandler(address='/dev/log'))
-        self.lock = FwRlock()
+        self.lock = FwRlock("VPP_API_CLIENT")
         self.log = log
 
 #        vpp_methods = []

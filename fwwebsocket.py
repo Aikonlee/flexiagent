@@ -62,7 +62,7 @@ class FwWebSocketClient(FwObject):
         self.on_close     = on_close
         self.ssl_context  = ssl.create_default_context()
         self.state        = self.FwWebSocketState.IDLE
-        self.lock         = FwRlock()
+        self.lock         = FwRlock("FwWebSocketClient")
 
     def finalize(self):
         self.disconnect()
