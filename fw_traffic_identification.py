@@ -21,8 +21,6 @@ DB for traffic identification store and lookup
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 ################################################################################
 
-from sqlitedict import SqliteDict
-
 import fwglobals
 
 from fwobject import FwObject
@@ -69,21 +67,15 @@ class FwTrafficIdentifications(FwObject):
     def __init__(self, db_file, logger=None):
         FwObject.__init__(self)
 
-        self.traffic_id_map     = SqliteDict(f"{db_file}.traffic_id_to_acl", autocommit=True)
-        self.category_map       = SqliteDict(f"{db_file}.category_to_tid", autocommit=True)
-        self.traffic_class_map  = SqliteDict(f"{db_file}.traffic_class_to_tid", autocommit=True)
-        self.importance_map     = SqliteDict(f"{db_file}.importance_to_tid", autocommit=True)
+        self.traffic_id_map     = fwglobals.g.create_sqlite_dict(f"{db_file}.traffic_id_to_acl")
+        self.category_map       = fwglobals.g.create_sqlite_dict(f"{db_file}.category_to_tid")
+        self.traffic_class_map  = fwglobals.g.create_sqlite_dict(f"{db_file}.traffic_class_to_tid")
+        self.importance_map     = fwglobals.g.create_sqlite_dict(f"{db_file}.importance_to_tid")
         if logger:
             self.log = logger   # override default logger created by FwObject.__init__() 
 
     def finalize(self):
-        """
-        Closes all traffic identifier DBs
-        """
-        self.traffic_id_map.close()
-        self.category_map.close()
-        self.traffic_class_map.close()
-        self.importance_map.close()
+        return None
 
     def __enter__(self):
         return self

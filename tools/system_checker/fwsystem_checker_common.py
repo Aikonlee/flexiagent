@@ -150,6 +150,7 @@ class Checker:
         if self.vpp_config_modified:
             self.vpp_startup_conf.dump(self.vpp_configuration, self.CFG_VPP_CONF_FILE)
         self.log.info("=== system checker ended ====")
+        fwglobals.finalize()
 
     def hard_check_sse42(self, supported):
         """Check SSE 4.2 support.

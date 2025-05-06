@@ -26,7 +26,6 @@ import fw_traffic_identification
 import fwglobals
 import fwutils
 from fwobject import FwObject
-from sqlitedict import SqliteDict
 import json
 import math
 import copy
@@ -178,7 +177,7 @@ class FwQoS(FwObject):
             traffic-map : [[]]
         }
         '''
-        self.__qos_db = SqliteDict(fwglobals.g.QOS_DB_FILE, autocommit=True)
+        self.__qos_db = fwglobals.g.create_sqlite_dict(fwglobals.g.QOS_DB_FILE)
 
     def __enter__(self):
         return self
@@ -194,7 +193,6 @@ class FwQoS(FwObject):
         self.reset(enforce=False)
 
     def finalize(self):
-        self.__qos_db.close()
         super().finalize()
 
     def reset(self, reset_system_data=True, enforce=True):

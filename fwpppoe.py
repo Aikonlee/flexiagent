@@ -427,7 +427,7 @@ class FwPppoeClient(FwObject):
         self.path = path + 'peers/'
         self.resolv_path = path + 'resolv/'
         self.thread_pppoec = None
-        self.interfaces = SqliteDict(db_file, 'interfaces', autocommit=True)
+        self.interfaces = fwglobals.g.create_sqlite_dict(db_file, table_name='interfaces')
         self.connections : Dict[str, FwPppoeConnection] = {}
         self.chap_config = FwPppoeSecretsConfig(path, 'chap-secrets')
         self.pap_config = FwPppoeSecretsConfig(path, 'pap-secrets')
@@ -469,9 +469,6 @@ class FwPppoeClient(FwObject):
                 self.thread_pppoec = None
             self.stop()
             super().finalize()
-
-        self.interfaces.close()
-        self.interfaces = None
         self.connections = {}
 
     def _populate_users(self):

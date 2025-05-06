@@ -41,12 +41,11 @@ def _encode(obj):
 class FwSqliteDict(FwObject, SqliteDict):
     """This is base DB class implementation, based on SqliteDict."""
 
-    def __init__(self, db_file):
-        """Constructor method
-
-        :param db_file:      SQLite database file name.
-        """
-        SqliteDict.__init__(self, filename=db_file, flag='c', autocommit=True, encode=_encode, decode=_decode)
+    def __init__(self, db_filename, table_name=None, autocommit=True):
+        if table_name:
+            SqliteDict.__init__(self, filename=db_filename, tablename=table_name, autocommit=autocommit, encode=_encode, decode=_decode)
+        else:
+            SqliteDict.__init__(self, filename=db_filename, autocommit=autocommit, encode=_encode, decode=_decode)
         FwObject.__init__(self)
 
     def initialize(self):

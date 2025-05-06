@@ -24,8 +24,6 @@ import ast
 import json
 import subprocess
 
-from sqlitedict import SqliteDict
-
 import fwglobals
 import fwutils
 from fwobject import FwObject
@@ -37,11 +35,10 @@ class FwFrr(FwObject):
     def __init__(self, db_file, fill_if_empty=True):
         FwObject.__init__(self)
 
-        self.db_filename = db_file
         # The DB contains:
         # db['ospf']       - the OSPF configuration
 
-        self.db = SqliteDict(db_file, autocommit=True)
+        self.db = fwglobals.g.create_sqlite_dict(db_file)
 
         if not fill_if_empty:
             return
@@ -58,7 +55,7 @@ class FwFrr(FwObject):
     def finalize(self):
         """Destructor
         """
-        self.db.close()
+        return None
 
     def clean(self):
         """Clean DB

@@ -52,8 +52,10 @@ class FWAPPLICATIONS_API(FwCfgRequestHandler):
         """Constructor method.
         """
         # FWAPPLICATIONS_API can be called without globals initialization.
+        self.fwglobals_initialized_by_me = False
         if not fwglobals.g:
             fwglobals.initialize()
+            self.fwglobals_initialized_by_me = True
 
         cfg = FwApplicationsCfg()
         FwCfgRequestHandler.__init__(self, fwapplication_translators, cfg)
@@ -92,6 +94,9 @@ class FWAPPLICATIONS_API(FwCfgRequestHandler):
         self.stop_applications_thread()
         self.app_instances = {}
         super().finalize()
+        if self.fwglobals_initialized_by_me:
+            fwglobals.finalize()
+
 
     def start_applications_thread(self):
         if not self.application_thread:

@@ -59,7 +59,7 @@ import fwtranslate_add_switch
 import fwutils
 import fwwifi
 from fw_traffic_identification import FwTrafficIdentifications
-from fwapplications_api import FWAPPLICATIONS_API, call_applications_hook
+from fwapplications_api import call_applications_hook
 from fwapplications_cfg import FwApplicationsCfg
 from fwcfg_request_handler import FwCfgMultiOpsWithRevert
 from fwdhcp_server import FwDhcpServer, restore_config_safe as restore_dhcp_server_config_safe
@@ -5040,12 +5040,13 @@ def url_extract_fqdn(url_string):
     return None
 
 def validate_system_cpu_config():
-    cpu_info = fwsystem_checker_common.Checker().get_cpu_info()
-    if cpu_info['hwCores'] <=  cpu_info['vppCores']:
-        err_msg = 'Invalid Core count configuration. Device CPU core count ' + \
-            '(%d) has to be greater than cores allocated to Router (%d)' % \
-            (cpu_info['hwCores'], cpu_info['vppCores'])
-        return False, err_msg
+    with fwsystem_checker_common.Checker() as checker:
+        cpu_info = checker.get_cpu_info()
+        if cpu_info['hwCores'] <=  cpu_info['vppCores']:
+            err_msg = 'Invalid Core count configuration. Device CPU core count ' + \
+                '(%d) has to be greater than cores allocated to Router (%d)' % \
+                (cpu_info['hwCores'], cpu_info['vppCores'])
+            return False, err_msg
     return True, None
 
 def set_cpu_info(vpp_cores, power_saving):

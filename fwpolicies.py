@@ -20,8 +20,6 @@
 # along with this program. If not, see <https://www.gnu.org/licenses/>.
 ################################################################################
 
-from sqlitedict import SqliteDict
-
 import fwglobals
 import fwutils
 from fwobject import FwObject
@@ -36,8 +34,9 @@ class FwPolicies(FwObject):
     def __init__(self, db_file):
         """Constructor method.
         """
-        self.db_filename = db_file
-        self.policies = SqliteDict(db_file, 'policies', autocommit=True)
+        FwObject.__init__(self)
+
+        self.policies = fwglobals.g.create_sqlite_dict(db_file, table_name='policies')
 
         self.quality_rules = 0
         if not hasattr(fwglobals.g, 'router_cfg'):
@@ -63,7 +62,7 @@ class FwPolicies(FwObject):
     def finalize(self):
         """Destructor method
         """
-        self.policies.close()
+        return None
 
     def clean(self):
         """Clean DB

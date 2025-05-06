@@ -33,7 +33,6 @@ import fwagent
 
 from fwstats import UPDATE_LIST_MAX_SIZE
 from fwobject import FwObject
-from fwsqlitedict import FwSqliteDict
 
 class LoadSimulator(FwObject):
     """This is a load simulator class.
@@ -51,7 +50,7 @@ class LoadSimulator(FwObject):
         self.interface_wan = '0000:00:03.00'
         self.interface_lan = '0000:00:08.00'
         self.thread_statistics = None
-        self.db = FwSqliteDict(fwglobals.g.DATA_PATH + '.simulate_device_info.sqlite')
+        self.db = fwglobals.g.create_sqlite_dict(fwglobals.g.DATA_PATH + '.simulate_device_info.sqlite')
 
         signal.signal(signal.SIGTERM, self._signal_handler)
         signal.signal(signal.SIGINT,  self._signal_handler)

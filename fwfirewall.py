@@ -22,7 +22,6 @@
 import json
 import fwglobals
 import fwutils
-from  fwsqlitedict import FwSqliteDict
 from fwobject import FwObject
 import fw_acl_command_helpers
 
@@ -42,7 +41,7 @@ class FwFirewall(FwObject):
         """
         Inits all local contexts
         """
-        self.db = FwSqliteDict(fwglobals.g.FIREWALL_DB_FILE)
+        self.db = fwglobals.g.create_sqlite_dict(fwglobals.g.FIREWALL_DB_FILE)
         FwObject.__init__(self)
 
     def __enter__(self):
@@ -57,9 +56,8 @@ class FwFirewall(FwObject):
     def __exit__(self, exc_type, exc_value, traceback):
         """
         Exit function that gets called when using the 'with' construct.
-        DB is closed as part of the exit.
         """
-        self.db.close()
+        return None
 
     def dumps(self):
         """
