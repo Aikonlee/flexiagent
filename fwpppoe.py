@@ -26,6 +26,8 @@ import time
 from netaddr import IPNetwork
 from sqlitedict import SqliteDict
 
+from typing import Dict
+
 import fwglobals
 import fwnetplan
 import fwutils
@@ -59,7 +61,6 @@ class FwPppoeConnection():
         self.linux_if_name = ''
         self.ppp_if_name = ''
         self.if_name = ''
-        self.interface: FwPppoeInterface = None
 
         self._initialize_interface_names()
 
@@ -427,11 +428,11 @@ class FwPppoeClient(FwObject):
         self.resolv_path = path + 'resolv/'
         self.thread_pppoec = None
         self.interfaces = fwglobals.g.create_sqlite_dict(db_file, table_name='interfaces')
-        self.connections = fwglobals.g.create_sqlite_dict(db_file, table_name='connections')
+        self.connections : Dict[str, FwPppoeConnection] = {}
         self.chap_config = FwPppoeSecretsConfig(path, 'chap-secrets')
         self.pap_config = FwPppoeSecretsConfig(path, 'pap-secrets')
         self._populate_users()
-        self.lock = FwRlock()
+        self.lock = FwRlock("FwPppoeClient")
 
     def initialize(self):
         """Start all PPPoE connections and PPPoE thread.
@@ -468,6 +469,7 @@ class FwPppoeClient(FwObject):
                 self.thread_pppoec = None
             self.stop()
             super().finalize()
+        self.connections = {}
 
     def _populate_users(self):
         """Populate PPPoE users
@@ -492,18 +494,16 @@ class FwPppoeClient(FwObject):
     def _add_connection(self, dev_id, pppoe_iface):
         """Create connection
         """
-        conn = self.connections.get(dev_id)
-        if not conn:
+        if dev_id not in self.connections:
             id = self._generate_connection_id()
-            conn = FwPppoeConnection(id, dev_id, self.path, self.filename)
+            self.connections[dev_id] = FwPppoeConnection(id, dev_id, self.path, self.filename)
 
+        conn = self.connections.get(dev_id)
         conn.user = pppoe_iface.user
         conn.mtu = pppoe_iface.mtu
         conn.mru = pppoe_iface.mru
         conn.metric = pppoe_iface.metric
         conn.usepeerdns = pppoe_iface.usepeerdns
-        conn.interface = pppoe_iface
-        self.connections[dev_id] = conn
 
     def _remove_connection(self, dev_id):
         """Remove connection
@@ -547,7 +547,6 @@ class FwPppoeClient(FwObject):
             conn.addr = ''
             conn.gw = ''
             conn.save()
-            self.connections[dev_id] = conn
 
         for dev_id, pppoe_iface in self.interfaces.items():
             pppoe_iface.is_connected = False
@@ -760,7 +759,6 @@ class FwPppoeClient(FwObject):
             pppoe_iface.addr = conn.addr
             pppoe_iface.gw = conn.gw
             self.interfaces[dev_id] = pppoe_iface
-            self.connections[dev_id] = conn
 
             if connected:
                 self.log.debug(f'pppoe connected: {conn}')
@@ -796,7 +794,6 @@ class FwPppoeClient(FwObject):
             pppoe_iface = self.get_interface(dev_id=dev_id)
             if (pppoe_iface and pppoe_iface.is_enabled and not pppoe_iface.is_connected):
                 conn.open()
-                self.connections[dev_id] = conn
 
     def setup_tun_if_params(self, dev_id):
         """Create TUN.
@@ -806,7 +803,6 @@ class FwPppoeClient(FwObject):
         if not rc:
             return (False, f'PPPoE: {dev_id} TUN was not created')
         conn.save()
-        self.connections[dev_id] = conn
 
         return (True, None)
 
@@ -822,7 +818,6 @@ class FwPppoeClient(FwObject):
         conn = self.connections.get(dev_id)
         conn.reset_tun_if_params()
         conn.save()
-        self.connections[dev_id] = conn
 
         return (True, None)
 
@@ -850,9 +845,7 @@ class FwPppoeClient(FwObject):
 
         if conn and pppoe_iface:
             conn.opened = False
-            self.connections[dev_id] = conn
             conn.close()
-            self.connections[dev_id] = conn
             pppoe_iface.is_connected = False
             pppoe_iface.addr = ''
             pppoe_iface.gw = ''
