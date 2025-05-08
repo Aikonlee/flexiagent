@@ -78,6 +78,7 @@ class FwJobs(FwObject):
         self.max_stored_jobs = 16
         # Holds the id of the job which is currently being executed.
         self.current_job_id = None
+        self.current_job_progress = 0
 
     # the three functions below (__enter__, __exit__, and finalize) are needed in order
     # for the "with" construct to work properly
@@ -98,6 +99,7 @@ class FwJobs(FwObject):
         :returns: None.
         """
         self.current_job_id = None
+        self.current_job_progress = 0
         self.db.clear()
 
     def start_recording(self, job_id, request, activity=""):
@@ -116,6 +118,7 @@ class FwJobs(FwObject):
             job_id = str(job_id)
 
         self.current_job_id = job_id
+        self.current_job_progress = 0
 
         entry = self.db.get(job_id)
         if entry is not None:
@@ -153,6 +156,15 @@ class FwJobs(FwObject):
         self.start_recording(job_id, { 'message': '' })
         self.update_current_record(err)
         self.stop_recording(job_id, { 'ok': 0})
+
+    def update_current_progress(self, progress):
+        """Updates current job progress for aggregated jobs. Uses stored current job id.
+
+        :param progress:       Progress in % from 0 to 100.
+
+        :returns: None.
+        """
+        self.current_job_progress = progress
 
     def update_current_record(self, error):
         """Updates current job record in case of an error. Uses stored current job id.
@@ -202,6 +214,7 @@ class FwJobs(FwObject):
         self._update(job_id, 'complete' if reply['ok'] == 1 and len(entry['errors']) == 0 else 'failed')
         if job_id == self.current_job_id:
             self.current_job_id = None
+            self.current_job_progress = 0
 
     def _update(self, job_id, state, error=None):
         """Updates current job status in the database.

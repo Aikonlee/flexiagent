@@ -186,8 +186,10 @@ class FwCfgRequestHandler(FwObject):
             str_request = (str_request[:1000] + '..') if len(str_request) > 1000 else str_request
 
             try:
-                self.log.debug("_call_aggregated: handle request %s" % str_request)
+                progress = (idx + 1) / len(requests) * 100
+                self.log.debug(f"_call_aggregated: handle request {str_request} req {idx} progress {progress}")
                 self._call_simple(request)
+                fwglobals.g.jobs.update_current_progress(progress)
             except Exception as e:
                 if dont_revert_on_failure:
                     raise e
