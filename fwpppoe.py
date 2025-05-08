@@ -675,6 +675,9 @@ class FwPppoeClient(FwObject):
         if not dev_id:
             if if_name:
                 dev_id = self._fetch_dev_id_by_if_name(if_name)
+                if not dev_id:
+                    self.log.error(f'add_interface: could not get dev_id by if_name={if_name}')
+                    return
             else:
                 self.log.error(f'add_interface: both dev_id and if_name are missing')
                 return
@@ -709,6 +712,8 @@ class FwPppoeClient(FwObject):
         if not dev_id and if_name:
             dev_id = self._fetch_dev_id_by_if_name(if_name)
 
+        if not dev_id:
+           return
         if_name = fwutils.dev_id_to_linux_if(dev_id)
         if not if_name:
             self.log.error(f'remove_interface: {dev_id} is missing on the device')
