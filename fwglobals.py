@@ -423,6 +423,7 @@ class Fwglobals(FwObject):
         self.DATA_DB_FILE        = self.DATA_PATH + '.data.sqlite'
         self.TRAFFIC_ID_DB_FILE  = self.DATA_PATH + '.traffic_identification.sqlite'
         self.QOS_DB_FILE         = self.DATA_PATH + '.qos.sqlite'
+        self.DATA_MEMDB_FILE     = self.DATA_PATH_RAM + 'memdb.sqlite'
         self.HOSTAPD_CONFIG_DIRECTORY = '/etc/hostapd/'
         self.NETPLAN_FILES       = {}
         self.NETPLAN_FILE        = f'/etc/netplan/99-{self.config.netplan.filename_prefix}.{self.config.exec_file_suffix}.yaml'
@@ -478,6 +479,7 @@ class Fwglobals(FwObject):
 
         # IMPORTANT! set the db variable regardless of agent initialization
         self.db = self.create_sqlite_dict(self.DATA_DB_FILE)
+        self.memdb = self.create_sqlite_dict(self.DATA_MEMDB_FILE)
 
         # Load signal to string map
         self.signal_names = dict((getattr(signal, n), n) \

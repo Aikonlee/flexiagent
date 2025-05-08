@@ -530,14 +530,17 @@ class FwAgent(FwObject):
                     fwutils.reset_device_config_signature()  # prevent flexiManage to retry 'sync-device'
             else:
                 out_msgs = fwglobals.g.message_handler.handle_incoming_message(msg)
+            # Clean replies from previous cycle
+            fwglobals.g.memdb.delete('agent/pending_replies')
             for msg in out_msgs:
                 if msg['seq'] == self.start_stop_router_seq:
                     self.ws.pop_logger()
                     self.start_stop_router_seq = None
+                # Save outgoing messages to re-send them if connection would be broken
+                fwglobals.g.memdb.list_insert('agent/pending_replies', msg, at_head=False)
                 sent = self.package_and_send(msg)
                 if not sent:
                     self.log.info(f"probably not connected -> queue reply {msg['seq']}")
-                    fwglobals.g.db.list_insert('agent/pending_replies',msg, at_head=False)
         except Exception as _e:
             if not self.start_stop_router_seq:
                 self.log.warning(f"failed to receive/handle/send message: {str(_e)}")
@@ -687,7 +690,7 @@ class FwAgent(FwObject):
         # These are replies to messages that might have cause the connection
         # to the flexiManage to disconnect, and thus have to be sent on the new connection.
         #
-        msg = fwglobals.g.db.list_pop('agent/pending_replies')
+        msg = fwglobals.g.memdb.list_pop('agent/pending_replies')
         while msg:
             log_msg = msg if isinstance(msg, str) else msg['seq']
             self.log.debug(f"_on_open: sending reply: {log_msg}")
@@ -696,7 +699,7 @@ class FwAgent(FwObject):
                 # Print error but don't send again to prevent loop of errored message
                 self.log.debug(f"_on_open: failed to send pending reply: {log_msg}")
                 break
-            msg = fwglobals.g.db.list_pop('agent/pending_replies')
+            msg = fwglobals.g.memdb.list_pop('agent/pending_replies')
 
         if not fw_os_utils.vpp_does_run():
             self.log.info("connect: router is not running, start it in flexiManage")

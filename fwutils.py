@@ -1917,7 +1917,7 @@ def reset_device_config(pppoe=False, recovery_netplan=False):
 def reset_agent_cfg():
     if os.path.exists(fwglobals.g.CONN_FAILURE_FILE):
         os.remove(fwglobals.g.CONN_FAILURE_FILE)
-    fwglobals.g.db.delete('agent/pending_replies')
+    fwglobals.g.memdb.delete('agent/pending_replies')
 
 def is_systemd_resolved_running():
     """

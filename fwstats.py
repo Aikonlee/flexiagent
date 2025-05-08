@@ -249,7 +249,14 @@ class FwStatistics(FwObject):
                 'alerts': fwglobals.g.notifications.calculate_alerts(stats['tunnel_stats'], system_health),
                 'alerts_hash': fwglobals.g.notifications.get_alerts_hash(),
                 'wan_monitoring': fwglobals.g.wan_monitor.get_stats(),
+                'current_job' : self._get_current_job(),
             })
+
+    def _get_current_job(self):
+        if fwglobals.g.jobs.current_job_id:
+            return {'id': fwglobals.g.jobs.current_job_id, 'progress': fwglobals.g.jobs.current_job_progress}
+        else:
+            return {}
 
     def _get_system_health(self):
         # Get CPU info
@@ -330,6 +337,7 @@ class FwStatistics(FwObject):
                 'alerts_hash': fwglobals.g.notifications.get_alerts_hash(),
                 'wan_monitoring': fwglobals.g.wan_monitor.get_stats(),
                 'recovery': recovery,
+                'current_job' : self._get_current_job(),
             }
             res_update_list.append(info)
         else:
@@ -342,6 +350,7 @@ class FwStatistics(FwObject):
             res_update_list[-1]['ikev2'] = ikev2_certificate_expiration
             res_update_list[-1]['wan_monitoring'] = fwglobals.g.wan_monitor.get_stats()
             res_update_list[-1]['recovery'] = recovery
+            res_update_list[-1]['current_job'] = self._get_current_job()
         return res_update_list
 
     def _prepare_tunnel_info(self, tunnel_ids):
