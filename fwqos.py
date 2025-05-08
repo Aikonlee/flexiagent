@@ -26,6 +26,7 @@ import fw_traffic_identification
 import fwglobals
 import fwutils
 from fwobject import FwObject
+from fwsqlitedict import FwSqliteDict
 import json
 import math
 import copy
@@ -2308,7 +2309,7 @@ def qos_db_dumps():
     :return: Dump of QoS context in JSON format
     :rtype: String
     """
-    with SqliteDict(fwglobals.g.QOS_DB_FILE,  flag='r') as qos_db:
+    with FwSqliteDict(fwglobals.g.QOS_DB_FILE) as qos_db:
         db_keys = sorted(qos_db.keys())
         dump = [ { key: qos_db[key] } for key in db_keys ]
         return json.dumps(dump, indent=2, sort_keys=True)

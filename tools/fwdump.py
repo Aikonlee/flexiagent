@@ -53,212 +53,207 @@ import fwapplications_api
 import fwlte
 import fw_os_utils
 
-fwglobals.initialize()
+g_dumpers = None
 
-have_root_privileges = fwutils.check_root_access(log_errors=False)
+def init_global_variables():
 
+    # Special variables in the dumper commands are substituted in run time as follows:
+    #   <dumper_out_file> -> '<temporary_folder>/<dumper>.log'
+    #   <temp_folder>     -> current folder or --temp_folder script argument
 
-# Special variables in the dumper commands are substituted in run time as follows:
-#   <dumper_out_file> -> '<temporary_folder>/<dumper>.log'
-#   <temp_folder>     -> current folder or --temp_folder script argument
+    global g_dumpers
+    g_dumpers = {
+        ############################################################################
+        # Linux stuff - !!! PLEASE KEEP ALPHABET ORDER !!!
+        #
+        'linux_apt':                    { 'shell_cmd': 'mkdir -p <temp_folder>/linux_apt/ && ' +
+                                                    'cp /var/log/apt/*.log <temp_folder>/linux_apt 2>/dev/null ; ' +
+                                                    'cp /var/log/apt/*.log.1.gz <temp_folder>/linux_apt 2>/dev/null ; ' +
+                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+        'linux_autosense':              { 'shell_cmd': 'mkdir -p <temp_folder>/linux_autosense/etc/default && ' +
+                                                    'cp -rf /etc/networkd-dispatcher <temp_folder>/linux_autosense/etc/ 2>/dev/null ; ' +
+                                                    'cp /etc/default/networkd-dispatcher <temp_folder>/linux_autosense/etc/default/ 2>/dev/null ; ' +
+                                                    'systemctl cat networkd-dispatcher.service > <temp_folder>/linux_autosense/networkd-dispatcher.service.cat.txt 2>/dev/null ; ' +
+                                                    'systemctl show networkd-dispatcher.service > <temp_folder>/linux_autosense/networkd-dispatcher.service.show.txt 2>/dev/null ; ' +
+                                                    'systemctl status networkd-dispatcher.service > <temp_folder>/linux_autosense/networkd-dispatcher.service.status.txt 2>/dev/null ; ' +
+                                                    'cp /var/log/flexiwan/autosense.log <temp_folder>/linux_autosense 2>/dev/null ; ' +
+                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+        'linux_brctl':                  { 'shell_cmd': 'brctl show > <dumper_out_file>' },
+        'linux_cpu':                    { 'shell_cmd': 'cat /proc/cpuinfo > <dumper_out_file>' },
+        'linux_dhcpd':                  { 'shell_cmd': 'mkdir -p <temp_folder>/linux_dhcpd/ && ' +
+                                                    'cp /etc/kea/*.conf* <temp_folder>/linux_dhcpd 2>/dev/null ; ' +
+                                                    f'cp {fwglobals.g.DHCP_LOG_FILE} <temp_folder>/linux_dhcpd 2>/dev/null ; ' +
+                                                    f'cp {fwglobals.g.KEA_DHCP_LEASE_DB_FILE} <temp_folder>/linux_dhcpd 2>/dev/null ; ' +
+                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+        'linux_disk':                   { 'shell_cmd': 'df -h > <dumper_out_file>' },
 
-g_dumpers = {
-    ############################################################################
-    # Linux stuff - !!! PLEASE KEEP ALPHABET ORDER !!!
-    #
-    'linux_apt':                    { 'shell_cmd': 'mkdir -p <temp_folder>/linux_apt/ && ' +
-                                                   'cp /var/log/apt/*.log <temp_folder>/linux_apt 2>/dev/null ; ' +
-                                                   'cp /var/log/apt/*.log.1.gz <temp_folder>/linux_apt 2>/dev/null ; ' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'linux_autosense':              { 'shell_cmd': 'mkdir -p <temp_folder>/linux_autosense/etc/default && ' +
-                                                   'cp -rf /etc/networkd-dispatcher <temp_folder>/linux_autosense/etc/ 2>/dev/null ; ' +
-                                                   'cp /etc/default/networkd-dispatcher <temp_folder>/linux_autosense/etc/default/ 2>/dev/null ; ' +
-                                                   'systemctl cat networkd-dispatcher.service > <temp_folder>/linux_autosense/networkd-dispatcher.service.cat.txt 2>/dev/null ; ' +
-                                                   'systemctl show networkd-dispatcher.service > <temp_folder>/linux_autosense/networkd-dispatcher.service.show.txt 2>/dev/null ; ' +
-                                                   'systemctl status networkd-dispatcher.service > <temp_folder>/linux_autosense/networkd-dispatcher.service.status.txt 2>/dev/null ; ' +
-                                                   'cp /var/log/flexiwan/autosense.log <temp_folder>/linux_autosense 2>/dev/null ; ' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'linux_brctl':                  { 'shell_cmd': 'brctl show > <dumper_out_file>' },
-    'linux_cpu':                    { 'shell_cmd': 'cat /proc/cpuinfo > <dumper_out_file>' },
-    'linux_dhcpd':                  { 'shell_cmd': 'mkdir -p <temp_folder>/linux_dhcpd/ && ' +
-                                                   'cp /etc/kea/*.conf* <temp_folder>/linux_dhcpd 2>/dev/null ; ' +
-                                                   f'cp {fwglobals.g.DHCP_LOG_FILE} <temp_folder>/linux_dhcpd 2>/dev/null ; ' +
-                                                   f'cp {fwglobals.g.KEA_DHCP_LEASE_DB_FILE} <temp_folder>/linux_dhcpd 2>/dev/null ; ' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'linux_disk':                   { 'shell_cmd': 'df -h > <dumper_out_file>' },
+        'linux_dist_upgrade':           { 'shell_cmd': 'mkdir -p <temp_folder>/linux_dist_upgrade/ && ' +
+                                                    'cp /var/log/dist-upgrade/* <temp_folder>/linux_dist_upgrade 2>/dev/null ; ' +
+                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+        'linux_dpdk_devbind_status':    { 'shell_cmd': 'dpdk-devbind -s > <dumper_out_file>' },
+        'linux_grub':                   { 'shell_cmd': 'cp /etc/default/grub <temp_folder>/linux_grub.log 2>/dev/null ; ' +
+                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+        'linux_hardware':               { 'shell_cmd': 'dmidecode > <dumper_out_file>' },
+        'linux_interfaces':             { 'shell_cmd': 'ip addr > <dumper_out_file>' },
+        'linux_wifi':                   { 'shell_cmd': 'iwconfig > <dumper_out_file> 2>/dev/null ;' },
+        'linux_lsb_release':            { 'shell_cmd': 'cp /etc/lsb-release <temp_folder>/linux_lsb-release.log 2>/dev/null ; ' +
+                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+        'linux_lspci':                  { 'shell_cmd': 'lspci -Dvmmn > <dumper_out_file>' },
+        'linux_lspci_vnn':              { 'shell_cmd': 'lspci -vnn > <dumper_out_file>' },
+        'linux_meminfo':                { 'shell_cmd': 'cat /proc/meminfo > <dumper_out_file>' },
+        'linux_neighbors':              { 'shell_cmd': 'ip neigh > <dumper_out_file>' },
+        'linux_netplan':                { 'shell_cmd': 'mkdir -p <temp_folder>/linux_netplan/etc/ && ' +
+                                                    'cp /etc/netplan/*yaml* <temp_folder>/linux_netplan/etc 2>/dev/null && ' +
+                                                    'mkdir -p <temp_folder>/linux_netplan/lib/ && ' +
+                                                    'cp /lib/netplan/*yaml* <temp_folder>/linux_netplan/lib 2>/dev/null ; ' +
+                                                    'mkdir -p <temp_folder>/linux_netplan/run/ && ' +
+                                                    'cp /run/netplan/*yaml* <temp_folder>/linux_netplan/run 2>/dev/null ;' +
+                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+        'linux_pidof_vpp':              { 'shell_cmd': 'echo "vpp: $(pidof vpp)" > <dumper_out_file>; ' +
+                                                    'echo "vppctl: $(pidof vppctl)" >> <dumper_out_file>; '},
+        'linux_pppoe':                  { 'shell_cmd': 'mkdir -p <temp_folder>/linux_pppoe/etc/ && ' +
+                                                    'cp -r /etc/ppp/ <temp_folder>/linux_pppoe/etc 2>/dev/null && ' +
+                                                    'true',         # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+                                        },
+        'linux_ps':                     { 'shell_cmd': 'ps -ww -elf > <dumper_out_file>' },
+        'linux_ram':                    { 'shell_cmd': 'free > <dumper_out_file>' },
+        'linux_resolvconf':             { 'shell_cmd': 'mkdir -p <temp_folder>/linux_resolvconf/ && ' +
+                                                    'cp /etc/resolv.conf <temp_folder>/linux_resolvconf 2>/dev/null ; ' +
+                                                    'cp /etc/resolvconf/resolv.conf.d/base   <temp_folder>/linux_resolvconf 2>/dev/null ; ' +
+                                                    'cp /etc/resolvconf/resolv.conf.d/head   <temp_folder>/linux_resolvconf 2>/dev/null ; ' +
+                                                    'cp /etc/resolvconf/resolv.conf.d/tail   <temp_folder>/linux_resolvconf 2>/dev/null ; ' +
+                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+        'linux_systemd_resolved_conf':  { 'shell_cmd': 'cp /etc/systemd/resolved.conf <temp_folder>/systemd_resolved.conf 2>/dev/null ; ' +
+                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+        'linux_systemd_resolved_conf_orig':  { 'shell_cmd': 'cp /etc/systemd/resolved.conf.orig <temp_folder>/systemd_resolved.conf.orig 2>/dev/null ; ' +
+                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+        'linux_systemd_resolved_status': { 'shell_cmd': 'systemd-resolve --status > <temp_folder>/systemd_resolved.status.log 2>/dev/null ; ' +
+                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+        'linux_routes':                 { 'shell_cmd': 'ip route > <dumper_out_file>' },
+        'linux_sys_class_net':          { 'shell_cmd': 'ls -l /sys/class/net/ > <dumper_out_file>' },
+        'linux_syslog':                 { 'shell_cmd': 'mkdir -p <temp_folder>/logs && ' +
+                                                    'cp /var/log/syslog <temp_folder>/logs/syslog.log 2>/dev/null ;' + # add "*.log" to have "open with" association on Windows
+                                                    'cp /var/log/syslog.1 <temp_folder>/logs/ 2>/dev/null ;' +
+                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+        'linux_uuid':                   { 'shell_cmd': 'cp /sys/class/dmi/id/product_uuid <temp_folder>/linux_uuid.log 2>/dev/null ;' +
+                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
 
-    'linux_dist_upgrade':           { 'shell_cmd': 'mkdir -p <temp_folder>/linux_dist_upgrade/ && ' +
-                                                   'cp /var/log/dist-upgrade/* <temp_folder>/linux_dist_upgrade 2>/dev/null ; ' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'linux_dpdk_devbind_status':    { 'shell_cmd': 'dpdk-devbind -s > <dumper_out_file>' },
-    'linux_grub':                   { 'shell_cmd': 'cp /etc/default/grub <temp_folder>/linux_grub.log 2>/dev/null ; ' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'linux_hardware':               { 'shell_cmd': 'dmidecode > <dumper_out_file>',
-                                      'requires_root': True,
-                                    },
-    'linux_interfaces':             { 'shell_cmd': 'ip addr > <dumper_out_file>' },
-    'linux_wifi':                   { 'shell_cmd': 'iwconfig > <dumper_out_file> 2>/dev/null ;' },
-    'linux_lsb_release':            { 'shell_cmd': 'cp /etc/lsb-release <temp_folder>/linux_lsb-release.log 2>/dev/null ; ' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'linux_lspci':                  { 'shell_cmd': 'lspci -Dvmmn > <dumper_out_file>' },
-    'linux_lspci_vnn':              { 'shell_cmd': 'lspci -vnn > <dumper_out_file>' },
-    'linux_meminfo':                { 'shell_cmd': 'cat /proc/meminfo > <dumper_out_file>' },
-    'linux_neighbors':              { 'shell_cmd': 'ip neigh > <dumper_out_file>' },
-    'linux_netplan':                { 'shell_cmd': 'mkdir -p <temp_folder>/linux_netplan/etc/ && ' +
-                                                   'cp /etc/netplan/*yaml* <temp_folder>/linux_netplan/etc 2>/dev/null && ' +
-                                                   'mkdir -p <temp_folder>/linux_netplan/lib/ && ' +
-                                                   'cp /lib/netplan/*yaml* <temp_folder>/linux_netplan/lib 2>/dev/null ; ' +
-                                                   'mkdir -p <temp_folder>/linux_netplan/run/ && ' +
-                                                   'cp /run/netplan/*yaml* <temp_folder>/linux_netplan/run 2>/dev/null ;' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'linux_pidof_vpp':              { 'shell_cmd': 'echo "vpp: $(pidof vpp)" > <dumper_out_file>; ' +
-                                                   'echo "vppctl: $(pidof vppctl)" >> <dumper_out_file>; '},
-    'linux_pppoe':                  { 'shell_cmd': 'mkdir -p <temp_folder>/linux_pppoe/etc/ && ' +
-                                                   'cp -r /etc/ppp/ <temp_folder>/linux_pppoe/etc 2>/dev/null && ' +
-                                                   'true',         # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-                                      'requires_root': True,
-                                    },
-    'linux_ps':                     { 'shell_cmd': 'ps -ww -elf > <dumper_out_file>' },
-    'linux_ram':                    { 'shell_cmd': 'free > <dumper_out_file>' },
-    'linux_resolvconf':             { 'shell_cmd': 'mkdir -p <temp_folder>/linux_resolvconf/ && ' +
-                                                   'cp /etc/resolv.conf <temp_folder>/linux_resolvconf 2>/dev/null ; ' +
-                                                   'cp /etc/resolvconf/resolv.conf.d/base   <temp_folder>/linux_resolvconf 2>/dev/null ; ' +
-                                                   'cp /etc/resolvconf/resolv.conf.d/head   <temp_folder>/linux_resolvconf 2>/dev/null ; ' +
-                                                   'cp /etc/resolvconf/resolv.conf.d/tail   <temp_folder>/linux_resolvconf 2>/dev/null ; ' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'linux_systemd_resolved_conf':  { 'shell_cmd': 'cp /etc/systemd/resolved.conf <temp_folder>/systemd_resolved.conf 2>/dev/null ; ' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'linux_systemd_resolved_conf_orig':  { 'shell_cmd': 'cp /etc/systemd/resolved.conf.orig <temp_folder>/systemd_resolved.conf.orig 2>/dev/null ; ' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'linux_systemd_resolved_status': { 'shell_cmd': 'systemd-resolve --status > <temp_folder>/systemd_resolved.status.log 2>/dev/null ; ' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'linux_invoked_under_root':     { 'shell_cmd': f'echo {have_root_privileges} > <dumper_out_file>' },
-    'linux_routes':                 { 'shell_cmd': 'ip route > <dumper_out_file>' },
-    'linux_sys_class_net':          { 'shell_cmd': 'ls -l /sys/class/net/ > <dumper_out_file>' },
-    'linux_syslog':                 { 'shell_cmd': 'mkdir -p <temp_folder>/logs && ' +
-                                                   'cp /var/log/syslog <temp_folder>/logs/syslog.log 2>/dev/null ;' + # add "*.log" to have "open with" association on Windows
-                                                   'cp /var/log/syslog.1 <temp_folder>/logs/ 2>/dev/null ;' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'linux_uuid':                   { 'shell_cmd': 'cp /sys/class/dmi/id/product_uuid <temp_folder>/linux_uuid.log 2>/dev/null ;' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+        ############################################################################
+        # VPP related stuff in Linux - !!! PLEASE KEEP ALPHABET ORDER !!!
+        #
+        'linux_vpp_api_trace':          { 'shell_cmd': 'cp /tmp/*%s <temp_folder>/ 2>/dev/null ;' % fwglobals.g.VPP_TRACE_FILE_EXT +
+                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+        'linux_vpp_startup_conf':       { 'shell_cmd': 'mkdir -p <temp_folder>/vpp_startup_conf && cp /etc/vpp/* <temp_folder>/vpp_startup_conf/ 2>/dev/null ;' +
+                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
 
-    ############################################################################
-    # VPP related stuff in Linux - !!! PLEASE KEEP ALPHABET ORDER !!!
-    #
-    'linux_vpp_api_trace':          { 'shell_cmd': 'cp /tmp/*%s <temp_folder>/ 2>/dev/null ;' % fwglobals.g.VPP_TRACE_FILE_EXT +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'linux_vpp_startup_conf':       { 'shell_cmd': 'mkdir -p <temp_folder>/vpp_startup_conf && cp /etc/vpp/* <temp_folder>/vpp_startup_conf/ 2>/dev/null ;' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+        ############################################################################
+        # FRR stuff - !!! PLEASE KEEP ALPHABET ORDER !!!
+        #
+        'frr_conf':                     { 'shell_cmd': 'mkdir -p <temp_folder>/frr && cp /etc/frr/* <temp_folder>/frr/ 2>/dev/null' },
+        'frr_bgp_summary':              { 'shell_cmd': f'vtysh -c "show bgp summary" > <temp_folder>/frr/frr_bgp_summary.json 2>/dev/null ;' +
+                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+        'frr_ip_bgp':                   { 'shell_cmd': f'vtysh -c "show ip bgp" > <temp_folder>/frr/frr_ip_bgp.log 2>/dev/null ;' +
+                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
 
-    ############################################################################
-    # FRR stuff - !!! PLEASE KEEP ALPHABET ORDER !!!
-    #
-    'frr_conf':                     { 'shell_cmd': 'mkdir -p <temp_folder>/frr && cp /etc/frr/* <temp_folder>/frr/ 2>/dev/null',
-                                      'requires_root': True,
-                                    },
-    'frr_bgp_summary':              { 'shell_cmd': f'vtysh -c "show bgp summary" > <temp_folder>/frr/frr_bgp_summary.json 2>/dev/null ;' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'frr_ip_bgp':                   { 'shell_cmd': f'vtysh -c "show ip bgp" > <temp_folder>/frr/frr_ip_bgp.log 2>/dev/null ;' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+        'frr_ip_route':                 { 'shell_cmd': f'vtysh -c "show ip route json" > <temp_folder>/frr/frr_ip_route.json 2>/dev/null ;' +
+                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+        'frr_log':                      { 'shell_cmd': f'cp {fwglobals.g.FRR_LOG_FILE} <temp_folder>/frr/frr.log 2>/dev/null ;' +
+                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+        'frr_ospf_neighbors':           { 'shell_cmd': f'vtysh -c "show ip ospf neighbor all json" > <temp_folder>/frr/frr_ip_ospf_neighbors.json 2>/dev/null ;' +
+                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+        'frr_ospf_database':            { 'shell_cmd': f'vtysh -c "show ip ospf database" > <temp_folder>/frr/frr_ip_ospf_database.log 2>/dev/null ;' +
+                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
 
-    'frr_ip_route':                 { 'shell_cmd': f'vtysh -c "show ip route json" > <temp_folder>/frr/frr_ip_route.json 2>/dev/null ;' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'frr_log':                      { 'shell_cmd': f'cp {fwglobals.g.FRR_LOG_FILE} <temp_folder>/frr/frr.log 2>/dev/null ;' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'frr_ospf_neighbors':           { 'shell_cmd': f'vtysh -c "show ip ospf neighbor all json" > <temp_folder>/frr/frr_ip_ospf_neighbors.json 2>/dev/null ;' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'frr_ospf_database':            { 'shell_cmd': f'vtysh -c "show ip ospf database" > <temp_folder>/frr/frr_ip_ospf_database.log 2>/dev/null ;' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+        ############################################################################
+        # flexiEdge agent stuff - !!! PLEASE KEEP ALPHABET ORDER !!!
+        #
+        'fwagent_cache':                { 'shell_cmd': 'fwagent show --agent cache > <dumper_out_file>' },
+        'fwagent_conf':                 { 'shell_cmd': 'mkdir -p <temp_folder>/fwagent && ' +
+                                                    'cp -r /etc/flexiwan/agent/. <temp_folder>/fwagent/ 2>/dev/null' },
+        'fwagent_device_signature':     { 'shell_cmd': 'fwagent show --configuration signature > <dumper_out_file>' },
+        'fwagent_logs': 				{ 'shell_cmd': 'mkdir -p <temp_folder>/logs && ' +
+                                                    'cp /var/log/flexiwan/agent.log  <temp_folder>/fwagent.log 2>/dev/null ;' + # save latest log into root folder for convenience
+                                                    'cp /var/log/flexiwan/*.log      <temp_folder>/logs/ 2>/dev/null ;' +
+                                                    'cp /var/log/flexiwan/*.log.1    <temp_folder>/logs/ 2>/dev/null ;' +
+                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+        'dpkg_log':                     { 'shell_cmd': 'mkdir -p <temp_folder>/logs && ' +
+                                                    'cp /var/log/dpkg.log* <temp_folder>/logs/ 2>/dev/null ;' +
+                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+        'hostapd.log':                  { 'shell_cmd': 'mkdir -p <temp_folder>/logs && ' +
+                                                    f'cp {fwglobals.g.HOSTAPD_LOG_FILE} <temp_folder>/logs/hostapd.log 2>/dev/null ;' +
+                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+        'hostapd.log.backup':           { 'shell_cmd': 'mkdir -p <temp_folder>/logs && ' +
+                                                    f'cp {fwglobals.g.HOSTAPD_LOG_FILE_BACKUP} <temp_folder>/logs/hostapd.log.backup 2>/dev/null ;' +
+                                                    'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
 
-    ############################################################################
-    # flexiEdge agent stuff - !!! PLEASE KEEP ALPHABET ORDER !!!
-    #
-    'fwagent_cache':                { 'shell_cmd': 'fwagent show --agent cache > <dumper_out_file>' },
-    'fwagent_conf':                 { 'shell_cmd': 'mkdir -p <temp_folder>/fwagent && ' +
-                                                   'cp -r /etc/flexiwan/agent/. <temp_folder>/fwagent/ 2>/dev/null' },
-    'fwagent_device_signature':     { 'shell_cmd': 'fwagent show --configuration signature > <dumper_out_file>' },
-    'fwagent_logs': 				{ 'shell_cmd': 'mkdir -p <temp_folder>/logs && ' +
-                                                   'cp /var/log/flexiwan/agent.log  <temp_folder>/fwagent.log 2>/dev/null ;' + # save latest log into root folder for convenience
-                                                   'cp /var/log/flexiwan/*.log      <temp_folder>/logs/ 2>/dev/null ;' +
-                                                   'cp /var/log/flexiwan/*.log.1    <temp_folder>/logs/ 2>/dev/null ;' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'dpkg_log':                     { 'shell_cmd': 'mkdir -p <temp_folder>/logs && ' +
-                                                   'cp /var/log/dpkg.log* <temp_folder>/logs/ 2>/dev/null ;' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'hostapd.log':                  { 'shell_cmd': 'mkdir -p <temp_folder>/logs && ' +
-                                                   f'cp {fwglobals.g.HOSTAPD_LOG_FILE} <temp_folder>/logs/hostapd.log 2>/dev/null ;' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-    'hostapd.log.backup':           { 'shell_cmd': 'mkdir -p <temp_folder>/logs && ' +
-                                                   f'cp {fwglobals.g.HOSTAPD_LOG_FILE_BACKUP} <temp_folder>/logs/hostapd.log.backup 2>/dev/null ;' +
-                                                   'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
+        'fwagent_db_applications':      { 'shell_cmd': 'fwagent show --database applications > <dumper_out_file>' },
+        'fwagent_db_frr':               { 'shell_cmd': 'fwagent show --database frr > <dumper_out_file>' },
+        'fwagent_db_general':           { 'shell_cmd': 'fwagent show --database general > <dumper_out_file>' },
+        'fwagent_db_multilink':         { 'shell_cmd': 'fwagent show --database multilink > <dumper_out_file>' },
+        'fwagent_qos':                  { 'shell_cmd': 'fwagent show --database qos > <dumper_out_file>' },
+        'fwagent_firewall':             { 'shell_cmd': 'fwagent show --database firewall > <dumper_out_file>' },
+        'fwagent_multilink_cfg':        { 'shell_cmd': 'fwagent show --configuration multilink-policy > <dumper_out_file>' },
+        'fwagent_router_cfg':           { 'shell_cmd': 'fwagent show --configuration router > <dumper_out_file>' },
+        'fwagent_router_pending_cfg':   { 'shell_cmd': 'fwagent show --configuration router-pending > <dumper_out_file>' },
+        'fwagent_system_configuration': { 'shell_cmd': 'fwagent show --configuration system > <dumper_out_file>' },
+        'fwagent_jobs':                 { 'shell_cmd': 'fwagent show --database jobs > <dumper_out_file>' },
 
-    'fwagent_db_applications':      { 'shell_cmd': 'fwagent show --database applications > <dumper_out_file>' },
-    'fwagent_db_frr':               { 'shell_cmd': 'fwagent show --database frr > <dumper_out_file>' },
-    'fwagent_db_general':           { 'shell_cmd': 'fwagent show --database general > <dumper_out_file>' },
-    'fwagent_db_multilink':         { 'shell_cmd': 'fwagent show --database multilink > <dumper_out_file>' },
-    'fwagent_qos':                  { 'shell_cmd': 'fwagent show --database qos > <dumper_out_file>' },
-    'fwagent_firewall':             { 'shell_cmd': 'fwagent show --database firewall > <dumper_out_file>' },
-    'fwagent_multilink_cfg':        { 'shell_cmd': 'fwagent show --configuration multilink-policy > <dumper_out_file>' },
-    'fwagent_router_cfg':           { 'shell_cmd': 'fwagent show --configuration router > <dumper_out_file>' },
-    'fwagent_router_pending_cfg':   { 'shell_cmd': 'fwagent show --configuration router-pending > <dumper_out_file>' },
-    'fwagent_system_configuration': { 'shell_cmd': 'fwagent show --configuration system > <dumper_out_file>' },
-    'fwagent_jobs':                 { 'shell_cmd': 'fwagent show --database jobs > <dumper_out_file>' },
+        'fwagent_threads':              { 'shell_cmd': 'fwagent show --agent threads > <dumper_out_file>' },
+        'fwagent_version':              { 'shell_cmd': 'fwagent version > <dumper_out_file>' },
 
-    'fwagent_threads':              { 'shell_cmd': 'fwagent show --agent threads > <dumper_out_file>' },
-    'fwagent_version':              { 'shell_cmd': 'fwagent version > <dumper_out_file>' },
+        ############################################################################
+        # VPP stuff - !!! PLEASE KEEP ALPHABET ORDER !!!
+        #
+        'vpp_acl_dump':                 { 'shell_cmd': 'echo acl_dump > vat.txt && vpp_api_test script in vat.txt > <dumper_out_file> 2>&1 ; rm -rf vat.txt' },
+        'vpp_acl_plugin_interface_acl': { 'shell_cmd': 'vppctl show acl-plugin interface > <dumper_out_file>' },
+        'vpp_acl_plugin_lookup_context':{ 'shell_cmd': 'vppctl show acl-plugin lookup context > <dumper_out_file>' },
+        'vpp_acl_plugin_sessions':      { 'shell_cmd': 'vppctl show acl-plugin sessions > <dumper_out_file>' },
+        'vpp_acl_plugin_tables':        { 'shell_cmd': 'vppctl show acl-plugin tables > <dumper_out_file>' },
+        'vpp_adj':                      { 'shell_cmd': 'vppctl sh adj > <dumper_out_file>' },
+        'vpp_bridge':                   { 'shell_cmd': 'vppctl sh bridge > <dumper_out_file>' },
+        'vpp_buffers':                  { 'shell_cmd': 'vppctl sh buffers > <dumper_out_file>' },
+        'vpp_default_gateways':         { 'shell_cmd': 'vppctl sh ip fib 0.0.0.0/0 > <dumper_out_file>' },
+        'vpp_ike_profile':              { 'shell_cmd': 'vppctl sh ike profile > <dumper_out_file>' },
+        'vpp_ike_sa':                   { 'shell_cmd': 'vppctl sh ike sa details > <dumper_out_file>' },
+        'vpp_interfaces_addresses':     { 'shell_cmd': 'vppctl sh int addr > <dumper_out_file>' },
+        'vpp_interfaces_hw':            { 'shell_cmd': 'vppctl sh hard > <dumper_out_file>' },
+        'vpp_interfaces_rx_placement':  { 'shell_cmd': 'vppctl sh int rx > <dumper_out_file>' },
+        'vpp_interfaces_sw':            { 'shell_cmd': 'vppctl sh int > <dumper_out_file>' },
+        'vpp_interfaces_vmxnet3':       { 'shell_cmd': 'vppctl sh vmxnet3 > <dumper_out_file>' },
+        'vpp_ipip_tunnel':              { 'shell_cmd': 'vppctl sh ipip tunnel > <dumper_out_file>' },
+        'vpp_ipsec_sa':                 { 'shell_cmd': 'vppctl sh ipsec sa > <dumper_out_file>' },
+        'vpp_ipsec_tunnel':             { 'shell_cmd': 'vppctl sh ipsec tunnel > <dumper_out_file>' },
+        'vpp_fib':                      { 'shell_cmd': 'vppctl sh ip fib > <dumper_out_file>' },
+        'vpp_fib_entries':              { 'shell_cmd': 'vppctl sh fib entry > <dumper_out_file>' },
+        'vpp_fib_paths':                { 'shell_cmd': 'vppctl sh fib paths > <dumper_out_file>' },
+        'vpp_fib_pathlists':            { 'shell_cmd': 'vppctl sh fib path-lists > <dumper_out_file>' },
+        'vpp_fwabf_labels':             { 'shell_cmd': 'vppctl sh fwabf label > <dumper_out_file>' },
+        'vpp_fwabf_links':              { 'shell_cmd': 'vppctl sh fwabf link > <dumper_out_file>' },
+        'vpp_fwabf_policies':           { 'shell_cmd': 'vppctl sh fwabf policy > <dumper_out_file>' },
+        'vpp_fwabf_attachments':        { 'shell_cmd': 'vppctl sh fwabf attach > <dumper_out_file>' },
+        'vpp_l3xc':                     { 'shell_cmd': 'vppctl sh l3xc > <dumper_out_file>' },
+        'vpp_neighbors':                { 'shell_cmd': 'vppctl sh ip neighbors > <dumper_out_file>' },
+        'vpp_nat44_addresses':          { 'shell_cmd': 'vppctl show nat44 addresses verbose > <dumper_out_file>' },
+        'vpp_nat44_hash_tables':        { 'shell_cmd': 'vppctl show nat44 hash tables > <dumper_out_file>' },
+        'vpp_nat44_interfaces':         { 'shell_cmd': 'vppctl show nat44 interfaces > <dumper_out_file>' },
+        'vpp_nat44_interface_address':  { 'shell_cmd': 'vppctl show nat44 interface address > <dumper_out_file>' },
+        'vpp_nat44_static_mappings':    { 'shell_cmd': 'vppctl show nat44 static mappings > <dumper_out_file>' },
+        'vpp_nat44_sessions':           { 'shell_cmd': 'vppctl show nat44 sessions > <dumper_out_file>' },
+        'vpp_nat44_1to1_actions':       { 'shell_cmd': 'vppctl show nat44 1to1 acl-actions > <dumper_out_file>' },
+        'vpp_nat44_summary':            { 'shell_cmd': 'vppctl show nat44 summary > <dumper_out_file>' },
+        'vpp_tap_inject':               { 'shell_cmd': 'vppctl show tap-inject > <dumper_out_file>' },
+        'vpp_tap_inject_routes':        { 'shell_cmd': 'vppctl show tap-inject routes > <dumper_out_file>' },
+        'vpp_vrrp_vr':                  { 'shell_cmd': 'vppctl sh vrrp vr > <dumper_out_file>' },
+        'vpp_vxlan_tunnel':             { 'shell_cmd': 'vppctl sh vxlan tunnel > <dumper_out_file>' },
+        'vpp_qos_classifier_acls':      { 'shell_cmd': 'vppctl show classifier-acls > <dumper_out_file>' },
+        'vpp_qos_interface_config':     { 'shell_cmd': 'vppctl show dpdk interface hqos > <dumper_out_file>' },
+        'vpp_qos_interface_stats':      { 'shell_cmd': 'vppctl show dpdk hqos queue > <dumper_out_file>' },
+        'vpp_qos_egress_map':           { 'shell_cmd': 'vppctl show qos egress map > <dumper_out_file>' },
+        'vpp_qos_egress_mark':          { 'shell_cmd': 'vppctl show qos mark > <dumper_out_file>' },
+        'vpp_qos_show_policer':         { 'shell_cmd': 'vppctl show policer > <dumper_out_file>' },
+        'vpp_show_errors':              { 'shell_cmd': 'vppctl show errors > <dumper_out_file>' },
+    }
 
-    ############################################################################
-    # VPP stuff - !!! PLEASE KEEP ALPHABET ORDER !!!
-    #
-    'vpp_acl_dump':                 { 'shell_cmd': 'echo acl_dump > vat.txt && vpp_api_test script in vat.txt > <dumper_out_file> 2>&1 ; rm -rf vat.txt' },
-    'vpp_acl_plugin_interface_acl': { 'shell_cmd': 'vppctl show acl-plugin interface > <dumper_out_file>' },
-    'vpp_acl_plugin_lookup_context':{ 'shell_cmd': 'vppctl show acl-plugin lookup context > <dumper_out_file>' },
-    'vpp_acl_plugin_sessions':      { 'shell_cmd': 'vppctl show acl-plugin sessions > <dumper_out_file>' },
-    'vpp_acl_plugin_tables':        { 'shell_cmd': 'vppctl show acl-plugin tables > <dumper_out_file>' },
-    'vpp_adj':                      { 'shell_cmd': 'vppctl sh adj > <dumper_out_file>' },
-    'vpp_bridge':                   { 'shell_cmd': 'vppctl sh bridge > <dumper_out_file>' },
-    'vpp_buffers':                  { 'shell_cmd': 'vppctl sh buffers > <dumper_out_file>' },
-    'vpp_default_gateways':         { 'shell_cmd': 'vppctl sh ip fib 0.0.0.0/0 > <dumper_out_file>' },
-    'vpp_ike_profile':              { 'shell_cmd': 'vppctl sh ike profile > <dumper_out_file>' },
-    'vpp_ike_sa':                   { 'shell_cmd': 'vppctl sh ike sa details > <dumper_out_file>' },
-    'vpp_interfaces_addresses':     { 'shell_cmd': 'vppctl sh int addr > <dumper_out_file>' },
-    'vpp_interfaces_hw':            { 'shell_cmd': 'vppctl sh hard > <dumper_out_file>' },
-    'vpp_interfaces_rx_placement':  { 'shell_cmd': 'vppctl sh int rx > <dumper_out_file>' },
-    'vpp_interfaces_sw':            { 'shell_cmd': 'vppctl sh int > <dumper_out_file>' },
-    'vpp_interfaces_vmxnet3':       { 'shell_cmd': 'vppctl sh vmxnet3 > <dumper_out_file>' },
-    'vpp_ipip_tunnel':              { 'shell_cmd': 'vppctl sh ipip tunnel > <dumper_out_file>' },
-    'vpp_ipsec_sa':                 { 'shell_cmd': 'vppctl sh ipsec sa > <dumper_out_file>' },
-    'vpp_ipsec_tunnel':             { 'shell_cmd': 'vppctl sh ipsec tunnel > <dumper_out_file>' },
-    'vpp_fib':                      { 'shell_cmd': 'vppctl sh ip fib > <dumper_out_file>' },
-    'vpp_fib_entries':              { 'shell_cmd': 'vppctl sh fib entry > <dumper_out_file>' },
-    'vpp_fib_paths':                { 'shell_cmd': 'vppctl sh fib paths > <dumper_out_file>' },
-    'vpp_fib_pathlists':            { 'shell_cmd': 'vppctl sh fib path-lists > <dumper_out_file>' },
-    'vpp_fwabf_labels':             { 'shell_cmd': 'vppctl sh fwabf label > <dumper_out_file>' },
-    'vpp_fwabf_links':              { 'shell_cmd': 'vppctl sh fwabf link > <dumper_out_file>' },
-    'vpp_fwabf_policies':           { 'shell_cmd': 'vppctl sh fwabf policy > <dumper_out_file>' },
-    'vpp_fwabf_attachments':        { 'shell_cmd': 'vppctl sh fwabf attach > <dumper_out_file>' },
-    'vpp_l3xc':                     { 'shell_cmd': 'vppctl sh l3xc > <dumper_out_file>' },
-    'vpp_neighbors':                { 'shell_cmd': 'vppctl sh ip neighbors > <dumper_out_file>' },
-    'vpp_nat44_addresses':          { 'shell_cmd': 'vppctl show nat44 addresses verbose > <dumper_out_file>' },
-    'vpp_nat44_hash_tables':        { 'shell_cmd': 'vppctl show nat44 hash tables > <dumper_out_file>' },
-    'vpp_nat44_interfaces':         { 'shell_cmd': 'vppctl show nat44 interfaces > <dumper_out_file>' },
-    'vpp_nat44_interface_address':  { 'shell_cmd': 'vppctl show nat44 interface address > <dumper_out_file>' },
-    'vpp_nat44_static_mappings':    { 'shell_cmd': 'vppctl show nat44 static mappings > <dumper_out_file>' },
-    'vpp_nat44_sessions':           { 'shell_cmd': 'vppctl show nat44 sessions > <dumper_out_file>' },
-    'vpp_nat44_1to1_actions':       { 'shell_cmd': 'vppctl show nat44 1to1 acl-actions > <dumper_out_file>' },
-    'vpp_nat44_summary':            { 'shell_cmd': 'vppctl show nat44 summary > <dumper_out_file>' },
-    'vpp_tap_inject':               { 'shell_cmd': 'vppctl show tap-inject > <dumper_out_file>' },
-    'vpp_tap_inject_routes':        { 'shell_cmd': 'vppctl show tap-inject routes > <dumper_out_file>' },
-    'vpp_vrrp_vr':                  { 'shell_cmd': 'vppctl sh vrrp vr > <dumper_out_file>' },
-    'vpp_vxlan_tunnel':             { 'shell_cmd': 'vppctl sh vxlan tunnel > <dumper_out_file>' },
-    'vpp_qos_classifier_acls':      { 'shell_cmd': 'vppctl show classifier-acls > <dumper_out_file>' },
-    'vpp_qos_interface_config':     { 'shell_cmd': 'vppctl show dpdk interface hqos > <dumper_out_file>' },
-    'vpp_qos_interface_stats':      { 'shell_cmd': 'vppctl show dpdk hqos queue > <dumper_out_file>' },
-    'vpp_qos_egress_map':           { 'shell_cmd': 'vppctl show qos egress map > <dumper_out_file>' },
-    'vpp_qos_egress_mark':          { 'shell_cmd': 'vppctl show qos mark > <dumper_out_file>' },
-    'vpp_qos_show_policer':         { 'shell_cmd': 'vppctl show policer > <dumper_out_file>' },
-    'vpp_show_errors':              { 'shell_cmd': 'vppctl show errors > <dumper_out_file>' },
-}
 
 class FwDump(FwObject):
     def __init__(self, temp_folder=None, quiet=False, full_dump=False,
@@ -329,14 +324,9 @@ class FwDump(FwObject):
                 # Substitute special variables
                 cmd = re.sub('<temp_folder>', self.temp_folder, cmd)
                 cmd = re.sub('<dumper_out_file>', output_file, cmd)
-                # add 'sudo' if needed
-                if not have_root_privileges and \
-                    (dumper.startswith('vpp_') or g_dumpers[dumper].get('requires_root')):
-                    # if dumper has 'mkdir' and we enforce superuser, 'chmod 777' for all these
-                    # directories to ensure successful writing into them.
-                    cmd = re.sub('(mkdir -p[ ]+)([^ ]+)', r'\g<1>\g<2> && chmod 777 \g<2>', cmd)
-                    # now prepend 'sudo' globally for the whole command
-                    cmd = "sudo sh -c '" + cmd + "'"
+
+                # Add 'sudo' to the commands as some of them require sudo access
+                cmd = "sudo sh -c '" + cmd + "'"
                 try:
                     subprocess.check_call(cmd, shell=True)
                 except Exception as e:
@@ -366,8 +356,7 @@ class FwDump(FwObject):
         if path:
             self.zip_file = os.path.join(path, self.zip_file)
 
-        if not have_root_privileges:
-            os.system(f'sudo chmod 777 -R {self.temp_folder}')
+        os.system(f'sudo chmod 777 -R {self.temp_folder}')
 
         cmd = 'tar -zcf %s -C %s .' % (self.zip_file, self.temp_folder)
         try:
@@ -464,6 +453,18 @@ class FwDump(FwObject):
                     ]
         self._dump(dumpers)
 
+
+def has_sudo_permissions():
+    try:
+        cmd_out = subprocess.Popen('sudo -n true', shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        cmd_out.communicate()[0]
+        if cmd_out.returncode == 0:
+            return True
+    except Exception as err:
+        print(f'sudo check failed: {err}')
+    return False
+
+
 def main(args):
     with FwDump(temp_folder=args.temp_folder, quiet=args.quiet, full_dump=args.full_dump,
                 include_all_logs=args.include_all_logs,
@@ -489,6 +490,13 @@ def main(args):
 
 
 if __name__ == '__main__':
+
+    if not has_sudo_permissions():
+        print('Error: Please run the command as sudo or root')
+        exit(-1)
+
+    fwglobals.initialize()
+    init_global_variables()
     import argparse
     global arg
 
@@ -517,5 +525,4 @@ if __name__ == '__main__':
                         help="folder where to keep not zipped dumped info")
     args = parser.parse_args()
     main(args)
-
-fwglobals.finalize()
+    fwglobals.finalize()
