@@ -45,6 +45,11 @@ import fwlte
 import fwpppoe
 import fwwifi
 
+def print_usage():
+    print('Optional supported parameters:')
+    print('--quiet     : Stops prints to the screen')
+    print('--clean_cfg : Resets router configuration database')
+
 def parse_argv(argv):
     options = [
         'quiet',        # If True no prints onto screen will be done
@@ -53,12 +58,18 @@ def parse_argv(argv):
     arg_quiet     = False
     arg_clean_cfg = False
 
-    opts,_ = getopt.getopt(argv, '', options)
-    for opt, _ in opts:
-        if opt == '--quiet':
-            arg_quiet = True
-        elif opt == '--clean_cfg':
-            arg_clean_cfg = True
+    try:
+        opts,_ = getopt.getopt(argv, '', options)
+        for opt, _ in opts:
+            if opt == '--quiet':
+                arg_quiet = True
+            elif opt == '--clean_cfg':
+                arg_clean_cfg = True
+    except getopt.GetoptError as err:
+        print ("Unsupported command line option detected.")
+        print_usage()
+        sys.exit(-1)
+
     return (arg_quiet, arg_clean_cfg)
 
 def main():
