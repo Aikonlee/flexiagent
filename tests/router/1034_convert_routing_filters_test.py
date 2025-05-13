@@ -37,6 +37,7 @@ route_map_name = 'test_route_map'
 route_map_description = 'test_route_map_description'
 
 def test():
+    fwglobals.initialize()
     with FwFrr(fwglobals.g.FRR_DB_FILE) as frr:
         tests  = sorted(glob.glob(cli_path + '/' + '*.json'))
         for (idx, test_case) in enumerate(tests):
@@ -51,6 +52,7 @@ def test():
 
                 add_ret_val, _ = frr.translate_routing_filter_to_frr_commands(route_map_name, route_map_description, input_rules)
                 assert add_ret_val == expected_commands, f'{add_ret_val} is not as expected {expected_commands}'
+    fwglobals.finalize()
 
 if __name__ == '__main__':
     test()
