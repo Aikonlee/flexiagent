@@ -34,6 +34,7 @@ test_root = code_root + '/tests/'
 sys.path.append(test_root)
 import fwtests
 import fwutils
+import fwglobals
 
 
 def check_01_nat_pool(test_file):
@@ -229,6 +230,7 @@ def test():
     """
     Test function that gets called by pytest framework
     """
+    fwglobals.initialize()
     tests_path = __file__.replace('.py', '')
     test_cases = sorted(glob.glob('%s/*.json' % tests_path))
     with fwtests.TestFwagent() as agent:
@@ -256,6 +258,7 @@ def test():
             cli_stop_router_file = os.path.join(cli_path, 'stop_router.cli')
             (return_ok,_) = agent.cli('-f %s' % cli_stop_router_file)
             assert return_ok, "%s stop_router failed"
+    fwglobals.finalize()
 
 
 if __name__ == '__main__':

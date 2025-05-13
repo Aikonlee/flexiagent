@@ -165,16 +165,16 @@ def add_multilink_policy(params):
             traffic_class      = app.get('serviceClass')
             traffic_importance = app.get('importance')
 
-            if traffic_category: # category based
+            if traffic_id:# application based
+                destination['trafficId'] = traffic_id
+                traffic_category, traffic_class, traffic_importance = fwglobals.g.traffic_identifications.get_app_attributes(traffic_id)
+                app_id = traffic_id
+            else:  # tag based
                 destination['trafficTags'] = {
                     'category': traffic_category,
                     'service_class': traffic_class,
                     'importance': traffic_importance
                 }
-            else: # application based
-                destination['trafficId'] = traffic_id
-                traffic_category, traffic_class, traffic_importance = fwglobals.g.traffic_identifications.get_app_attributes(traffic_id)
-                app_id = traffic_id
 
         acl_user_attr = fw_acl_command_helpers.build_acl_user_attributes(None, traffic_class, traffic_importance)
         cmd_list.extend(fw_acl_command_helpers.generate_add_acl_rule_commands(
