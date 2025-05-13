@@ -318,8 +318,6 @@ class FwWanMonitor(FwObject):
         FwObject.__init__(self)
 
         self.disabled     = not fwglobals.g.cfg.debug['agent']['features']['wan_monitor']['enabled']
-        if self.disabled:
-            return
 
         # Make few shortcuts to get more readable code
         #

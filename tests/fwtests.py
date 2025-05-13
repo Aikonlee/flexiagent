@@ -97,7 +97,7 @@ class TestFwagent:
 
         # Poll daemon status until it becomes 'running'
         #
-        timeout = 120
+        _timeout = timeout = 120
         cmd = '%s show --status daemon' % (self.agent_py)
         out = subprocess.check_output(cmd, shell=True).decode()
         while out.strip() != 'running' and timeout > 0:
@@ -105,7 +105,7 @@ class TestFwagent:
             timeout -= 1
             out = subprocess.check_output(cmd, shell=True).decode()
         if timeout == 0:
-            raise Exception(f"timeout ({timeout} seconds) on waiting for daemon to start")
+            raise Exception(f"timeout ({_timeout} seconds) on waiting for daemon to start")
 
     def cli(self, args, daemon=False, debug_conf_file=None, standalone=True,
             expected_vpp_cfg=None, expected_router_cfg=None,
