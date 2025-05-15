@@ -28,7 +28,7 @@ import fwutils
 
 from fwobject import FwObject
 
-RESOLUTION_INTERVAL = 10
+RESOLUTION_INTERVAL = 60 * 5 # 5 minutes
 RESOLUTION_COUNT    = 5
 
 class FwFqdnResolver(FwObject):
