@@ -36,6 +36,7 @@ WINDOW_SIZE = 30
 APPROX_FACTOR = 16
 HYSTERESIS_LOSS = 1
 HYSTERESIS_DELAY = 30
+PING_HOST_NUM = 200
 
 def start_fping_process(cmd):
     """Execute a simple external command and get its output.
@@ -114,30 +115,32 @@ def tunnel_stats_get_ping_time(tunnels):
     if not tunnels:
         return ret
 
-    cmd = "fping %s -C 1 -q -t %s" % (" ".join(tunnels.keys()), fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT)
+    tunnels_keys = list(tunnels.keys())
 
-    # use single process with process_id = 0 for all non-peering tunnels
-    # and combine fping into one call with multiple destinations
-    process_id = 0
-    rows = []
+    for i in range(0, len(tunnels_keys), PING_HOST_NUM):
+        cmd = "fping %s -C 1 -q -t %s" % (" ".join(tunnels_keys[i:i+PING_HOST_NUM]), fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT)
 
-    if process_id in fping_processes:
-        if fping_processes[process_id].poll() is not None:
-            (output, errors) = fping_processes[process_id].communicate()
-            rows = errors.strip().splitlines()
+        # use tunnel_id from first element of hosts butch as process_id
+        process_id = tunnels[tunnels_keys[i]]
+        rows = []
+
+        if process_id in fping_processes:
+            if fping_processes[process_id].poll() is not None:
+                (output, errors) = fping_processes[process_id].communicate()
+                rows = errors.strip().splitlines()
+                fping_processes[process_id] = start_fping_process(cmd)
+        else:
             fping_processes[process_id] = start_fping_process(cmd)
-    else:
-        fping_processes[process_id] = start_fping_process(cmd)
 
-    for row in rows:
-        host_rtt = [x.strip() for x in row.strip().split(':')]
-        try:
-            float_rtt = float(host_rtt[1]) if host_rtt[1] != '-' else 0.0
-        except ValueError:
-            float_rtt = 0.0
-        tunnel_id = tunnels.get(host_rtt[0])
-        if tunnel_id:
-            ret[tunnel_id] = float_rtt
+        for row in rows:
+            host_rtt = [x.strip() for x in row.strip().split(':')]
+            try:
+                float_rtt = float(host_rtt[1]) if host_rtt[1] != '-' else 0.0
+            except ValueError:
+                float_rtt = 0.0
+            tunnel_id = tunnels.get(host_rtt[0])
+            if tunnel_id:
+                ret[tunnel_id] = float_rtt
 
     return ret
 
