@@ -37,7 +37,6 @@ import fwtests
 import fwutils
 
 debug_conf_file = os.path.abspath(test_dir + '/debug_conf.yaml')
-fwglobals.initialize(debug_conf_file=debug_conf_file)
 
 cli_start_router_file = os.path.join(test_dir, 'start-router.cli')
 
@@ -57,13 +56,10 @@ def netplan_recovery(agent):
             'ethernets': {}
         }
     }
-    for _, dev in fwutils.get_kernel_interfaces().items():
+    for dev in fwutils.get_kernel_interfaces().values():
         if dev in fwglobals.g.cfg.debug['network']['debugger_interface']['ethernets']:
             continue    # skip debugging interfaces found in debug_conf.yaml
-        for dev in fwutils.get_kernel_interfaces().values():
-            if dev in fwglobals.g.cfg.debug['network']['debugger_interface']['ethernets']:
-                continue    # skip debugging interfaces found in debug_conf.yaml
-            spoiled_yaml_dict['network']['ethernets'].update({ dev: {"dhcp4": False} })
+        spoiled_yaml_dict['network']['ethernets'].update({ dev: {"dhcp4": False} })
 
     # Start test - spoil yamls and ensure the agent is recovered
     try:
@@ -137,6 +133,8 @@ def router_cfg_change_recovery(agent):
 
 
 def test():
+    fwglobals.initialize(debug_conf_file=debug_conf_file)  # DO THIS INSIDE test() AND NOT IN GLOBAL SCOPE, so pytest will run it!
+
     with fwtests.TestFwagent() as agent:
         agent.run_as_daemon(standalone=False, debug_conf_file=debug_conf_file)
         found = agent.wait_log_line("connected to flexiManage")
@@ -150,7 +148,7 @@ def test():
         print("    router_cfg_change_recovery")
         router_cfg_change_recovery(agent)
 
+    fwglobals.finalize()
+
 if __name__ == '__main__':
     test()
-
-fwglobals.finalize()

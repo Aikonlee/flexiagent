@@ -77,11 +77,13 @@ class TestFwagent:
         if traceback:
             last_frame     = tb.extract_tb(traceback)[-1]
             failed_command = last_frame[3]
-            if failed_command and not re.match('assert ', failed_command):
-                print("!!!! TestFwagent got exception !!!")
-                lines = tb.format_tb(traceback)   # 'print_tb' output is not captured by pytest for some reason
-                for l in lines:
-                    print(l)
+            if failed_command and \
+                not re.match('raise Skipped', failed_command) and  \
+                not re.match('assert ', failed_command):
+                    print("!!!! TestFwagent got exception !!!")
+                    lines = tb.format_tb(traceback)   # 'print_tb' output is not captured by pytest for some reason
+                    for l in lines:
+                        print(l)
 
     def set_log_start_marker(self):
         self.start_time = datetime.datetime.now()

@@ -408,6 +408,9 @@ class FwRoutes(FwObject):
 
         # Avoid reconnect on module initialization, it should be done afte
         #
+        if default_route == None or default_iface == None:
+            self.log.debug(f"_check_reconnect_on_default_route_change: either default_route or default_iface not found")
+            return
         if self.default_route == None or self.default_iface == None:
             self.default_route = default_route
             self.default_iface = default_iface

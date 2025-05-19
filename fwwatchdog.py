@@ -40,7 +40,7 @@ class FwRlock():
         self.lock    = threading.RLock()
         self.owner   = None
         self.counter = 0
-        self.name    = name  # for debugging purposes
+        self.name    = f"{name}-{id(self)}" # for debugging purposes
 
     def locked(self):
         return bool(self.owner)
