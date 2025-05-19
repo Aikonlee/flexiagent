@@ -1742,7 +1742,7 @@ def get_interface_linux_carrier_value(if_name):
         return None
     return status_linux.strip()
 
-def vpp_get_interface_status(sw_if_index=None, dev_id=None):
+def vpp_get_interface_status(sw_if_index=None, dev_id=None, print_exception_on_error=True):
     """Get VPP interface state.
 
      :param sw_if_index:      VPP sw_if_index.
@@ -1774,7 +1774,8 @@ def vpp_get_interface_status(sw_if_index=None, dev_id=None):
             raise Exception(f"sw_if_index={sw_if_index} retrieved no interface")
 
     except Exception as e:
-        fwglobals.log.debug("vpp_get_interface_state: %s" % str(e))
+        if print_exception_on_error:
+            fwglobals.log.debug("vpp_get_interface_state: %s" % str(e))
         return {}
 
 
