@@ -633,6 +633,17 @@ def add_remove_netplan_interface(is_add, dev_id, ip, gw, metric, dhcp, type, dns
 
             ifname = set_name
 
+        # In some cases, the interface remains in a down state even after calling netplan apply.
+        # This has been observed multiple times in cloud-based virtual setups, often due to a conflict: "Device or resource busy".
+        # Running netplan apply again resolves the issue.
+        # Therefore, check if the interface is up; if not, retry netplan apply.
+        if is_add:
+            is_ifc_down = fwutils.vpp_get_interface_status(dev_id=dev_id, print_exception_on_error=False).get('admin') == 'down'
+            if is_ifc_down:
+                fwglobals.log.warning(f"add_remove_netplan_interface(): {ifname} status is down")
+                time.sleep(5)  # give Linux a moment to release the lock
+                fwutils.netplan_apply('add_remove_netplan_interface')
+
         # Ensure that IP was assigned by system before further configurations.
         # Note, we give 10 seconds to cover DHCP case.
         # That covers static address case as well, that might require a second
