@@ -41,7 +41,7 @@ class FwagentCli(FwObject):
         If no agent runs on background, the FwagentCli will create new instance
     of Fwagent and will use it. This instance is  destroyed on FwagentCli exit.
     """
-    def __init__(self):
+    def __init__(self, fallback_to_local_agent=False):
         """Constructor.
         """
         FwObject.__init__(self)
@@ -49,17 +49,18 @@ class FwagentCli(FwObject):
         self.daemon       = None
         self.agent        = None
         self.prompt       = 'fwagent> '
+        self.fallback_to_local_agent = fallback_to_local_agent
 
+    def __enter__(self):
         try:
             self.daemon = Pyro4.Proxy(fwglobals.g.FWAGENT_DAEMON_URI)
             self.daemon.ping()   # Check if daemon runs. If it does not, create local instance of Fwagent
         except Pyro4.errors.CommunicationError:
-            self.log.warning("no daemon Fwagent was found, use local instance")
+            self.log.warning(f"agent daemon was not found")
             self.daemon = None
-
-    def __enter__(self):
-        if not self.daemon:
-	        self.agent = fwglobals.g.create_agent()
+            if self.fallback_to_local_agent:
+                self.log.warning(f"use local instance of agent")
+                self.agent = fwglobals.g.create_agent()
         return self
 
     def __exit__(self, exc_type, exc_value, traceback):

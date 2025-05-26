@@ -38,7 +38,7 @@ def test(fixture_globals=None):
     # the code below requires initialized agent to access router_api, router_cfg, etc.
     # hence as workaround (: we use the FwagentCli that takes care on create/destroy agent.
     #
-    with fwagent_cli.FwagentCli() as cli:
+    with fwagent_cli.FwagentCli(fallback_to_local_agent=True) as cli:
         client = FwPppoeClient()
         client.clean()
 
