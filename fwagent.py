@@ -531,7 +531,8 @@ class FwAgent(FwObject):
             else:
                 out_msgs = fwglobals.g.message_handler.handle_incoming_message(msg)
             # Clean replies from previous cycle
-            fwglobals.g.memdb.delete('agent/pending_replies')
+            if out_msgs:
+                fwglobals.g.memdb.delete('agent/pending_replies')
             for msg in out_msgs:
                 if msg['seq'] == self.start_stop_router_seq:
                     self.ws.pop_logger()
