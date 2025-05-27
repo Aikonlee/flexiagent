@@ -32,11 +32,13 @@ sys.path.append(test_root)
 import fwtests
 import fwagent_cli
 
-def test(fixture_globals):
+def test(fixture_globals=None):
+    fwglobals.initialize()
+
     # the code below requires initialized agent to access router_api, router_cfg, etc.
     # hence as workaround (: we use the FwagentCli that takes care on create/destroy agent.
     #
-    with fwagent_cli.FwagentCli() as cli:
+    with fwagent_cli.FwagentCli(fallback_to_local_agent=True) as cli:
         client = FwPppoeClient()
         client.clean()
 
@@ -62,6 +64,9 @@ def test(fixture_globals):
         fwglobals.log.debug("PPPoE: %s" % str(client.get_interface(if_name=if_name, dev_id=dev_id)))
 
         client.remove_interface(if_name=if_name, dev_id=dev_id)
+
+    fwglobals.finalize()
+
 
 if __name__ == '__main__':
     test()

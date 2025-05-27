@@ -8,7 +8,7 @@
       {
         "dev_id":"__INTERFACE_2__dev_id",
         "addr":"__INTERFACE_2__addr",
-        "gateway": "192.168.56.1",
+        "gateway": "__INTERFACE_2__tamper__addr_no_mask",
         "type":"wan",
         "routing":"ospf"
       }
@@ -26,7 +26,7 @@
     },
     {
       "addr": "9.9.9.9",
-      "via": "192.168.56.1",
+      "via": "__INTERFACE_2__tamper__addr_no_mask",
       "dev_id":"__INTERFACE_2__dev_id"
     }
   ]
@@ -42,7 +42,7 @@
     },
     {
       "addr": "9.9.9.9",
-	  "via": "192.168.56.1",
+	    "via": "__INTERFACE_2__tamper__addr_no_mask",
       "dev_id":"__INTERFACE_2__dev_id"
     }
   ]

@@ -865,7 +865,7 @@ def reset(soft=False, quiet=False, pppoe=False):
     if daemon_is_alive():
         start(start_router=False, start_applications=False)
     else:
-        fwglobals.log.warning("can't connect agent - daemon does not run")
+        fwglobals.log.warning("can't connect agent - either daemon does not run or agent was not initialized yet")
 
 
 def stop(reset_device_config, stop_router, stop_applications):
@@ -983,6 +983,11 @@ def show(agent, configuration, database, status, networks, watchdog):
                 fwglobals.log.info("running")
             except Pyro4.errors.CommunicationError:
                 fwglobals.log.info("not running")
+            except FileNotFoundError:
+                fwglobals.log.info("running, but agent does not exist yet(?)")
+            except RuntimeError:
+                fwglobals.log.info("running, but agent was not started yet(?)")
+
         elif status == 'router':
             fwglobals.log.info('Router state: %s (%s)' % (fwutils.get_router_status()[0], fwutils.get_router_status()[1]))
 
@@ -1019,6 +1024,8 @@ class FwagentDaemon(FwObject):
         self.agent                  = None
         self.thread_rpc_loop        = None
         self.event_exit             = None
+
+        self.agent_started          = False
 
         signal.signal(signal.SIGTERM, self._signal_handler)
         signal.signal(signal.SIGINT,  self._signal_handler)
@@ -1065,7 +1072,14 @@ class FwagentDaemon(FwObject):
             return False
 
     def ping(self):
-        self.log.debug("ping: alive")
+        if not self.agent:
+            self.log.debug("ping: there is no agent")
+            raise FileNotFoundError()  # We can't use custom exception with proper name, as Pyro4 will not propagate it due to security reasons
+        elif not self.agent_started:
+            self.log.debug("ping: agent is not started yet")
+            raise RuntimeError()   # We can't use custom exception with proper name, as Pyro4 will not propagate it due to security reasons
+        else:
+            self.log.debug("ping: alive")
 
     def rpc_handler(self, func, **kwargs):
         '''This wrapper is needed to provide central point for all kinds of validity check
@@ -1110,6 +1124,8 @@ class FwagentDaemon(FwObject):
             self.agent.connect_to_management()
 
         self.log.debug(f"{log_prefix}: started")
+        self.agent_started = True
+
 
 
     def stop_agent(self, stop_router=False, stop_applications=False, destroy_agent=False):
@@ -1117,6 +1133,8 @@ class FwagentDaemon(FwObject):
         if not self.agent:
             self.log.debug(f"{log_prefix}: no agent to stop")
             return
+
+        self.agent_started = False
 
         self.log.debug(f"{log_prefix}: stopping")
 
@@ -1342,12 +1360,12 @@ def daemon_is_alive():
         daemon._pyroTimeout = 5  # seconds - avoid stuck
         daemon.ping()   # Check if daemon runs
         return True
-    except Pyro4.errors.CommunicationError:
+    except (Pyro4.errors.CommunicationError, FileNotFoundError, RuntimeError):
         return False
     except Exception as e:
         raise e
 
-def cli(clean_request_db=True, api=None, script_fname=None, template_fname=None, ignore_errors=False):
+def cli(clean_request_db=True, api=None, script_fname=None, template_fname=None, ignore_errors=False, fallback_to_local_agent=False):
     """Handles 'fwagent cli' command.
     This command is not used in production. It assists unit testing.
     The 'fwagent cli' reads function names and their arguments from prompt and
@@ -1369,6 +1387,11 @@ def cli(clean_request_db=True, api=None, script_fname=None, template_fname=None,
     :param script_fname:        Shortcut for --api==inject_requests(<script_fname>)
                                 command. Is kept for backward compatibility.
     :param template_fname:      Path to template file that includes variables to replace in the cli request.
+    :param fallback_to_local_agent: if agent daemon does not run, create local instance of agent.
+                                The local instance is terminated on CLI return.
+                                !!! THIS FEATURE IS FOR DEVELOPERS ONLY !!!
+                                It makes it easy to debug agent when invoking from regression tests,
+                                and it enables to use local sources and not /usr/share/flexiwan.
     :returns: None.
     """
     fwglobals.log.info("started in cli mode (clean_request_db=%s, api=%s, ignore_errors=%s)" % \
@@ -1394,7 +1417,7 @@ def cli(clean_request_db=True, api=None, script_fname=None, template_fname=None,
                 "cli: generate 'api' out of 'script_fname': " + str(api))
 
     import fwagent_cli
-    with fwagent_cli.FwagentCli() as cli:
+    with fwagent_cli.FwagentCli(fallback_to_local_agent=fallback_to_local_agent) as cli:
         if api:
             ret = cli.execute(api)
 
@@ -1579,7 +1602,8 @@ if __name__ == '__main__':
             clean_request_db=args.clean,
             api=args.api,
             template_fname=args.template_fname,
-            ignore_errors=args.ignore_errors),
+            ignore_errors=args.ignore_errors,
+            fallback_to_local_agent=args.fallback_to_local_agent),
     }
     for cli_command_name in fwglobals.cli_commands.keys():
         command_functions.update({cli_command_name: lambda args: handle_cli_command(args)})
@@ -1659,6 +1683,9 @@ if __name__ == '__main__':
                         # If arguments include spaces escape them with slash, e.g. "--api inject_requests filename=my\ request.json"
                         # or surround argument with single quotes, e.g. "--api inject_requests 'filename=my request.json'"
                         # Note we don't use circle brackets, e.g. "--api inject_requests(request.json)" to avoid bash confuse
+    parser_cli.add_argument('-l', '--local', dest='fallback_to_local_agent', action='store_true', default=False,
+                        # "create local temporary instance of agent if daemon was not found" - FOR DEVELOPERS ONLY!
+                        help=argparse.SUPPRESS)   # hide this parameter from "--help"!
     parser_dump = subparsers.add_parser('dump', help='Dump various system info into x.tar.gz file')
     parser_dump.add_argument('-f', '--file', dest='filename', default=None,
                         help="The name of the result archive file. \n" +

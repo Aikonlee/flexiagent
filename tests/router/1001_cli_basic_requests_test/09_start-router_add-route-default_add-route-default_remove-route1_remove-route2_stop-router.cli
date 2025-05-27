@@ -24,7 +24,7 @@
   "message": "add-route",
   "params": {
     "addr": "111.111.111.111",
-	"via": "192.168.56.154",
+	  "via": "__INTERFACE_2__tamper__addr_no_mask",
     "dev_id":"__INTERFACE_2__dev_id"
   }
 }
@@ -34,7 +34,7 @@
   "message": "remove-route",
   "params": {
     "addr": "111.111.111.111",
-	"via": "192.168.56.154",
+	  "via": "__INTERFACE_2__tamper__addr_no_mask",
     "dev_id":"__INTERFACE_2__dev_id"
   }
 }

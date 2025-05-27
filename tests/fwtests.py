@@ -77,11 +77,13 @@ class TestFwagent:
         if traceback:
             last_frame     = tb.extract_tb(traceback)[-1]
             failed_command = last_frame[3]
-            if failed_command and not re.match('assert ', failed_command):
-                print("!!!! TestFwagent got exception !!!")
-                lines = tb.format_tb(traceback)   # 'print_tb' output is not captured by pytest for some reason
-                for l in lines:
-                    print(l)
+            if failed_command and \
+                not re.match('raise Skipped', failed_command) and  \
+                not re.match('assert ', failed_command):
+                    print("!!!! TestFwagent got exception !!!")
+                    lines = tb.format_tb(traceback)   # 'print_tb' output is not captured by pytest for some reason
+                    for l in lines:
+                        print(l)
 
     def set_log_start_marker(self):
         self.start_time = datetime.datetime.now()
@@ -193,7 +195,7 @@ class TestFwagent:
         # If there is no fwagent in background, the local instance of it will be
         # created, API command will be run on it, and instance will be destroyed.
         #
-        cmd = 'sudo %s cli %s -t %s' % (self.agent_py, args, template_path)
+        cmd = 'sudo %s cli --local %s -t %s' % (self.agent_py, args, template_path)
         out = subprocess.check_output(cmd, shell=True).decode().strip()
 
         # Deserialize object printed by CLI onto STDOUT
@@ -238,7 +240,7 @@ class TestFwagent:
         '''
         requests_str = json.dumps(requests).replace("\"", "\\\"")
 
-        cmd = f'{self.agent_py} cli --api inject_requests "json_requests={requests_str}"'
+        cmd = f'{self.agent_py} cli --local --api inject_requests "json_requests={requests_str}"'
         out = subprocess.check_output(cmd, shell=True).decode().strip()
 
         # deserialize reply: ".... return-value-start <reply> return-value-end" -> reply
