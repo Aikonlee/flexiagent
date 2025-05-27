@@ -95,38 +95,6 @@ def get_nat_wan_setup_config(dev_id):
 
     cmd = {}
     cmd['cmd'] = {}
-    cmd['cmd']['func']   = "call_vpp_api"
-    cmd['cmd']['object'] = "fwglobals.g.router_api.vpp_api"
-    cmd['cmd']['descr'] = "enable NAT for interface address %s" % dev_id
-    cmd['cmd']['params'] = {
-                    'api': "nat44_add_del_interface_addr",
-                    'args': {
-                        'is_add': 1,
-                        'is_session_recovery': 1, #session recovery is enabled (adds resiliency on address flap)
-                        'substs': [
-                            {'add_param': 'sw_if_index',
-                             'val_by_func': 'dev_id_to_vpp_sw_if_index', 'arg': dev_id}
-                        ],
-                    }
-    }
-    cmd['revert'] = {}
-    cmd['revert']['func']   = "call_vpp_api"
-    cmd['revert']['object'] = "fwglobals.g.router_api.vpp_api"
-    cmd['revert']['descr'] = "disable NAT for interface %s" % dev_id
-    cmd['revert']['params'] = {
-                    'api': "nat44_add_del_interface_addr",
-                    'args': {
-                        'is_add': 0,
-                        'substs': [
-                            {'add_param': 'sw_if_index',
-                             'val_by_func': 'dev_id_to_vpp_sw_if_index', 'arg': dev_id}
-                        ],
-                    }
-    }
-    cmd_list.append(cmd)
-
-    cmd = {}
-    cmd['cmd'] = {}
     cmd['cmd']['func']   = "vpp_wan_tap_inject_configure"
     cmd['cmd']['module'] = "fwutils"
     cmd['cmd']['descr'] = "enable forward of tap-inject to ip4-output features %s" % dev_id
@@ -510,3 +478,45 @@ def get_add_nat_address_command(dev_id, nat_ip_list):
         }
         cmd_list.append(cmd)
     return cmd_list
+
+
+def get_wan_interface_addr_setup_config(dev_id):
+    """
+    Generates command to add WAN interface NAT address
+
+    :param dev_id: device identifier of the WAN interface
+    :type dev_id: String
+    :return: Command params carrying the generated config
+    :rtype: dict
+    """
+    cmd = {}
+    cmd['cmd'] = {}
+    cmd['cmd']['func']   = "call_vpp_api"
+    cmd['cmd']['object'] = "fwglobals.g.router_api.vpp_api"
+    cmd['cmd']['descr'] = "enable NAT for interface address %s" % dev_id
+    cmd['cmd']['params'] = {
+                    'api': "nat44_add_del_interface_addr",
+                    'args': {
+                        'is_add': 1,
+                        'is_session_recovery': 1, #session recovery is enabled (adds resiliency on address flap)
+                        'substs': [
+                            {'add_param': 'sw_if_index',
+                             'val_by_func': 'dev_id_to_vpp_sw_if_index', 'arg': dev_id}
+                        ],
+                    }
+    }
+    cmd['revert'] = {}
+    cmd['revert']['func']   = "call_vpp_api"
+    cmd['revert']['object'] = "fwglobals.g.router_api.vpp_api"
+    cmd['revert']['descr'] = "disable NAT for interface %s" % dev_id
+    cmd['revert']['params'] = {
+                    'api': "nat44_add_del_interface_addr",
+                    'args': {
+                        'is_add': 0,
+                        'substs': [
+                            {'add_param': 'sw_if_index',
+                             'val_by_func': 'dev_id_to_vpp_sw_if_index', 'arg': dev_id}
+                        ],
+                    }
+    }
+    return cmd
