@@ -576,6 +576,7 @@ def add_interface(params):
 
     # Setup NAT config on WAN interface
     if int_type == 'wan':
+        cmd_list.append(fw_nat_command_helpers.get_wan_interface_addr_setup_config(dev_id))
         wan_nat_enabled = params.get('wanNatEnabled', True)
         if wan_nat_enabled:
             cmd_list.extend(fw_nat_command_helpers.get_nat_wan_setup_config(dev_id))
