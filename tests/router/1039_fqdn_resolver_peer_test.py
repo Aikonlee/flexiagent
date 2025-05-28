@@ -36,10 +36,11 @@ cli_file_remove_tunnels           = os.path.join(cli_path, 'remove_tunnel.cli')
 def get_vpp_tunnels():
     return subprocess.check_output('vppctl show vxlan tunnel', shell=True).decode()
 
-def wait():
-    time.sleep(15)
+def wait(resolution_interval):
+    time.sleep(resolution_interval * 1.5)  # wait a bit more than the resolution interval to ensure the route is resolved
 
-def test():
+def test(fqdn_fast_resolution):
+    resolution_interval = fqdn_fast_resolution
     fake_domain = 'fakedomainfakedomain.com' # "fakedomain.com" exists in the public DNS servers (:
     fake_ip = '9.9.9.9'
     fake_ip_2 = '10.10.10.10'
@@ -52,33 +53,33 @@ def test():
             (ok, err_str) = agent.cli(f'-f {cli_file_initial_cfg}', daemon=True)
             assert ok, err_str
 
-            wait()
+            wait(resolution_interval)
 
             tunnels = get_vpp_tunnels()
             assert 'No vxlan tunnels' in tunnels, 'there should not be tunnels with unresolved destination'
 
             # Add fake ip to the fake domain and ensure that route is installed for this fake ip within 5 seconds
             os.system(f'echo "{fake_ip} {fake_domain}" >> /etc/hosts')
-            wait()
+            wait(resolution_interval)
             tunnels = get_vpp_tunnels()
             assert fake_ip in tunnels, f'there should be tunnels with resolved ({fake_ip}) destination'
 
             # Change the fake ip in the hosts file and ensure that route is removed for this fake ip within 5 seconds
             os.system("sed -i '$d' /etc/hosts")
             os.system(f'echo "{fake_ip_2} {fake_domain}" >> /etc/hosts')
-            wait()
+            wait(resolution_interval)
             tunnels = get_vpp_tunnels()
             assert fake_ip_2 in tunnels, f'there should be tunnels with updated resolved ({fake_ip_2}) destination'
 
             # remove the ip, and ensure there is no tunnel
             os.system("sed -i '$d' /etc/hosts")
-            wait()
+            wait(resolution_interval)
             tunnels = get_vpp_tunnels()
             assert 'No vxlan tunnels' in tunnels, 'tunnel should be removed'
 
             # add the tunnel back, and check remove-tunnel request
             os.system(f'echo "{fake_ip} {fake_domain}" >> /etc/hosts')
-            wait()
+            wait(resolution_interval)
             (ok, err_str) = agent.cli(f'-f {cli_file_remove_tunnels}')
             assert ok, err_str
         finally:

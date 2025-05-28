@@ -76,3 +76,53 @@ def run_wifi(currpath):
         if not exists:
             pytest.skip('WiFi card does not exist on the current machine')
     yield
+
+@pytest.fixture
+def fqdn_fast_resolution():
+    """Fixture to temporarily modify FQDN resolution interval in the source file for testing"""
+    import shutil
+    import atexit
+
+    fqdn_file_path = os.path.join(CODE_ROOT, 'fw_fqdn_resolver.py')
+    backup_file_path = fqdn_file_path + '.backup_pytest'
+
+    # Check if there's already a backup (from a previous crashed test)
+    if os.path.exists(backup_file_path):
+        # Restore from the existing backup
+        shutil.move(backup_file_path, fqdn_file_path)
+
+    # Create backup of original file
+    shutil.copy2(fqdn_file_path, backup_file_path)
+
+    # Register cleanup function to run even if Python exits unexpectedly
+    def cleanup():
+        if os.path.exists(backup_file_path):
+            shutil.move(backup_file_path, fqdn_file_path)
+
+    atexit.register(cleanup)
+
+    # Read the original file
+    with open(fqdn_file_path, 'r') as f:
+        content = f.read()
+
+    # Replace the resolution interval line to make it faster for testing
+    import re
+    modified_content = re.sub(
+        r'^RESOLUTION_INTERVAL\s*=.*$',
+        'RESOLUTION_INTERVAL = 5 # Modified for testing - faster resolution',
+        content,
+        flags=re.MULTILINE
+    )
+
+    # Write the modified file
+    with open(fqdn_file_path, 'w') as f:
+        f.write(modified_content)
+
+    try:
+        yield 5  # Return the interval value set for testing
+    finally:
+        # Restore original file
+        if os.path.exists(backup_file_path):
+            shutil.move(backup_file_path, fqdn_file_path)
+        # Unregister the atexit handler since we've already cleaned up
+        atexit.unregister(cleanup)
