@@ -530,9 +530,9 @@ class FwAgent(FwObject):
                     fwutils.reset_device_config_signature()  # prevent flexiManage to retry 'sync-device'
             else:
                 out_msgs = fwglobals.g.message_handler.handle_incoming_message(msg)
-            # Clean replies from previous cycle
-            if out_msgs:
-                fwglobals.g.memdb.delete('agent/pending_replies')
+            # pop the oldest item in the database, if max size exceeded
+            if out_msgs and len(fwglobals.g.memdb.fetch('agent/pending_replies')) >= fwglobals.g.MAX_PENDING_REPLIES:
+                fwglobals.g.memdb.list_pop('agent/pending_replies')
             for msg in out_msgs:
                 if msg['seq'] == self.start_stop_router_seq:
                     self.ws.pop_logger()

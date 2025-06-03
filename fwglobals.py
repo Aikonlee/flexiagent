@@ -458,6 +458,7 @@ class Fwglobals(FwObject):
         self.DEADLOCK_PROBE_INTERVAL       = 5   # seconds, between snapshot-ing thread frames
         self.DEADLOCK_THRESHOLD_PROBES     = 60  # number of probes before deadlock recovery is triggered
         self.MESSAGE_HANDLER_QUEUE_TIMEOUT = 300 # 5 min for waiting for system to execute received request
+        self.MAX_PENDING_REPLIES           = 5   # 5 job replies to save and re-send on socket reconnect
         self.agent_initialized             = False
 
         # Config limit for QoS scheduler memory usage (limits to 'x' % of configured VPP memory)

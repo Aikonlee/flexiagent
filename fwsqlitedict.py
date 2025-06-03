@@ -136,7 +136,7 @@ class FwSqliteDict(FwObject, SqliteDict):
         l = self.fetch(path)
         if not l:
             return None
-        elem = l.pop()
+        elem = l.pop(0)
         self.put(path, l)
         return elem
 
