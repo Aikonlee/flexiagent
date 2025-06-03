@@ -51,6 +51,10 @@
         "core_analyze": {
             "cmd": "fwcore_analyze",
             "file": "tools/common/fw_vpp_coredump_analyze.py"
+        },
+        "interface_wizard": {
+            "cmd": "fwinterface_wizard",
+            "file": "edgeui/backend/interface_wizard.py"
         }
     },
     "exec_file_suffix": "fwrun",
