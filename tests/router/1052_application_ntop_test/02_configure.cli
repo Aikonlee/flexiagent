@@ -9,6 +9,7 @@
         "interfaces": [
           {
             "ifName": "__INTERFACE_1__name",
+            "ifType": "__INTERFACE_1__type",
             "devId": "__INTERFACE_1__dev_id"
           }
         ],
