@@ -531,7 +531,7 @@ class FwAgent(FwObject):
             else:
                 out_msgs = fwglobals.g.message_handler.handle_incoming_message(msg)
             # pop the oldest item in the database, if max size exceeded
-            if out_msgs and len(fwglobals.g.memdb.fetch('agent/pending_replies')) >= fwglobals.g.MAX_PENDING_REPLIES:
+            if out_msgs and len(fwglobals.g.memdb.fetch('agent/pending_replies', {})) >= fwglobals.g.MAX_PENDING_REPLIES:
                 fwglobals.g.memdb.list_pop('agent/pending_replies')
             for msg in out_msgs:
                 if msg['seq'] == self.start_stop_router_seq:
