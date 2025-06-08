@@ -84,7 +84,7 @@ class FWAPPLICATIONS_API(FwCfgRequestHandler):
         # caused the `with` statement execution to fail. If the `with`
         # statement finishes without an exception being raised, these
         # arguments will be `None`.
-        self.finalize()
+        return
 
     def initialize(self):
         self.start_applications_thread()

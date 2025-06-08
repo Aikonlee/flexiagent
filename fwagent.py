@@ -863,7 +863,9 @@ def reset(soft=False, quiet=False, pppoe=False):
 
     # Start daemon main loop if daemon is alive
     if daemon_is_alive():
-        start(start_router=False, start_applications=False)
+        # call with start_applications=True to start applications threads.
+        # no application will be started as we reset the applications DB earlier in this function.
+        start(start_router=False, start_applications=True)
     else:
         fwglobals.log.warning("can't connect agent - either daemon does not run or agent was not initialized yet")
 
