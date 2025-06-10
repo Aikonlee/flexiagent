@@ -841,7 +841,7 @@ def reset(soft=False, quiet=False, pppoe=False):
         if fw_os_utils.vpp_does_run():
             print("stopping the router...")
 
-        # Stop daemon main loop
+        # Stop daemon main loop and suspend applications functionality
         stop(False, stop_router=True, stop_applications=True)
 
         with FWAPPLICATIONS_API() as applications_api:
@@ -863,7 +863,7 @@ def reset(soft=False, quiet=False, pppoe=False):
 
     # Start daemon main loop if daemon is alive
     if daemon_is_alive():
-        # call with start_applications=True to start applications threads.
+        # call with start_applications=True to resume applications functionality.
         # no application will be started as we reset the applications DB earlier in this function.
         start(start_router=False, start_applications=True)
     else:
@@ -892,7 +892,7 @@ def stop(reset_device_config, stop_router, stop_applications):
         if stop_router:
             fwutils.stop_vpp()
         # We can't stop applications if daemon does not run,
-        # as it call fwglobals.g.applications_api.stop_applications()
+        # as it call fwglobals.g.applications_api.suspend_applications()
         #
         # if stop_applications:
 
@@ -1120,7 +1120,7 @@ class FwagentDaemon(FwObject):
                 return
 
         if start_applications:
-            fwglobals.g.applications_api.start_applications()
+            fwglobals.g.applications_api.resume_applications()
 
         if not fwglobals.g.cfg.debug['daemon']['standalone']:
             self.agent.connect_to_management()
@@ -1154,7 +1154,7 @@ class FwagentDaemon(FwObject):
             self.log.debug("vpp alive, use 'fwagent stop' to stop it")
 
         if stop_applications:
-            fwglobals.g.applications_api.stop_applications()
+            fwglobals.g.applications_api.suspend_applications()
         else:
             self.log.debug("applications are alive, use 'fwagent stop' to stop it")
 

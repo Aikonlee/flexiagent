@@ -73,6 +73,8 @@ class FWAPPLICATIONS_API(FwCfgRequestHandler):
 
         self._build_app_instances()
 
+        self.applications_started = True
+
         if start_application_stats:
             self.start_applications_thread()
 
@@ -108,13 +110,13 @@ class FWAPPLICATIONS_API(FwCfgRequestHandler):
             self.application_thread.stop()
             self.application_thread = None
 
-    def stop_applications(self):
-        self.stop_applications_thread()
+    def suspend_applications(self):
+        self.applications_started = False
         self.call_hook('stop')
 
-    def start_applications(self):
+    def resume_applications(self):
         self.call_hook('start')
-        self.start_applications_thread()
+        self.applications_started = True
 
     def call(self, request, dont_revert_on_failure=False):
         req    = request['message']
@@ -242,6 +244,10 @@ class FWAPPLICATIONS_API(FwCfgRequestHandler):
 
     def applications_thread_func(self, ticks):
         if fwglobals.g.router_api.state_is_starting_stopping():
+            return
+
+        if not self.applications_started:
+            self.log.debug('applications_thread_func: applications not started, skipping')
             return
 
         if (self.stats_counter % self.stats_threshold) == 0 and not self.processing_request:
