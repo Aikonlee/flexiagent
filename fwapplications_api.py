@@ -73,7 +73,7 @@ class FWAPPLICATIONS_API(FwCfgRequestHandler):
 
         self._build_app_instances()
 
-        self.watchdog_blocked = False
+        self.applications_started = True
 
     def __enter__(self):
         return self
@@ -107,13 +107,13 @@ class FWAPPLICATIONS_API(FwCfgRequestHandler):
             self.thread_applications.stop()
             self.thread_applications = None
 
-    def terminate_applications(self):
-        self.watchdog_blocked = True # to stop the watchdog hook that can restart applications
+    def stop_applications(self):
+        self.applications_started = False # to stop the watchdog hook that can restart applications
         self.call_hook('stop')
 
-    def resume_applications(self):
+    def start_applications(self):
         self.call_hook('start')
-        self.watchdog_blocked = False
+        self.applications_started = True
 
     def call(self, request, dont_revert_on_failure=False):
         req    = request['message']
@@ -247,7 +247,7 @@ class FWAPPLICATIONS_API(FwCfgRequestHandler):
             return
 
         call_stats = ticks % self.thread_interval == 0
-        call_watchdog = ticks % self.thread_interval == 0 and not self.watchdog_blocked
+        call_watchdog = ticks % self.thread_interval == 0 and self.applications_started
 
         if not call_stats and not call_watchdog:
             return

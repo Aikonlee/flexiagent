@@ -1107,7 +1107,7 @@ class FwagentDaemon(FwObject):
                 return
 
         if start_applications:
-            fwglobals.g.applications_api.resume_applications()
+            fwglobals.g.applications_api.start_applications()
 
         if not fwglobals.g.cfg.debug['daemon']['standalone']:
             self.agent.connect_to_management()
@@ -1141,7 +1141,7 @@ class FwagentDaemon(FwObject):
             self.log.debug("vpp alive, use 'fwagent stop' to stop it")
 
         if stop_applications:
-            fwglobals.g.applications_api.terminate_applications()
+            fwglobals.g.applications_api.stop_applications()
         else:
             self.log.debug("applications are alive, use 'fwagent stop' to stop it")
 
