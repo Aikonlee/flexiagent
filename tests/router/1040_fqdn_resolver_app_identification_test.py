@@ -402,14 +402,15 @@ def check_multilink_rules(agent, resolution_interval):
     assert 'acl-index 1 count 1' in acls, 'acl-index 1 must be created with one rule (only static) - after removal'
 
 def test(fqdn_fast_resolution):
-    resolution_interval = fqdn_fast_resolution
+    resolution_interval = fqdn_fast_resolution[0]
+    agent_conf_filename = fqdn_fast_resolution[1]
     with fwtests.TestFwagent() as agent:
         try:
             # take a copy of the /etc/hosts file
             os.system('cp /etc/hosts /etc/hosts.orig')
 
             # inject start router and add-application with FQDN application (unresolved)
-            (ok, err_str) = agent.cli(f'-f {cli_file_initial_cfg}', daemon=True)
+            (ok, err_str) = agent.cli(f'-f {cli_file_initial_cfg}', daemon=True, agent_conf_filename=agent_conf_filename)
             assert ok, err_str
 
             wait(resolution_interval)

@@ -368,7 +368,7 @@ class Fwglobals(FwObject):
         self.RETRY_INTERVAL_LONG_MAX = 70
         self.DATA_PATH           = self.config.folders.data + '/'
         self.DATA_PATH_RAM       = '/dev/shm/'
-        self.FWAGENT_CONF_FILE   = self.DATA_PATH + self.config.filenames.agent_conf  # Optional, if not present, defaults are taken
+        self.FWAGENT_CONF_FILE   = self.DATA_PATH + self.config.filenames.agent_conf  # Can be overridden later!
         self.DEBUG_CONF_FILE     = self.DATA_PATH + 'debug_conf.yaml'
         self.DEVICE_TOKEN_FILE   = self.DATA_PATH + self.config.filenames.device_token
         self.VERSIONS_FILE       = self.DATA_PATH + '.versions.yaml'
@@ -583,6 +583,15 @@ class Fwglobals(FwObject):
         with open(debug_conf_file, 'r') as debug_conf_file:
             loaded = yaml.load(debug_conf_file, Loader=yaml.SafeLoader)
             fwutils.dict_deep_update(self.cfg.debug, loaded)
+
+    def load_agent_configuration_from_file(self, filename):
+        if not os.path.exists(filename):
+            raise Exception(f"load_agent_configuration_from_file: {filename} not found")
+
+        if self.FWAGENT_CONF_FILE != filename:
+            self.log.debug(f'load_agent_configuration_from_file({filename}): conf file changed from {self.FWAGENT_CONF_FILE} to {filename}')
+            self.FWAGENT_CONF_FILE = filename
+            self.load_configuration_from_file()
 
     def create_sqlite_dict(self, filename, table_name="", autocommit=True):
         '''This function is needed to track all opened SqliteDict files.

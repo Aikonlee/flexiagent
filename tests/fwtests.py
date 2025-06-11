@@ -90,11 +90,12 @@ class TestFwagent:
         time.sleep(1)   # Ensure that all further log times are greater than now()
                         # The now() uses microseconds, when log uses seconds only.
 
-    def run_as_daemon(self, debug_conf_file=None, standalone=True):
+    def run_as_daemon(self, debug_conf_file=None, standalone=True, agent_conf_filename=None):
         if not debug_conf_file and standalone:  # debug_conf_file should have 'standalone' property
             debug_conf_file = os.path.abspath(TEST_ROOT + '/debug_conf.yaml.standalone_no_features')
         debug_conf = f"--debug_conf={debug_conf_file}" if debug_conf_file else ''
-        cmd = f'{self.agent_py} daemon {debug_conf} &'
+        agent_conf = f'--agent_conf={agent_conf_filename}' if agent_conf_filename else ''
+        cmd = f'{self.agent_py} daemon {debug_conf} {agent_conf} &'
         os.system(cmd)
 
         # Poll daemon status until it becomes 'running'
@@ -111,7 +112,7 @@ class TestFwagent:
 
     def cli(self, args, daemon=False, debug_conf_file=None, standalone=True,
             expected_vpp_cfg=None, expected_router_cfg=None,
-            check_log=False, set_log_start_marker=False):
+            check_log=False, set_log_start_marker=False, agent_conf_filename=None):
         '''Invokes fwagent API.
 
         :param args:   the API function name and parameters to be invoked.
@@ -186,7 +187,7 @@ class TestFwagent:
         # Create instance of background fwagent if asked.
         if daemon:
             try:
-                self.run_as_daemon(debug_conf_file, standalone)
+                self.run_as_daemon(debug_conf_file, standalone, agent_conf_filename)
             except Exception as e:
                 return (False, f"self.run_as_daemon() failed: {e}")
 

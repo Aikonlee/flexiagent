@@ -41,7 +41,8 @@ def wait(resolution_interval):
     time.sleep(resolution_interval * 1.5)  # wait a bit more than the resolution interval to ensure the route is resolved
 
 def test(fqdn_fast_resolution):
-    resolution_interval = fqdn_fast_resolution
+    resolution_interval = fqdn_fast_resolution[0]
+    agent_conf_filename = fqdn_fast_resolution[1]
     fake_domain = 'fakedomainfakedomain.com' # "fakedomain.com" exists in the public DNS servers (:
     fake_ip = '9.9.9.9'
     fake_ip_2 = '10.10.10.10'
@@ -51,7 +52,7 @@ def test(fqdn_fast_resolution):
             # take a copy of the /etc/hosts file
             os.system('cp /etc/hosts /etc/hosts.orig')
 
-            (ok, err_str) = agent.cli(f'-f {cli_file_initial_cfg}', daemon=True)
+            (ok, err_str) = agent.cli(f'-f {cli_file_initial_cfg}', daemon=True, agent_conf_filename=agent_conf_filename)
             assert ok, err_str
 
             # Take copy of the routing table before the FQDN route
