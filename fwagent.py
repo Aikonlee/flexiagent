@@ -837,67 +837,53 @@ def reset(soft=False, quiet=False, pppoe=False):
         if choice != 'y' and choice != 'Y':
             reset_device = False
 
-    if reset_device:
+    if not reset_device:
+        return
+
+    daemon_was_alive = daemon_is_alive()
+    if daemon_was_alive:
+        stop(stop_router=True, stop_applications=True)  # Stop daemon main loop
+    else:
         if fw_os_utils.vpp_does_run():
             print("stopping the router...")
+            fwutils.stop_vpp()
 
-        # Stop daemon main loop and suspend applications functionality
-        stop(False, stop_router=True, stop_applications=True)
+    with FWAPPLICATIONS_API() as applications_api:
+        applications_api.reset()
 
-        with FWAPPLICATIONS_API() as applications_api:
-            applications_api.reset()
+    fwutils.reset_device_config(pppoe, recovery_netplan=True)
 
-        fwutils.reset_device_config(pppoe, recovery_netplan=True)
+    if os.path.exists(fwglobals.g.DEVICE_TOKEN_FILE):
+        os.remove(fwglobals.g.DEVICE_TOKEN_FILE)
 
-        if os.path.exists(fwglobals.g.DEVICE_TOKEN_FILE):
-            os.remove(fwglobals.g.DEVICE_TOKEN_FILE)
+    fwlte.disconnect_all()
 
-        fwlte.disconnect_all()
+    if not pppoe and fwpppoe.is_pppoe_configured():
+        fwglobals.log.info("Note: this command doesn't clear pppoe configuration, use 'fwagent reset -p' to clear it")
 
-        if not pppoe and fwpppoe.is_pppoe_configured():
-            fwglobals.log.info("Note: this command doesn't clear pppoe configuration, use 'fwagent reset -p' to clear it")
+    if daemon_was_alive:
+        start(start_router=False, start_applications=True)  # Start daemon main loop
 
-        fwglobals.log.info("reset operation done")
-    else:
-        fwglobals.log.info("reset operation aborted")
-
-    # Start daemon main loop if daemon is alive
-    if daemon_is_alive():
-        # call with start_applications=True to resume applications functionality.
-        # no application will be started as we reset the applications DB earlier in this function.
-        start(start_router=False, start_applications=True)
-    else:
-        fwglobals.log.warning("can't connect agent - either daemon does not run or agent was not initialized yet")
+    fwglobals.log.info("reset operation done")
 
 
-def stop(reset_device_config, stop_router, stop_applications):
+def stop(stop_router, stop_applications):
     """Handles 'fwagent stop' command.
     Stops the infinite connection loop run by Fwagent in daemon mode.
     See documentation on FwagentDaemon class.
 
-    :param reset_device_config:  Reset device configuration.
     :param stop_router:          Stop router, thus disabling packet routing.
+    :param stop_applications:    Uninstall all applications.
 
     :returns: None.
     """
-    if daemon_is_alive():
-        try:
-            daemon_rpc('stop_agent', stop_router=stop_router, stop_applications=stop_applications)
-        except:
-            # If failed to stop, kill vpp from shell and get interfaces back to Linux
-            if stop_router:
-                fwglobals.log.excep("failed to stop vpp gracefully, kill it")
-                fwutils.stop_vpp()
-    else:
+    try:
+        daemon_rpc('stop_agent', stop_router=stop_router, stop_applications=stop_applications)
+    except:
+        # If failed to stop, kill vpp from shell and get interfaces back to Linux
         if stop_router:
+            fwglobals.log.excep("failed to stop vpp gracefully, kill it")
             fwutils.stop_vpp()
-        # We can't stop applications if daemon does not run,
-        # as it call fwglobals.g.applications_api.terminate_applications()
-        #
-        # if stop_applications:
-
-    if reset_device_config:
-        fwutils.reset_device_config()
 
 def start(start_router, start_applications):
     """Handles 'fwagent start' command.
@@ -905,6 +891,7 @@ def start(start_router, start_applications):
     See documentation on FwagentDaemon class.
 
     :param start_router:  Start router, while applying router configuration.
+    :param start_applications:  Start application watchdog thread to keep applications running.
 
     :returns: None.
     """
@@ -1583,10 +1570,7 @@ if __name__ == '__main__':
     command_functions = {
         'version':lambda args: version(),
         'reset': lambda args: reset(soft=args.soft, quiet=args.quiet, pppoe=args.pppoe),
-        'stop': lambda args: stop(
-            reset_device_config=args.reset_softly,
-            stop_router=(not args.dont_stop_vpp),
-            stop_applications=(not args.dont_stop_applications)),
+        'stop': lambda args: stop(stop_router=(not args.dont_stop_vpp), stop_applications=(not args.dont_stop_applications)),
         'start': lambda args: start(start_router=args.start_router, start_applications=args.start_applications),
         'daemon': lambda args: daemon(debug_conf_filename=args.debug_conf_filename),
         'simulate': lambda args: loadsimulator.simulate(count=int(args.count) if args.count is not None else 1,
@@ -1627,16 +1611,14 @@ if __name__ == '__main__':
                         help="don't print info onto screen, print into syslog only")
     parser_reset.add_argument('-p', '--pppoe', action='store_true',
                         help="clean pppoe configuration")
-    parser_stop = subparsers.add_parser('stop', help='Request daemon to stop agent (stops router and resets interfaces)')
-    parser_stop.add_argument('-s', '--reset_softly', action='store_true',
-                        help="reset router softly: clean router configuration")
+    parser_stop = subparsers.add_parser('stop', help='Request daemon to stop agent connection to flexiManage')
     parser_stop.add_argument('-r', '--dont_stop_vpp', action='store_true',
                         help="stop agent without stopping the router")
     parser_stop.add_argument('-a', '--dont_stop_applications', action='store_true',
                         help="stop agent without stopping the applications")
     parser_stop.add_argument('-q', '--quiet', action='store_true',
                         help="don't print info onto screen, print into syslog only")
-    parser_start = subparsers.add_parser('start', help='Request daemon to start agent')
+    parser_start = subparsers.add_parser('start', help='Request daemon to start agent connection to flexiManage')
     parser_start.add_argument('-q', '--quiet', action='store_true',
                         help="don't print info onto screen, print into syslog only")
     parser_start.add_argument('-r', '--start_router', action='store_true',
