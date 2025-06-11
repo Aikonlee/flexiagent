@@ -48,7 +48,7 @@ class FWAPPLICATIONS_API(FwCfgRequestHandler):
     """Services class representation.
     """
 
-    def __init__(self,start_application_stats = False):
+    def __init__(self):
         """Constructor method.
         """
         # FWAPPLICATIONS_API can be called without globals initialization.
@@ -62,19 +62,18 @@ class FWAPPLICATIONS_API(FwCfgRequestHandler):
 
         self.api_tracker = FwApplicationsTracker(fwglobals.g.APPLICATIONS_TRACKER_FILE)
 
-        self.application_thread = None
+        self.thread_applications = None
+        self.thread_interval     = 10
+
         self.processing_request = False
 
         self.stats    = {}
-        self.stats_threshold = 10
-        self.stats_counter   = 0
 
         self.app_instances = {}
 
         self._build_app_instances()
 
-        if start_application_stats:
-            self.start_applications_thread()
+        self.applications_started = True
 
     def __enter__(self):
         return self
@@ -84,7 +83,7 @@ class FWAPPLICATIONS_API(FwCfgRequestHandler):
         # caused the `with` statement execution to fail. If the `with`
         # statement finishes without an exception being raised, these
         # arguments will be `None`.
-        self.finalize()
+        return
 
     def initialize(self):
         self.start_applications_thread()
@@ -99,22 +98,22 @@ class FWAPPLICATIONS_API(FwCfgRequestHandler):
 
 
     def start_applications_thread(self):
-        if not self.application_thread:
-            self.application_thread = fwthread.FwThread(target=self.applications_thread_func, name='Applications', log=self.log)
-            self.application_thread.start()
+        if not self.thread_applications:
+            self.thread_applications = fwthread.FwThread(target=self._applications_thread_func, name='Applications', log=self.log)
+            self.thread_applications.start()
 
     def stop_applications_thread(self):
-        if self.application_thread:
-            self.application_thread.stop()
-            self.application_thread = None
+        if self.thread_applications:
+            self.thread_applications.stop()
+            self.thread_applications = None
 
     def stop_applications(self):
-        self.stop_applications_thread()
+        self.applications_started = False # to stop the watchdog hook that can restart applications
         self.call_hook('stop')
 
     def start_applications(self):
         self.call_hook('start')
-        self.start_applications_thread()
+        self.applications_started = True
 
     def call(self, request, dont_revert_on_failure=False):
         req    = request['message']
@@ -240,26 +239,33 @@ class FWAPPLICATIONS_API(FwCfgRequestHandler):
     def get_stats(self):
         return copy.deepcopy(self.stats)
 
-    def applications_thread_func(self, ticks):
+    def _applications_thread_func(self, ticks):
         if fwglobals.g.router_api.state_is_starting_stopping():
             return
 
-        if (self.stats_counter % self.stats_threshold) == 0 and not self.processing_request:
-            apps = self.cfg_db.get_applications()
-            for app in apps:
-                identifier = app['identifier']
+        if self.processing_request:
+            return
+
+        call_stats = ticks % self.thread_interval == 0
+        call_watchdog = ticks % self.thread_interval == 0 and self.applications_started
+
+        if not call_stats and not call_watchdog:
+            return
+
+        apps = self.cfg_db.get_applications()
+        for app in apps:
+            identifier = app['identifier']
+            if call_watchdog:
                 self._call_application_api(identifier, 'on_watchdog')
 
+            if call_stats:
                 new_stats = {}
                 new_stats['running']    = self._call_application_api_safe(identifier, 'is_app_running', default_ret=False)
                 new_stats['statistics'] = self._call_application_api_safe(identifier, 'get_statistics', default_ret={})
                 self.stats[identifier]  = new_stats
 
-            if not apps and self.stats:
-                self.stats = {}
-
-        self.stats_counter += 1
-
+        if not apps and self.stats:
+            self.stats = {}
 
     def _call_application_api(self, identifier, method, params=None):
         if not identifier:
