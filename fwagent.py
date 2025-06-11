@@ -892,7 +892,7 @@ def stop(reset_device_config, stop_router, stop_applications):
         if stop_router:
             fwutils.stop_vpp()
         # We can't stop applications if daemon does not run,
-        # as it call fwglobals.g.applications_api.suspend_applications()
+        # as it call fwglobals.g.applications_api.terminate_applications()
         #
         # if stop_applications:
 
@@ -1154,7 +1154,7 @@ class FwagentDaemon(FwObject):
             self.log.debug("vpp alive, use 'fwagent stop' to stop it")
 
         if stop_applications:
-            fwglobals.g.applications_api.suspend_applications()
+            fwglobals.g.applications_api.terminate_applications()
         else:
             self.log.debug("applications are alive, use 'fwagent stop' to stop it")
 
