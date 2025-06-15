@@ -119,7 +119,7 @@ class FwWatchdogDeadlock(FwObject):
                         #
                         counter = 0
 
-                    fwglobals.g.cache.db['THREADS']['snapshots'] = {}
+                    fwglobals.g.cache.db['THREADS']['snapshots'].clear()
                     fwglobals.g.cache.db['THREADS']['snapshots'].update({
                         thd.name: {
                             'frame':            curr_frame,
@@ -159,7 +159,7 @@ class FwWatchdogDeadlock(FwObject):
                 deadlock_detected = True
 
         if deadlock_detected:
-            snapshot_str = json.dumps(fwglobals.g.cache.thread_snapshots, indent=2, sort_keys=True, default=lambda x: x.__dict__)
+            snapshot_str = json.dumps(fwglobals.g.cache.thread_snapshots, indent=2, sort_keys=True, cls=fwutils.FwJsonEncoder)
             self.log.error(snapshot_str)
             self.log.excep("deadlock detected -> exit()")
             os._exit(os.EX_TEMPFAIL)   # os._exit() terminates the process, so systemd should restart the daemon again

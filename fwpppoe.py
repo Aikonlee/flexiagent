@@ -62,6 +62,7 @@ class FwPppoeConnection():
         self.ppp_if_name = ''
         self.if_name = ''
 
+        self._cache_if_names_clear()
         self._initialize_interface_names()
 
     def _get_linux_if_name_from_conf(self):
@@ -82,6 +83,7 @@ class FwPppoeConnection():
         self.linux_if_name = linux_if_name
         self.ppp_if_name = f'{fwglobals.config.pppoe.if_name_prefix}-{self.linux_if_name}'
         self.if_name = self.linux_if_name
+        self._cache_if_names_add({self.linux_if_name, self.ppp_if_name})
 
         vpp_does_run = fw_os_utils.vpp_does_run()
         is_assigned = fwglobals.g.router_cfg.get_interfaces(dev_id=self.dev_id)
@@ -92,6 +94,40 @@ class FwPppoeConnection():
     def __str__(self):
         usepeerdns = 'usepeerdns' if self.usepeerdns else ''
         return f"{self.id}, {self.dev_id},{self.mtu},{self.mru},{self.user},{self.ppp_if_name},{self.addr},{self.gw},{usepeerdns},{self.tun_if_name}"
+
+    def _cache_if_names_add(self, if_names, vpp_if_name=None):   # 'if_names' is set of strings
+        if_names -= {None, ''}
+        with fwglobals.g.cache.lock:
+            current_if_names = fwglobals.g.cache.pppoe_dev_ids.get(self.dev_id)
+            if current_if_names:
+                current_if_names.update(if_names)
+            else:
+                fwglobals.g.cache.pppoe_dev_ids.update({self.dev_id: if_names})
+
+            fwglobals.g.cache.pppoe_if_names.update(dict.fromkeys(if_names, self.dev_id))
+            if vpp_if_name:
+                fwglobals.g.cache.pppoe_vpp_if_names.update({self.dev_id: vpp_if_name})
+
+    def _cache_if_names_remove(self, if_names, vpp_if_name=None):
+        if_names -= {None, ''}
+        with fwglobals.g.cache.lock:
+            current_if_names = fwglobals.g.cache.pppoe_dev_ids.get(self.dev_id)
+            if current_if_names:
+                current_if_names -= if_names
+
+            for if_name in if_names:
+                fwglobals.g.cache.pppoe_if_names.pop(if_name, None)  # 'None' suppresses No-Key exception
+            if vpp_if_name:
+                fwglobals.g.cache.pppoe_vpp_if_names.pop(self.dev_id, None)
+
+    def _cache_if_names_clear(self):
+        with fwglobals.g.cache.lock:
+            fwglobals.g.cache.pppoe_dev_ids.pop(self.dev_id, None)  # 'None' suppresses No-Key exception
+            fwglobals.g.cache.pppoe_vpp_if_names.pop(self.dev_id, None)
+
+            if_names = [k for k, v in fwglobals.g.cache.pppoe_if_names.items() if v == self.dev_id]
+            for if_name in if_names:
+                fwglobals.g.cache.pppoe_if_names.pop(if_name)
 
     def save(self):
         """Create PPPoE connection configuration file.
@@ -226,6 +262,9 @@ class FwPppoeConnection():
 
         fwglobals.g.cache.dev_id_to_vpp_if_name[self.dev_id] = self.tun_vpp_if_name
         fwglobals.g.cache.vpp_if_name_to_dev_id[self.tun_vpp_if_name] = self.dev_id
+        self._cache_if_names_add(
+            {self.tun_if_name, self.tun_vpp_if_name, self.if_name, self.tun_vppsb_if_name},
+            vpp_if_name=self.tun_vpp_if_name)
 
         return True
 
@@ -244,6 +283,9 @@ class FwPppoeConnection():
             del fwglobals.g.cache.dev_id_to_vpp_if_name[self.dev_id]
         if self.tun_vpp_if_name in fwglobals.g.cache.vpp_if_name_to_dev_id:
             del fwglobals.g.cache.vpp_if_name_to_dev_id[self.tun_vpp_if_name]
+        self._cache_if_names_remove(
+            {self.tun_if_name, self.tun_vpp_if_name,  self.tun_vppsb_if_name, self.if_name},
+            vpp_if_name=self.tun_vpp_if_name)
 
         self.tun_if_name = ''
         self.tun_vpp_if_name = ''
@@ -437,7 +479,6 @@ class FwPppoeClient(FwObject):
     def initialize(self):
         """Start all PPPoE connections and PPPoE thread.
         """
-        self.connections.clear()
         for dev_id, pppoe_iface in self.interfaces.items():
             self._add_connection(dev_id, pppoe_iface)
 
@@ -469,7 +510,7 @@ class FwPppoeClient(FwObject):
                 self.thread_pppoec = None
             self.stop()
             super().finalize()
-        self.connections = {}
+        self._remove_connections()
 
     def _populate_users(self):
         """Populate PPPoE users
@@ -510,7 +551,12 @@ class FwPppoeClient(FwObject):
         """
         self.stop_interface(dev_id)
         self.connections[dev_id].remove()
+        self.connections[dev_id]._cache_if_names_clear()
         del self.connections[dev_id]
+
+    def _remove_connections(self):
+        for dev_id in list(self.connections.keys()):
+            self._remove_connection(dev_id)
 
     def _remove_files(self):
         """Clean up PPPoE connections database and configuration files.
@@ -593,40 +639,7 @@ class FwPppoeClient(FwObject):
         self._remove_files()
         self._restore_netplan()
         self.interfaces.clear()
-        self.connections.clear()
-
-    def _fetch_dev_id_by_if_name(self, if_name):
-        """
-        Fetch PPPoE dev_id by interface name.
-
-        Args:
-            if_name: The interface name to look for
-
-        Returns:
-            str: The device ID if found, empty string otherwise
-        """
-        with self.lock:
-            if not self.connections:
-                return ''
-
-            for dev_id, conn in self.connections.items():
-                interface_names = {
-                    conn.if_name,
-                    conn.ppp_if_name,
-                    conn.tun_if_name,
-                    conn.tun_vpp_if_name,
-                    conn.tun_vppsb_if_name,
-                    conn.linux_if_name,
-                }
-
-                # Remove None/empty values for a better comparison
-                interface_names.discard(None)
-                interface_names.discard('')
-
-                if if_name in interface_names:
-                    return dev_id
-
-            return ''
+        self._remove_connections()
 
     def _fetch_by_dev_id(self, lookup, if_name=None, dev_id=None):
         if not lookup:
@@ -638,7 +651,7 @@ class FwPppoeClient(FwObject):
 
         # Derive dev_id from if_name if not provided.
         if not dev_id:
-            dev_id = self._fetch_dev_id_by_if_name(if_name)
+            dev_id = fwglobals.g.cache.pppoe_if_names.get(if_name)
         if not dev_id:
             # Interface may not have a dev_id (e.g., BVI for bridged), meaning the provided
             # interface is not PPPoE.
@@ -658,15 +671,6 @@ class FwPppoeClient(FwObject):
     def get_interface(self, if_name=None, dev_id=None) -> FwPppoeInterface:
         return self._fetch_by_dev_id(self.interfaces, if_name, dev_id)
 
-    def is_pppoe_interface(self, if_name = None, dev_id = None):
-        """Check if interface is present in database.
-        """
-        pppoe_if = self.get_interface(if_name, dev_id)
-        if pppoe_if:
-            return True
-
-        return False
-
     def add_interface(self, user, password, mtu, mru, usepeerdns, metric, enabled, nameservers, if_name = None, dev_id = None):
         """Add interface into database.
         """
@@ -674,7 +678,7 @@ class FwPppoeClient(FwObject):
 
         if not dev_id:
             if if_name:
-                dev_id = self._fetch_dev_id_by_if_name(if_name)
+                dev_id = fwglobals.g.cache.pppoe_if_names.get(if_name)
                 if not dev_id:
                     self.log.error(f'add_interface: could not get dev_id by if_name={if_name}')
                     return
@@ -710,8 +714,7 @@ class FwPppoeClient(FwObject):
         """Remove interface from database.
         """
         if not dev_id and if_name:
-            dev_id = self._fetch_dev_id_by_if_name(if_name)
-
+            dev_id = fwglobals.g.cache.pppoe_if_names.get(if_name)
         if not dev_id:
            return
         if_name = fwutils.dev_id_to_linux_if(dev_id)
@@ -878,23 +881,9 @@ class FwPppoeClient(FwObject):
     def get_ppp_if_name_from_if_name(self, if_name):
         if not self.connections:
             return ''
-
-        dev_id = self._fetch_dev_id_by_if_name(if_name)
+        dev_id = fwglobals.g.cache.pppoe_if_names.get(if_name, '')
         conn = self.connections.get(dev_id)
         return conn.ppp_if_name if conn else None
-
-    def build_dev_id_to_vpp_if_name_map(self):
-        dev_id_vpp_if_name = {}
-
-        self.scan()
-
-        for dev_id, conn in self.connections.items():
-            if conn.addr:
-                dev_id_vpp_if_name[dev_id] = conn.tun_vpp_if_name
-            else:
-                self.log.warning(f"build_dev_id_to_vpp_if_name_map: {dev_id} has no address, check PPPoE connection")
-
-        return dev_id_vpp_if_name
 
 def pppoe_get_ppp_if_name(if_name):
     if fwglobals.g.pppoe:
@@ -913,11 +902,12 @@ def pppoe_get_dev_id_from_ppp(ppp_if_name):
 def is_pppoe_interface(if_name = None, dev_id = None):
     """Check if interface has PPPoE configuration.
     """
-    if fwglobals.g.pppoe:
-        return fwglobals.g.pppoe.is_pppoe_interface(if_name, dev_id)
-    else:
-        with FwPppoeClient() as pppoe:
-            return pppoe.is_pppoe_interface(if_name, dev_id)
+    with fwglobals.g.cache.lock:
+        if dev_id:
+            return dev_id in fwglobals.g.cache.pppoe_dev_ids
+        elif if_name:
+            return if_name in fwglobals.g.cache.pppoe_if_names
+    return False
 
 def pppoe_remove():
     """Remove PPPoE configuration files and clean internal DB
@@ -947,10 +937,8 @@ def pppoe_reset():
             pppoe.reset_interfaces()
 
 def build_dev_id_to_vpp_if_name_map():
-    """Get PPPoE connections.
-    """
-    if fwglobals.g.pppoe:
-        return fwglobals.g.pppoe.build_dev_id_to_vpp_if_name_map()
-    else:
-        with FwPppoeClient() as pppoe:
-            return pppoe.build_dev_id_to_vpp_if_name_map()
+    dev_id_to_vpp_if_name = {}
+    with fwglobals.g.cache.lock:
+        for dev_id, vpp_if_name in fwglobals.g.cache.pppoe_vpp_if_names.items():
+            dev_id_to_vpp_if_name[dev_id] = vpp_if_name
+    return dev_id_to_vpp_if_name
