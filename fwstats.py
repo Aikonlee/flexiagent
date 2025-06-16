@@ -390,6 +390,10 @@ class FwStatistics(FwObject):
             info['jobs'] = fwglobals.g.jobs.dump(predefined_job_ids)
 
             version, codename = fwutils.get_linux_distro()
+            if not version or not codename:
+                prev_distro = self.device_info.get('distro', {})
+                version  = prev_distro.get('version')
+                codename = prev_distro.get('codename')
             info['distro'] = {'version': version, 'codename': codename}
 
             # The device info parts below might be impacted by configuration requests,
