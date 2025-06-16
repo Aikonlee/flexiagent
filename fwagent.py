@@ -396,13 +396,13 @@ class FwAgent(FwObject):
 
     def disconnect_from_management(self):
         if self.connection_thread:
-            self.log.debug("disconnect_from_management: initiated")
-            if self.ws.is_connected():
-                self.ws.disconnect()
+            self.log.debug("disconnect_from_management: stop connection loop")
             self.connection_thread.stop()
             self.connection_thread = None
-        else:
-            self.log.debug("disconnect_from_management: disconnected")
+        if self.ws.is_connected():
+            self.log.debug("disconnect_from_management: disconnect")
+            self.ws.disconnect()
+        self.log.debug("disconnect_from_management: disconnected")
 
     def _register(self, ticks):
         '''Wrapper for the register() method that decides if the register()
