@@ -5080,3 +5080,123 @@ def call_function_by_names(module_name, function_name, **kwargs):
     except Exception as e:
         fwglobals.log.info(f"call_function_by_names({module_name}, {function_name}, {kwargs}) failed: {e}")
         raise e
+
+
+def get_iommu_group(pci_address):
+    """
+    Finds the IOMMU group of a PCI device.
+
+    Args:
+        pci_address (str): The PCI address of the device (e.g., "0000:01:00.0").
+
+    Returns:
+        str: The IOMMU group of the PCI device, or None if not found.
+    """
+    device_path = f"/sys/bus/pci/devices/{pci_address}"
+    iommu_group_path = os.path.join(device_path, "iommu_group")
+
+    if os.path.exists(iommu_group_path):
+        try:
+            # Read the IOMMU group from the symlink
+            iommu_group = os.path.basename(os.readlink(iommu_group_path))
+            fwglobals.log.debug(f"Found IOMMU group {iommu_group} for PCI device {pci_address}")
+            return iommu_group
+        except Exception as e:
+            fwglobals.log.warning(f"Error reading IOMMU group for PCI device {pci_address}: {e}")
+            return None
+    else:
+        fwglobals.log.debug(f"No IOMMU group found for PCI device {pci_address}")
+        return None
+
+def get_devices_by_iommu_group(iommu_group):
+    """
+    Finds all devices that belong to the specified IOMMU group.
+
+    Args:
+        iommu_group (str): The IOMMU group ID (e.g., "12").
+
+    Returns:
+        list: A list of PCI addresses of devices in the specified IOMMU group.
+    """
+    devices = []
+    iommu_group_path = f"/sys/kernel/iommu_groups/{iommu_group}/devices"
+
+    if os.path.exists(iommu_group_path):
+        try:
+            for device in os.listdir(iommu_group_path):
+                devices.append(device)
+        except Exception as e:
+            fwglobals.log.warning(f"Error reading devices for IOMMU group {iommu_group}: {e}")
+    else:
+        fwglobals.log.debug(f"No devices found for IOMMU group {iommu_group}")
+
+    return devices
+
+def filter_net_devices(pci_addresses):
+    """
+    Filters the list of device IDs to include only network devices.
+
+    Args:
+        pci_addresses (list): List of PCI addresses.
+
+    Returns:
+        list: Filtered list of network device IDs.
+    """
+    net_devs = []
+    for pci_address in pci_addresses:
+        if os.path.exists(f"/sys/bus/pci/devices/{pci_address}/net"):
+            net_devs.append(pci_address)
+    return net_devs
+
+
+def validate_iommu_settings(dev_ids):
+    """
+    Validates the IOMMU settings of the system.
+    If IOMMU is enabled, checks that all devices in the IOMMU group
+    are assigned to DPDK and that no devices are left unassigned.
+    This check is required to for successful initialization of DPDK devices.
+    Args:
+        dev_ids (list): List of device IDs assigned to DPDK.
+
+    Returns:
+        bool: True if IOMMU settings are valid, False otherwise.
+    """
+    try:
+        with open('/proc/cmdline', 'r') as f:
+            cmdline = f.read()
+            if not 'iommu=on' in cmdline:
+                fwglobals.log.debug("IOMMU is not enabled in the kernel command line.")
+                # IOMMU is not enabled. No need to check further.
+                return True
+    except FileNotFoundError:
+        fwglobals.log.warning("Skipping IOMMU Group check as Kernel command line file not found.")
+        return True
+
+    pci_dev_id_set = set()
+    for dev_id in dev_ids:
+        if dev_id.startswith('pci:'):
+            dev_id = dev_id_to_short(dev_id)
+            dev_id = dev_id[4:]
+            pci_dev_id_set.add(dev_id)
+
+    for dev_id in pci_dev_id_set:
+        iommu_group = get_iommu_group(dev_id)
+        if iommu_group is None:
+            continue
+        iommu_group_dev_list = get_devices_by_iommu_group(iommu_group)
+        net_devices = filter_net_devices(iommu_group_dev_list)
+        fwglobals.log.debug(
+            f"Validating IOMMU group for device {dev_id}: " +
+            f"IOMMU group [{iommu_group}] devices: {iommu_group_dev_list}, " +
+            f"Network devices: {net_devices}"
+        )
+        if not set(net_devices).issubset(pci_dev_id_set):
+            # All devices in the IOMMU group are not assigned to DPDK.
+            # This is a requirement for DPDK device initialization.
+            fwglobals.log.error(
+                f"All devices in the IOMMU group: {iommu_group} ({dev_id}) are not assigned " +
+                                f"Devices in the IOMMU group: {net_devices}. " +
+                                f"Assigned devices: {dev_ids}."
+                                )
+            return False
+    return True

@@ -1795,7 +1795,7 @@ class FWROUTER_API(FwCfgRequestHandler):
             self.thread_monitor_vrrp.stop()
             self.thread_monitor_vrrp = None
 
-    def _on_start_router_before(self):
+    def _on_start_router_before(self, dev_ids):
         """Handles pre start VPP activities.
         :returns: None.
         """
@@ -1806,6 +1806,15 @@ class FWROUTER_API(FwCfgRequestHandler):
             self.log.excep(err_msg)
             self.state_change(FwRouterState.FAILED, 'Invalid router config', err_msg, False)
             raise Exception (err_msg)
+
+        if not fwutils.validate_iommu_settings(dev_ids):
+            # Not all devices in the IOMMU group are assigned to DPDK
+            # Not meeting this requirement shall lead to DPDK device initialization failure
+            err_msg = f'IOMMU group error .To start vRouter, please assign all interfaces. See documentation for help'
+            self.log.excep(err_msg)
+            self.state_change(FwRouterState.FAILED, 'Invalid router config', err_msg, False)
+            raise Exception (err_msg)
+
         # Clean VPP API trace from previous invocation (if exists)
         #
         os.system('sudo rm -rf /tmp/*%s' % fwglobals.g.VPP_TRACE_FILE_EXT)

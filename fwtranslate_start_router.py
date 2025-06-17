@@ -80,20 +80,6 @@ def start_router(params=None):
 
      :returns: List of commands.
      """
-    cmd_list = []
-
-    # Initialize some stuff before router start
-    cmd = {}
-    cmd['cmd'] = {}
-    cmd['cmd']['func']    = "_on_start_router_before"
-    cmd['cmd']['object']  = "fwglobals.g.router_api"
-    cmd['cmd']['descr']   = "Prepare router VPP activities"
-    cmd['revert'] = {}
-    cmd['revert']['func']   = "_on_stop_router_after"
-    cmd['revert']['object'] = "fwglobals.g.router_api"
-    cmd['revert']['descr']  = "fwrouter_api._on_stop_router_after()"
-    cmd_list.append(cmd)
-
     vpp_startup_conf_dev_ids = [] # only interfaces that should be in the dpdk section in startup.conf
     linux_if_name_list       = [] # dpdk and non-dpdk interfaces should be listed here
     vmxnet3_dev_id_list      = []
@@ -125,6 +111,22 @@ def start_router(params=None):
                 vmxnet3_dev_id_list.append(params['dev_id'])
 
             vpp_startup_conf_dev_ids.append(params['dev_id'])
+
+    cmd_list = []
+
+    # Initialize some stuff before router start
+    cmd = {}
+    cmd['cmd'] = {}
+    cmd['cmd']['func']    = "_on_start_router_before"
+    cmd['cmd']['object']  = "fwglobals.g.router_api"
+    cmd['cmd']['params']  = { 'dev_ids':  dev_ids }
+    cmd['cmd']['descr']   = "Prepare router VPP activities"
+    cmd['revert'] = {}
+    cmd['revert']['func']   = "_on_stop_router_after"
+    cmd['revert']['object'] = "fwglobals.g.router_api"
+    cmd['revert']['descr']  = "fwrouter_api._on_stop_router_after()"
+    cmd_list.append(cmd)
+
 
     vpp_filename = fwglobals.g.VPP_CONFIG_FILE
 
