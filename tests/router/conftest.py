@@ -76,3 +76,13 @@ def run_wifi(currpath):
         if not exists:
             pytest.skip('WiFi card does not exist on the current machine')
     yield
+
+@pytest.fixture
+def fqdn_fast_resolution():
+    """Fixture to temporarily modify FQDN resolution interval in the YAML config file for testing"""
+    filename = "agent_conf.fast_fqdn.yaml"
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    parent_dir = os.path.dirname(script_dir)
+    file_path = os.path.join(parent_dir, filename)
+
+    yield 10, file_path  # Return the interval value set for testing

@@ -1246,7 +1246,7 @@ class FwagentDaemon(FwObject):
             self.thread_rpc_loop = None
 
 
-def daemon(debug_conf_filename=None):
+def daemon(debug_conf_filename=None, agent_conf_filename=None):
     """Handles 'fwagent daemon' command.
     This command runs Fwagent in daemon mode. It creates the wrapping
     FwagentDaemon object that manages the instance of the Fwagent class and
@@ -1254,11 +1254,15 @@ def daemon(debug_conf_filename=None):
     For more info See documentation on FwagentDaemon class.
 
     :param debug_conf_filename: if False the register-and-connect loop will not be started.
+    :param agent_conf_filename: Path to agent configuration file to override default file.
 
     :returns: None.
     """
     fwglobals.log.set_target(to_syslog=True, to_terminal=False)
     fwglobals.log.info("starting in daemon mode")
+
+    if agent_conf_filename:
+        fwglobals.g.load_agent_configuration_from_file(agent_conf_filename)
 
     if debug_conf_filename:
         fwglobals.g.load_debug_configuration_from_file(debug_conf_filename)
@@ -1572,7 +1576,7 @@ if __name__ == '__main__':
         'reset': lambda args: reset(soft=args.soft, quiet=args.quiet, pppoe=args.pppoe),
         'stop': lambda args: stop(stop_router=(not args.dont_stop_vpp), stop_applications=(not args.dont_stop_applications)),
         'start': lambda args: start(start_router=args.start_router, start_applications=args.start_applications),
-        'daemon': lambda args: daemon(debug_conf_filename=args.debug_conf_filename),
+        'daemon': lambda args: daemon(debug_conf_filename=args.debug_conf_filename, agent_conf_filename=args.agent_conf_filename),
         'simulate': lambda args: loadsimulator.simulate(count=int(args.count) if args.count is not None else 1,
                                                         reconnect=args.reconnect, delete=args.delete),
         'dump': lambda args: dump(filename=args.filename, path=args.path, clean_log=args.clean_log, full=args.full),
@@ -1628,6 +1632,8 @@ if __name__ == '__main__':
     parser_daemon = subparsers.add_parser('daemon', help='Run agent in daemon mode: infinite register-connect loop')
     parser_daemon.add_argument('-d', '--debug_conf', dest='debug_conf_filename', default=None,
                         help="Path to debug_conf.yaml file, includes filename")
+    parser_daemon.add_argument('-c', '--agent_conf', dest='agent_conf_filename', default=None,
+                        help="Path to fwagent_conf.yaml file")
     parser_simulate = subparsers.add_parser('simulate', help='register and connect many fake devices with flexiManage')
     parser_simulate.add_argument('-c', '--count', dest='count',
                         help="How many devices to simulate")

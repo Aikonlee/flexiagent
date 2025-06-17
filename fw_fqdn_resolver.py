@@ -28,7 +28,6 @@ import fwutils
 
 from fwobject import FwObject
 
-RESOLUTION_INTERVAL = 60 * 5 # 5 minutes
 RESOLUTION_COUNT    = 5
 
 class FwFqdnResolver(FwObject):
@@ -145,7 +144,7 @@ class FwFqdnResolver(FwObject):
                 if not callbacks:
                     continue
 
-                if last_resolution and (time.time() - last_resolution) < RESOLUTION_INTERVAL:
+                if last_resolution and (time.time() - last_resolution) < fwglobals.g.cfg.FQDN_RESOLUTION_INTERVAL:
                     continue
 
                 ip_addresses = self._exec_dns_lookup(fqdn)

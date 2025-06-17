@@ -48,8 +48,8 @@ fake_ip_2 = '10.10.10.10'
 fake_ip_3 = '11.11.11.11'
 fake_ip_4 = '12.12.12.12'
 
-def wait():
-    time.sleep(15)
+def wait(resolution_interval):
+    time.sleep(resolution_interval * 1.5)  # wait a bit more than the resolution interval to ensure the route is resolved
 
 def get_vpp_acls(idx=None):
     cmd ='vppctl show acl-plugin acl'
@@ -57,7 +57,7 @@ def get_vpp_acls(idx=None):
         cmd += f' index {idx}'
     return subprocess.check_output(cmd, shell=True).decode()
 
-def check_applications():
+def check_applications(resolution_interval):
     # Check that VPP contains two ACLs (one application), with no rules (no resolution at this time)
     acls = get_vpp_acls()
     assert 'acl-index 0 count 0' in acls, 'acl-index 0 must be created with no rules'
@@ -65,7 +65,7 @@ def check_applications():
 
     # Add fake ip to the fake domain and ensure that application ACLs get updated
     os.system(f'echo "{fake_ip} {fake_domain}" >> /etc/hosts')
-    wait()
+    wait(resolution_interval)
     acls = get_vpp_acls()
     assert 'acl-index 0 count 1' in acls, 'acl-index 0 must contains one rule'
     assert 'acl-index 1 count 1' in acls, 'acl-index 1 must contains one rule'
@@ -75,7 +75,7 @@ def check_applications():
     # Change the fake ip of the fake domain and ensure that application ACLs get updated correctly with the new ip
     os.system("sed -i '$d' /etc/hosts")
     os.system(f'echo "{fake_ip_2} {fake_domain}" >> /etc/hosts')
-    wait()
+    wait(resolution_interval)
     acls = get_vpp_acls()
     assert 'acl-index 0 count 1' in acls, 'acl-index 0 must contains one rule'
     assert 'acl-index 1 count 1' in acls, 'acl-index 1 must contains one rule'
@@ -84,7 +84,7 @@ def check_applications():
 
     # Remove the fake IP and keep the domain unresolved, and ensure that ACLs where removed
     os.system("sed -i '$d' /etc/hosts")
-    wait()
+    wait(resolution_interval)
     acls = get_vpp_acls()
     assert 'acl-index 0 count 0' in acls, 'acl-index 0 must be updated to be with no rules'
     assert 'acl-index 1 count 0' in acls, 'acl-index 1 must be updated to be with no rules'
@@ -92,7 +92,7 @@ def check_applications():
     # Now, let's check multiple IPs resolved for the fake domain
     os.system(f'echo "{fake_ip} {fake_domain}" >> /etc/hosts')
     os.system(f'echo "{fake_ip_2} {fake_domain}" >> /etc/hosts')
-    wait()
+    wait(resolution_interval)
     acls = get_vpp_acls()
     assert 'acl-index 0 count 2' in acls, 'acl-index 0 must be created with two rules'
     assert 'acl-index 1 count 2' in acls, 'acl-index 1 must be created with two rules'
@@ -104,12 +104,12 @@ def check_applications():
     # Remove both IPs
     os.system("sed -i '$d' /etc/hosts")
     os.system("sed -i '$d' /etc/hosts")
-    wait()
+    wait(resolution_interval)
     acls = get_vpp_acls()
     assert 'acl-index 0 count 0' in acls, 'acl-index 0 must be updated to be with no rules (after multiple)'
     assert 'acl-index 1 count 0' in acls, 'acl-index 1 must be updated to be with no rules (after multiple)'
 
-def check_firewall(agent):
+def check_firewall(agent, resolution_interval):
     (ok, err_str) = agent.cli(f'-f {cli_file_add_firewall_policy}')
     assert ok, err_str
 
@@ -123,7 +123,7 @@ def check_firewall(agent):
 
     # Add fake ip to the fake domain and ensure that application and firewall ACLs get updated
     os.system(f'echo "{fake_ip} {fake_domain}" >> /etc/hosts')
-    wait()
+    wait(resolution_interval)
     acls = get_vpp_acls()
     assert 'acl-index 0 count 1' in acls, 'acl-index 0 must contains one rule (app)'
     assert 'acl-index 1 count 1' in acls, 'acl-index 1 must contains one rule (app)'
@@ -137,7 +137,7 @@ def check_firewall(agent):
     # Change the fake ip of the fake domain and ensure that application ACLs get updated correctly with the new ip
     os.system("sed -i '$d' /etc/hosts")
     os.system(f'echo "{fake_ip_2} {fake_domain}" >> /etc/hosts')
-    wait()
+    wait(resolution_interval)
     acls = get_vpp_acls()
     assert 'acl-index 0 count 1' in acls, 'acl-index 0 must contains one rule (app) - after update'
     assert 'acl-index 1 count 1' in acls, 'acl-index 1 must contains one rule (app) - after update'
@@ -152,7 +152,7 @@ def check_firewall(agent):
     os.system("sed -i '$d' /etc/hosts")
     os.system(f'echo "{fake_ip} {fake_domain}" >> /etc/hosts')
     os.system(f'echo "{fake_ip_2} {fake_domain}" >> /etc/hosts')
-    wait()
+    wait(resolution_interval)
     acls = get_vpp_acls()
     assert 'acl-index 0 count 2' in acls, 'acl-index 0 must contains two rules (app) - (multiple) - firewall'
     assert 'acl-index 1 count 2' in acls, 'acl-index 1 must contains two rules (app) - (multiple) - firewall'
@@ -168,7 +168,7 @@ def check_firewall(agent):
     # Remove both IPs
     os.system("sed -i '$d' /etc/hosts")
     os.system("sed -i '$d' /etc/hosts")
-    wait()
+    wait(resolution_interval)
     acls = get_vpp_acls()
     assert 'acl-index 0 count 0' in acls, 'acl-index 0 must be updated with no rules (app) - after remove'
     assert 'acl-index 1 count 0' in acls, 'acl-index 1 must be updated with no rules (app) - after remove'
@@ -180,7 +180,7 @@ def check_firewall(agent):
     (ok, err_str) = agent.cli(f'-f {cli_file_remove_firewall_policy}')
     assert ok, err_str
 
-def check_policy_with_category_rule(agent):
+def check_policy_with_category_rule(agent, resolution_interval):
     (ok, err_str) = agent.cli(f'-f {cli_file_add_applications_category}')
     assert ok, err_str
 
@@ -198,7 +198,7 @@ def check_policy_with_category_rule(agent):
 
     # Add fake ip to the fake domain and ensure that application and firewall ACLs get updated
     os.system(f'echo "{fake_ip} {fake_domain}" >> /etc/hosts')
-    wait()
+    wait(resolution_interval)
     acls = get_vpp_acls()
     assert 'acl-index 0 count 1' in acls, 'acl-index 0 must contains one rule (fqdn app)'
     assert 'acl-index 1 count 1' in acls, 'acl-index 1 must contains one rule (fqdn app)'
@@ -213,7 +213,7 @@ def check_policy_with_category_rule(agent):
     # Change the fake ip of the fake domain and ensure that application and policy ACLs get updated correctly with the new ip
     os.system("sed -i '$d' /etc/hosts")
     os.system(f'echo "{fake_ip_2} {fake_domain}" >> /etc/hosts')
-    wait()
+    wait(resolution_interval)
     acls = get_vpp_acls()
     assert 'acl-index 0 count 1' in acls, 'acl-index 0 must contains one rule (fqdn app)'
     assert 'acl-index 1 count 1' in acls, 'acl-index 1 must contains one rule (fqdn app)'
@@ -231,7 +231,7 @@ def check_policy_with_category_rule(agent):
     os.system("sed -i '$d' /etc/hosts")
     os.system(f'echo "{fake_ip} {fake_domain}" >> /etc/hosts')
     os.system(f'echo "{fake_ip_2} {fake_domain}" >> /etc/hosts')
-    wait()
+    wait(resolution_interval)
     acls = get_vpp_acls()
     assert 'acl-index 0 count 2' in acls, 'acl-index 0 must contains two rules (fqdn app) - (multiple)'
     assert 'acl-index 1 count 2' in acls, 'acl-index 1 must contains two rules (fqdn app) - (multiple)'
@@ -248,7 +248,7 @@ def check_policy_with_category_rule(agent):
     # Remove both IPs
     os.system("sed -i '$d' /etc/hosts")
     os.system("sed -i '$d' /etc/hosts")
-    wait()
+    wait(resolution_interval)
     acls = get_vpp_acls()
     assert 'acl-index 0 count 0' in acls, 'acl-index 0 must be created with no rules (fqdn app) (unresolved)'
     assert 'acl-index 1 count 0' in acls, 'acl-index 1 must be created with no rules (fqdn app) (unresolved)'
@@ -258,7 +258,7 @@ def check_policy_with_category_rule(agent):
     assert acls.count(f'permit src {fake_ip_3}/32 dst 0.0.0.0/0') == 2, f'{fake_ip_3}/32 must be exists twice as source (unresolved)'
     assert acls.count(f'permit src 0.0.0.0/0 dst {fake_ip_3}/32') == 2, f'{fake_ip_3}/32 must be exists twice as destination (unresolved)'
 
-def check_policy_with_fqdn_application(agent):
+def check_policy_with_fqdn_application(agent, resolution_interval):
     (ok, err_str) = agent.cli(f'-f {cli_file_add_multilink_policy}')
     assert ok, err_str
 
@@ -269,7 +269,7 @@ def check_policy_with_fqdn_application(agent):
 
     # Add fake ip to the fake domain and ensure that application and firewall ACLs get updated
     os.system(f'echo "{fake_ip} {fake_domain}" >> /etc/hosts')
-    wait()
+    wait(resolution_interval)
     acls = get_vpp_acls()
     assert 'acl-index 0 count 1' in acls, 'acl-index 0 must contains one rule (app)'
     assert 'acl-index 1 count 1' in acls, 'acl-index 1 must contains one rule (app)'
@@ -280,7 +280,7 @@ def check_policy_with_fqdn_application(agent):
     # Change the fake ip of the fake domain and ensure that application and policy ACLs get updated correctly with the new ip
     os.system("sed -i '$d' /etc/hosts")
     os.system(f'echo "{fake_ip_2} {fake_domain}" >> /etc/hosts')
-    wait()
+    wait(resolution_interval)
     acls = get_vpp_acls()
     assert 'acl-index 0 count 1' in acls, 'acl-index 0 must contains one rule (app) - after update'
     assert 'acl-index 1 count 1' in acls, 'acl-index 1 must contains one rule (app) - after update'
@@ -294,7 +294,7 @@ def check_policy_with_fqdn_application(agent):
     os.system("sed -i '$d' /etc/hosts")
     os.system(f'echo "{fake_ip} {fake_domain}" >> /etc/hosts')
     os.system(f'echo "{fake_ip_2} {fake_domain}" >> /etc/hosts')
-    wait()
+    wait(resolution_interval)
     acls = get_vpp_acls()
     assert 'acl-index 0 count 2' in acls, 'acl-index 0 must contains two rules (app) - (multiple)'
     assert 'acl-index 1 count 2' in acls, 'acl-index 1 must contains two rules (app) - (multiple)'
@@ -307,7 +307,7 @@ def check_policy_with_fqdn_application(agent):
     # Remove both IPs
     os.system("sed -i '$d' /etc/hosts")
     os.system("sed -i '$d' /etc/hosts")
-    wait()
+    wait(resolution_interval)
     acls = get_vpp_acls()
     assert 'acl-index 0 count 0' in acls, 'acl-index 0 must be updated with no rules (app) - after remove'
     assert 'acl-index 1 count 0' in acls, 'acl-index 1 must be updated with no rules (app) - after remove'
@@ -316,17 +316,17 @@ def check_policy_with_fqdn_application(agent):
     (ok, err_str) = agent.cli(f'-f {cli_file_remove_firewall_policy}')
     assert ok, err_str
 
-def check_multilink_policy(agent):
+def check_multilink_policy(agent, resolution_interval):
     # Check that policy rule that based on an FQDN application is getting updated correctly based on resolution
-    check_policy_with_fqdn_application(agent)
+    check_policy_with_fqdn_application(agent, resolution_interval)
 
     # More complex test that checks policy based on category, and one of the applications in the category is fqdn
-    check_policy_with_category_rule(agent)
+    check_policy_with_category_rule(agent, resolution_interval)
 
     (ok, err_str) = agent.cli(f'-f {cli_file_remove_multilink_policy}')
     assert ok, err_str
 
-def check_multilink_rules(agent):
+def check_multilink_rules(agent, resolution_interval):
     (ok, err_str) = agent.cli(f'-f {cli_file_add_applications_multiple_fqdn}')
     assert ok, err_str
 
@@ -339,7 +339,7 @@ def check_multilink_rules(agent):
 
     # Add fake ip to the fake domain and ensure that the resolved domain is updated in VPP
     os.system(f'echo "{fake_ip} {fake_domain}" >> /etc/hosts')
-    wait()
+    wait(resolution_interval)
     acls = get_vpp_acls()
     assert 'acl-index 0 count 2' in acls, 'acl-index 0 must contains two rules (static and resolved)'
     assert 'acl-index 1 count 2' in acls, 'acl-index 1 must contains two rules (static and resolved)'
@@ -351,7 +351,7 @@ def check_multilink_rules(agent):
     # Change the fake ip of the fake domain and ensure that application and policy ACLs get updated correctly with the new ip
     os.system("sed -i '$d' /etc/hosts")
     os.system(f'echo "{fake_ip_2} {fake_domain}" >> /etc/hosts')
-    wait()
+    wait(resolution_interval)
     acls = get_vpp_acls()
     assert 'acl-index 0 count 2' in acls, 'acl-index 0 must contains two rules (Static and resolved) - after update'
     assert 'acl-index 1 count 2' in acls, 'acl-index 1 must contains two rules (Static and resolved) - after update'
@@ -362,7 +362,7 @@ def check_multilink_rules(agent):
 
     # now resolve the second rule
     os.system(f'echo "{fake_ip_4} {fake_domain_2}" >> /etc/hosts')
-    wait()
+    wait(resolution_interval)
     acls = get_vpp_acls()
     assert 'acl-index 0 count 4' in acls, 'acl-index 0 must contains 4 rules (Static and two resolved)'
     assert 'acl-index 1 count 4' in acls, 'acl-index 1 must contains 4 rules (Static and two resolved)'
@@ -377,7 +377,7 @@ def check_multilink_rules(agent):
 
     # now add second IP to the first resolved domain
     os.system(f'echo "{fake_ip} {fake_domain}" >> /etc/hosts')
-    wait()
+    wait(resolution_interval)
     acls = get_vpp_acls()
     assert 'acl-index 0 count 5' in acls, 'acl-index 0 must contains 5 rules (Static and two resolved - one with multiple)'
     assert 'acl-index 1 count 5' in acls, 'acl-index 1 must contains 5 rules (Static and two resolved - one with multiple)'
@@ -396,34 +396,36 @@ def check_multilink_rules(agent):
     os.system("sed -i '$d' /etc/hosts")
     os.system("sed -i '$d' /etc/hosts")
     os.system("sed -i '$d' /etc/hosts")
-    wait()
+    wait(resolution_interval)
     acls = get_vpp_acls()
     assert 'acl-index 0 count 1' in acls, 'acl-index 0 must be created with one rule (only static) - after removal'
     assert 'acl-index 1 count 1' in acls, 'acl-index 1 must be created with one rule (only static) - after removal'
 
-def test():
+def test(fqdn_fast_resolution):
+    resolution_interval = fqdn_fast_resolution[0]
+    agent_conf_filename = fqdn_fast_resolution[1]
     with fwtests.TestFwagent() as agent:
         try:
             # take a copy of the /etc/hosts file
             os.system('cp /etc/hosts /etc/hosts.orig')
 
             # inject start router and add-application with FQDN application (unresolved)
-            (ok, err_str) = agent.cli(f'-f {cli_file_initial_cfg}', daemon=True)
+            (ok, err_str) = agent.cli(f'-f {cli_file_initial_cfg}', daemon=True, agent_conf_filename=agent_conf_filename)
             assert ok, err_str
 
-            wait()
+            wait(resolution_interval)
 
             # Check FQDN resolution impact on applications
-            check_applications()
+            check_applications(resolution_interval)
 
             # Check FQDN resolution impact on firewall
-            check_firewall(agent)
+            check_firewall(agent, resolution_interval)
 
             # Check FQDN resolution impact on multilink policy
-            check_multilink_policy(agent)
+            check_multilink_policy(agent, resolution_interval)
 
             # Check multiple FQDN rules
-            check_multilink_rules(agent)
+            check_multilink_rules(agent, resolution_interval)
 
         finally:
             # restore the original /etc/hosts file

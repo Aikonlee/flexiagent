@@ -227,6 +227,7 @@ class Fwglobals(FwObject):
             DEFAULT_LTE_SWITCHOVER_OPERATOR_INTERVAL  = 60 * 2 #  2 minutes
             DEFAULT_MESSAGE_TRANSMISSION_DELAY_BETWEEN_CHUNKS  = 10 # in milliseconds
             DEFAULT_VROUTER_API_READ_TIMEOUT = 30 # in seconds
+            DEFAULT_FQDN_RESOLUTION_INTERVAL = 300 # in seconds, 5 min
             try:
                 with open(filename, 'r') as conf_file:
                     conf = yaml.load(conf_file, Loader=yaml.SafeLoader)
@@ -240,9 +241,12 @@ class Fwglobals(FwObject):
                 # WAN Monitoring
                 self.WAN_MONITOR_UNASSIGNED_INTERFACES = agent_conf.get('monitor_wan',{}).get('monitor_unassigned_interfaces', DEFAULT_WAN_MONITOR_UNASSIGNED_INTERFACES)
                 self.WAN_MONITOR_SERVERS               = agent_conf.get('monitor_wan',{}).get('servers', DEFAULT_WAN_MONITOR_SERVERS)
-                self.WAN_MONITOR_PROBE_TIMEOUT       = agent_conf.get('monitor_wan',{}).get('probe_timeout', DEFAULT_WAN_MONITOR_PROBE_TIMEOUT)
+                self.WAN_MONITOR_PROBE_TIMEOUT         = agent_conf.get('monitor_wan',{}).get('probe_timeout', DEFAULT_WAN_MONITOR_PROBE_TIMEOUT)
                 self.WAN_MONITORING_WINDOW_SIZE        = DEFAULT_WAN_MONITOR_WINDOW_SIZE
                 self.WAN_MONITORING_THRESHOLD          = DEFAULT_WAN_MONITOR_THRESHOLD
+
+                # FQDN Resolver
+                self.FQDN_RESOLUTION_INTERVAL          = agent_conf.get('fqdn_resolver',{}).get('resolution_interval', DEFAULT_FQDN_RESOLUTION_INTERVAL)
 
                 # LTE Switchover
                 self.LTE_SWITCHOVER_INTERVAL           = DEFAULT_LTE_SWITCHOVER_INTERVAL
@@ -286,6 +290,7 @@ class Fwglobals(FwObject):
                 self.WAN_MONITOR_PROBE_TIMEOUT         = DEFAULT_WAN_MONITOR_PROBE_TIMEOUT
                 self.WAN_MONITORING_WINDOW_SIZE        = DEFAULT_WAN_MONITOR_WINDOW_SIZE
                 self.WAN_MONITORING_THRESHOLD          = DEFAULT_WAN_MONITOR_THRESHOLD
+                self.FQDN_RESOLUTION_INTERVAL          = DEFAULT_FQDN_RESOLUTION_INTERVAL
                 self.LTE_SWITCHOVER_INTERVAL           = DEFAULT_LTE_SWITCHOVER_INTERVAL
                 self.LTE_SWITCHOVER_OPERATOR_INTERVAL  = DEFAULT_LTE_SWITCHOVER_OPERATOR_INTERVAL
 
@@ -363,7 +368,7 @@ class Fwglobals(FwObject):
         self.RETRY_INTERVAL_LONG_MAX = 70
         self.DATA_PATH           = self.config.folders.data + '/'
         self.DATA_PATH_RAM       = '/dev/shm/'
-        self.FWAGENT_CONF_FILE   = self.DATA_PATH + self.config.filenames.agent_conf  # Optional, if not present, defaults are taken
+        self.FWAGENT_CONF_FILE   = self.DATA_PATH + self.config.filenames.agent_conf  # Can be overridden later!
         self.DEBUG_CONF_FILE     = self.DATA_PATH + 'debug_conf.yaml'
         self.DEVICE_TOKEN_FILE   = self.DATA_PATH + self.config.filenames.device_token
         self.VERSIONS_FILE       = self.DATA_PATH + '.versions.yaml'
@@ -579,6 +584,15 @@ class Fwglobals(FwObject):
         with open(debug_conf_file, 'r') as debug_conf_file:
             loaded = yaml.load(debug_conf_file, Loader=yaml.SafeLoader)
             fwutils.dict_deep_update(self.cfg.debug, loaded)
+
+    def load_agent_configuration_from_file(self, filename):
+        if not os.path.exists(filename):
+            raise Exception(f"load_agent_configuration_from_file: {filename} not found")
+
+        if self.FWAGENT_CONF_FILE != filename:
+            self.log.debug(f'load_agent_configuration_from_file({filename}): conf file changed from {self.FWAGENT_CONF_FILE} to {filename}')
+            self.FWAGENT_CONF_FILE = filename
+            self.load_configuration_from_file()
 
     def create_sqlite_dict(self, filename, table_name="", autocommit=True):
         '''This function is needed to track all opened SqliteDict files.
