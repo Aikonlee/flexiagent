@@ -80,46 +80,9 @@ def run_wifi(currpath):
 @pytest.fixture
 def fqdn_fast_resolution():
     """Fixture to temporarily modify FQDN resolution interval in the YAML config file for testing"""
-    import yaml
-    import shutil
-    import atexit
+    filename = "agent_conf.fast_fqdn.yaml"
+    script_dir = os.path.dirname(os.path.abspath(__file__))
+    parent_dir = os.path.dirname(script_dir)
+    file_path = os.path.join(parent_dir, filename)
 
-    config_file_path = '/etc/flexiwan/agent/fwagent_conf.yaml'
-
-    if not os.path.exists(config_file_path):
-        raise FileNotFoundError("Could not find fwagent_conf.yaml in any of the expected locations")
-
-    test_file_path = config_file_path + '.backup_pytest'
-
-    # Create backup of original file
-    shutil.copy2(config_file_path, test_file_path)
-
-    # Register cleanup function to run even if Python exits unexpectedly
-    def cleanup():
-        if os.path.exists(test_file_path):
-            os.remove(test_file_path)
-
-    atexit.register(cleanup)
-
-    # Read and modify the YAML configuration
-    with open(test_file_path, 'r') as f:
-        config = yaml.safe_load(f)
-
-    # Modify the resolution interval for testing
-    if 'agent' not in config:
-        config['agent'] = {}
-    if 'fqdn_resolver' not in config['agent']:
-        config['agent']['fqdn_resolver'] = {}
-
-    config['agent']['fqdn_resolver']['resolution_interval'] = 10
-
-    # Write the modified configuration
-    with open(test_file_path, 'w') as f:
-        yaml.dump(config, f, default_flow_style=False)
-
-    try:
-        yield 10, test_file_path  # Return the interval value set for testing
-    finally:
-        cleanup()
-        # Unregister the atexit handler since we've already cleaned up
-        atexit.unregister(cleanup)
+    yield 10, file_path  # Return the interval value set for testing
