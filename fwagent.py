@@ -973,9 +973,9 @@ def show(agent, configuration, database, status, networks, watchdog):
             except Pyro4.errors.CommunicationError:
                 fwglobals.log.info("not running")
             except FileNotFoundError:
-                fwglobals.log.info("running, but agent does not exist yet(?)")
+                fwglobals.log.info("initializing")
             except RuntimeError:
-                fwglobals.log.info("running, but agent was not started yet(?)")
+                fwglobals.log.info("starting")
 
         elif status == 'router':
             fwglobals.log.info('Router state: %s (%s)' % (fwutils.get_router_status()[0], fwutils.get_router_status()[1]))
@@ -1079,7 +1079,7 @@ class FwagentDaemon(FwObject):
         # disable pretty all API-s excepting the not hurting, like "show".
         #
         if not (fwglobals.g.agent_initialized or func in ['show', 'ping']):
-            raise Exception("agent is not initialized yet(?)")
+            raise Exception("initializing")
         return getattr(self, func)(**kwargs)
 
     def start_agent(self, start_router=False, start_applications=False):
