@@ -114,6 +114,8 @@ class FwagentCli(FwObject):
             elif self.agent:
                 api_func = getattr(self.agent, api_name)
                 ret = api_func(**api_args)
+            else:
+                return { 'succeeded': False, 'error': "Command not executed. Device management not running" }
             return { 'succeeded': True, 'return-value': ret }
 
         except Exception as e:
