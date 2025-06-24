@@ -1358,7 +1358,8 @@ def daemon_is_alive():
     except Exception as e:
         raise e
 
-def cli(clean_request_db=True, api=None, script_fname=None, template_fname=None, ignore_errors=False, fallback_to_local_agent=False):
+def cli(clean_request_db=True, api=None, script_fname=None, template_fname=None,
+        ignore_errors=False, fallback_to_local_agent=False, quite=False):
     """Handles 'fwagent cli' command.
     This command is not used in production. It assists unit testing.
     The 'fwagent cli' reads function names and their arguments from prompt and
@@ -1387,6 +1388,9 @@ def cli(clean_request_db=True, api=None, script_fname=None, template_fname=None,
                                 and it enables to use local sources and not /usr/share/flexiwan.
     :returns: None.
     """
+    if quite:
+        fwglobals.log.set_target(to_terminal=False)
+
     fwglobals.log.info("started in cli mode (clean_request_db=%s, api=%s, ignore_errors=%s)" % \
                         (str(clean_request_db), str(api), ignore_errors))
 
@@ -1412,6 +1416,7 @@ def cli(clean_request_db=True, api=None, script_fname=None, template_fname=None,
     import fwagent_cli
     with fwagent_cli.FwagentCli(fallback_to_local_agent=fallback_to_local_agent) as cli:
         if api:
+            print(api)
             ret = cli.execute(api)
 
             # We return dictionary with serialized return value of the invoked API,
@@ -1424,7 +1429,9 @@ def cli(clean_request_db=True, api=None, script_fname=None, template_fname=None,
                     ret_val = json.dumps({'ok': 1})
             else:
                 ret_val = json.dumps({'ok': 0, 'error': ret['error']})
-            fwglobals.log.info('return-value-start ' + ret_val + ' return-value-end')
+            stdout_ret_val = 'return-value-start ' + ret_val + ' return-value-end'
+            fwglobals.log.info(stdout_ret_val)
+            print(stdout_ret_val)
         else:
             cli.run_loop()
     if clean_request_db:
@@ -1593,7 +1600,8 @@ if __name__ == '__main__':
             api=args.api,
             template_fname=args.template_fname,
             ignore_errors=args.ignore_errors,
-            fallback_to_local_agent=args.fallback_to_local_agent),
+            fallback_to_local_agent=args.fallback_to_local_agent,
+            quite=args.quite),
     }
     for cli_command_name in fwglobals.cli_commands.keys():
         command_functions.update({cli_command_name: lambda args: handle_cli_command(args)})
@@ -1676,6 +1684,8 @@ if __name__ == '__main__':
     parser_cli.add_argument('-l', '--local', dest='fallback_to_local_agent', action='store_true', default=False,
                         # "create local temporary instance of agent if daemon was not found" - FOR DEVELOPERS ONLY!
                         help=argparse.SUPPRESS)   # hide this parameter from "--help"!
+    parser_cli.add_argument('-q', '--quite', action='store_true', default=False,
+                        help="don't print logs onto screen")
     parser_dump = subparsers.add_parser('dump', help='Dump various system info into x.tar.gz file')
     parser_dump.add_argument('-f', '--file', dest='filename', default=None,
                         help="The name of the result archive file. \n" +

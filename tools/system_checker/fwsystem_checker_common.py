@@ -86,7 +86,7 @@ class Checker:
         """
         fwglobals.initialize(quiet=True)
         self.log = fwlog.FwLogFile(fwglobals.g.SYSTEM_CHECKER_LOG_FILE, level=fwlog.FWLOG_LEVEL_DEBUG)
-        self.log.set_target(to_terminal=True)
+        self.log.set_target(to_terminal=fwglobals.log.to_terminal_enabled)  # if STDOUT was suppressed globally, preserve this suppression
 
         self.modems = fwglobals.g.modems if fwglobals.g.modems else FwModemManager(scan=True)
 
