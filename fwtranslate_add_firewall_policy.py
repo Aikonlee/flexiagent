@@ -32,7 +32,8 @@ import fw_nat_command_helpers
 from fwfirewall import FwFirewall
 from fwcfg_request_handler import FwCfgMultiOpsWithRevert
 
-DEFAULT_ALLOW_ID = 'fw_default_allow_id'
+DEFAULT_ALLOW_ID  = 'fw_default_allow_id'
+APP_FIREWALL_DEV_ID_PREFIX = 'app_'
 
 def get_ingress_acl_key(rule):
     return rule['id'] + ':ingress'
@@ -357,6 +358,17 @@ def vpp_attach_acls (sw_if_index, ingress_keys, egress_keys, handler, firewall):
         revert_params= { 'config' : revert_config }
     )
 
+def get_app_firewall_dev_id(app_identifier):
+    return f'{APP_FIREWALL_DEV_ID_PREFIX}{app_identifier}'
+
+def vpp_if_name_to_app_firewall_dev_id(vpp_if_name):
+    vpp_interfaces = fwglobals.g.applications_api.get_interfaces(vpp_interfaces=True, linux_interfaces=False)
+    for app_identifier, app_vpp_if_names in vpp_interfaces.items():
+        for app_vpp_if_name in app_vpp_if_names:
+            if vpp_if_name == app_vpp_if_name:
+                return get_app_firewall_dev_id(app_identifier)
+    return None
+
 def get_app_sw_if_index_list (app_id=None, type='lan'):
     """
     Return the list of sw_if_index associated with the given application identifier and
@@ -374,13 +386,13 @@ def get_app_sw_if_index_list (app_id=None, type='lan'):
     app_interfaces = fwglobals.g.applications_api.get_interfaces\
         (type=type, vpp_interfaces=True, linux_interfaces=False)
     for app_identifier, vpp_if_names in app_interfaces.items():
-        if app_id and (app_id != f'app_{app_identifier}'):
+        if app_id and (app_id != get_app_firewall_dev_id(app_identifier)):
             continue
         for vpp_if_name in vpp_if_names:
             sw_if_index = fwutils.vpp_if_name_to_sw_if_index (vpp_if_name)
             if sw_if_index is not None:
                 sw_if_index_list.append(sw_if_index)
-                app_id_list.append(f'app_{app_identifier}')
+                app_id_list.append(get_app_firewall_dev_id(app_identifier))
             else:
                 fwglobals.g.log.error('Failed to get sw_if_index from vpp_if_name : %s(app_id: %s)'\
                                       % (vpp_if_names, app_identifier))
@@ -408,7 +420,7 @@ def setup_lan_acl_attachments(attachments, global_ingress_keys, global_egress_ke
                 value['egress'].append(DEFAULT_ALLOW_ID)
 
                 # handle application interfaces
-                if dev_id.startswith('app_'):
+                if dev_id.startswith(APP_FIREWALL_DEV_ID_PREFIX):
                     sw_if_index_list, _ = get_app_sw_if_index_list(dev_id)
                     for _, sw_if_index in enumerate(sw_if_index_list):
                         vpp_attach_acls (sw_if_index, value['ingress'], value['egress'], handler,
@@ -438,7 +450,7 @@ def setup_lan_acl_attachments(attachments, global_ingress_keys, global_egress_ke
             # Process global rules
             for dev_id in lan_dev_id_list:
                 if not dev_id in attachments.keys():
-                    if dev_id.startswith('app_'):
+                    if dev_id.startswith(APP_FIREWALL_DEV_ID_PREFIX):
                         sw_if_index_list, _ = get_app_sw_if_index_list(dev_id)
                         for _, sw_if_index in enumerate(sw_if_index_list):
                             vpp_attach_acls (sw_if_index,  global_ingress_keys, global_egress_keys,
@@ -625,6 +637,9 @@ def setup_firewall_rules (is_add, dev_id, vpp_if_name, sw_if_index, if_type, han
     with FwFirewall() as firewall:
         if not firewall.is_firewall_processed():
             return
+        if not dev_id:
+            # check if vpp_if_name is an application interface
+            dev_id = vpp_if_name_to_app_firewall_dev_id(vpp_if_name)
         if not dev_id:
             dev_id = fwutils.vpp_if_name_to_dev_id (vpp_if_name)
         # Setup Firewall ACLs
