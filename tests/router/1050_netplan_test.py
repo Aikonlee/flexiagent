@@ -50,6 +50,10 @@ import glob
 import os
 import sys
 import shutil
+
+code_root = os.path.realpath(__file__).replace('\\','/').split('/tests/')[0]
+test_root = code_root + '/tests/'
+sys.path.append(test_root)
 import fwtests
 
 CODE_ROOT = os.path.realpath(__file__).replace('\\', '/').split('/tests/')[0]
@@ -63,7 +67,7 @@ MULTIPLE_NETPLAN = os.path.join(CLI_PATH, 'multiple_netplans/')
 
 # pylint: disable-msg=unused-argument
 # These are unused arguments are fixture name contains in conftest.py file
-def test_netplan(netplan_backup):
+def test_netplan(netplan_backup=None):
     '''
     This tests netplan under different scenarios, with combination of netplans
     '''
