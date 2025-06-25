@@ -196,7 +196,7 @@ class TestFwagent:
         # If there is no fwagent in background, the local instance of it will be
         # created, API command will be run on it, and instance will be destroyed.
         #
-        cmd = 'sudo %s cli --local --quite %s -t %s' % (self.agent_py, args, template_path)
+        cmd = 'sudo %s cli --local --quiet %s -t %s' % (self.agent_py, args, template_path)
         out = subprocess.check_output(cmd, shell=True).decode().strip()
 
         # Deserialize object printed by CLI onto STDOUT
@@ -241,7 +241,7 @@ class TestFwagent:
         '''
         requests_str = json.dumps(requests).replace("\"", "\\\"")
 
-        cmd = f'{self.agent_py} cli --local --quite --api inject_requests "json_requests={requests_str}"'
+        cmd = f'{self.agent_py} cli --local --quiet --api inject_requests "json_requests={requests_str}"'
         out = subprocess.check_output(cmd, shell=True).decode().strip()
 
         # deserialize reply: ".... return-value-start <reply> return-value-end" -> reply
