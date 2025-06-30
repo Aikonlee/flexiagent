@@ -840,10 +840,15 @@ def reset(soft=False, quiet=False, pppoe=False):
     if not reset_device:
         return
 
+    if not pppoe and fwpppoe.is_pppoe_configured():
+        fwglobals.log.info("Note: this command doesn't clear pppoe configuration, use 'fwagent reset -p' to clear it")
+
+
     daemon_was_alive = daemon_is_alive()
     if daemon_was_alive:
         stop(stop_router=True, stop_applications=True)  # Stop daemon main loop
         daemon_rpc_safe('reset_device', pppoe=pppoe)
+        pppoe = False  # no need to reset it again later, if it was reset by reset_device()
     else:
         if fw_os_utils.vpp_does_run():
             print("stopping the router...")
@@ -858,9 +863,6 @@ def reset(soft=False, quiet=False, pppoe=False):
         os.remove(fwglobals.g.DEVICE_TOKEN_FILE)
 
     fwlte.disconnect_all()
-
-    if not pppoe and fwpppoe.is_pppoe_configured():
-        fwglobals.log.info("Note: this command doesn't clear pppoe configuration, use 'fwagent reset -p' to clear it")
 
     if daemon_was_alive:
         start(start_router=False, start_applications=True)  # Start daemon main loop

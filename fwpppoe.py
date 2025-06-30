@@ -633,13 +633,14 @@ class FwPppoeClient(FwObject):
     def clean(self):
         """Remove PPPoE configuration files and restore Netplan file.
         """
-        if not self.is_pppoe_configured():
-            return
+        with self.lock:
+            if not self.is_pppoe_configured():
+                return
 
-        self._remove_files()
-        self._restore_netplan()
-        self.interfaces.clear()
-        self._remove_connections()
+            self._remove_files()
+            self._restore_netplan()
+            self.interfaces.clear()
+            self._remove_connections()
 
     def _fetch_by_dev_id(self, lookup, if_name=None, dev_id=None):
         if not lookup:
