@@ -380,17 +380,19 @@ def is_interface_assigned_to_vpp(dev_id):
 
     return is_assigned
 
-def get_wan_interfaces():
-    """ Get wan interfaces from linux. For dev id with address family of AF_INET,
+def get_all_interfaces():
+    """ Get all interfaces from linux. For dev id with address family of AF_INET,
         also store gateway, if exists.
         : return : Dictionary of dev_id->IP,GW
     """
     dev_id_ip_gw, wan_ips = {}, []
 
-    wan_list = fwglobals.g.router_cfg.get_interfaces(type='wan')
+    interfaces = psutil.net_if_addrs()
+    for nic_name, _ in list(interfaces.items()):
+        dev_id = get_interface_dev_id(nic_name)
+        if not dev_id:
+            continue
 
-    for wan in wan_list:
-        dev_id = wan.get('dev_id')
         interface = get_linux_interfaces(if_dev_id=dev_id)
 
         if not interface:
