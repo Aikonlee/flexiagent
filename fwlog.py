@@ -23,6 +23,7 @@
 import inspect
 import os
 import syslog
+import traceback
 
 from datetime import datetime
 
@@ -55,74 +56,80 @@ class Fwlog:
             date = datetime.today().strftime('%b %d %H:%M:%S') + ': '
         return date
 
-    def excep(self, log_message, to_terminal=True, to_syslog=True):
+    def excep(self, log_message, to_terminal=True, to_syslog=True, print_bt=False):
         """Print exception message.
 
         :param log_message:       Message contents.
         :param to_terminal:       Print to terminal.
         :param to_syslog:         Print to syslog.
+        :param print_bt:          Print backtrace after the log_message. For debugging.
 
         :returns: None.
         """
-        self._log("excep: " + log_message, to_terminal, to_syslog, truncate_long_line=False)
+        self._log("excep: " + log_message, to_terminal, to_syslog, truncate_long_line=False, print_bt=print_bt)
 
-    def error(self, log_message, to_terminal=True, to_syslog=True):
+    def error(self, log_message, to_terminal=True, to_syslog=True, print_bt=False):
         """Print error message.
 
         :param log_message:       Message contents.
         :param to_terminal:       Print to terminal.
         :param to_syslog:         Print to syslog.
+        :param print_bt:          Print backtrace after the log_message. For debugging.
 
         :returns: None.
         """
-        self._log("error: " + log_message, to_terminal, to_syslog, truncate_long_line=False)
+        self._log("error: " + log_message, to_terminal, to_syslog, truncate_long_line=False, print_bt=print_bt)
 
-    def warning(self, log_message, to_terminal=True, to_syslog=True):
+    def warning(self, log_message, to_terminal=True, to_syslog=True, print_bt=False):
         """Print warning message.
 
         :param log_message:       Message contents.
         :param to_terminal:       Print to terminal.
         :param to_syslog:         Print to syslog.
+        :param print_bt:          Print backtrace after the log_message. For debugging.
 
         :returns: None.
         """
-        self._log("*** warning: " + log_message + " ***", to_terminal, to_syslog, truncate_long_line=False)
+        self._log("*** warning: " + log_message + " ***", to_terminal, to_syslog, truncate_long_line=False, print_bt=print_bt)
 
-    def info(self, log_message, to_terminal=True, to_syslog=True):
+    def info(self, log_message, to_terminal=True, to_syslog=True, print_bt=False):
         """Print info message.
 
         :param log_message:       Message contents.
         :param to_terminal:       Print to terminal.
         :param to_syslog:         Print to syslog.
+        :param print_bt:          Print backtrace after the log_message. For debugging.
 
         :returns: None.
         """
         if self.level >= FWLOG_LEVEL_INFO:
-            self._log(log_message, to_terminal, to_syslog)
+            self._log(log_message, to_terminal, to_syslog, print_bt=print_bt)
 
-    def debug(self, log_message, to_terminal=True, to_syslog=True):
+    def debug(self, log_message, to_terminal=True, to_syslog=True, print_bt=False):
         """Print debug message.
 
         :param log_message:       Message contents.
         :param to_terminal:       Print to terminal.
         :param to_syslog:         Print to syslog.
+        :param print_bt:          Print backtrace after the log_message. For debugging.
 
         :returns: None.
         """
         if self.level >= FWLOG_LEVEL_DEBUG:
-            self._log(log_message, to_terminal, to_syslog)
+            self._log(log_message, to_terminal, to_syslog, print_bt=print_bt)
 
-    def trace(self, log_message, to_terminal=True, to_syslog=True):
+    def trace(self, log_message, to_terminal=True, to_syslog=True, print_bt=False):
         """Print debug message.
 
         :param log_message:       Message contents.
         :param to_terminal:       Print to terminal.
         :param to_syslog:         Print to syslog.
+        :param print_bt:          Print backtrace after the log_message. For debugging.
 
         :returns: None.
         """
         if self.level >= FWLOG_LEVEL_TRACE:
-            self._log(log_message, to_terminal, to_syslog)
+            self._log(log_message, to_terminal, to_syslog, print_bt=print_bt)
 
     def set_level(self, level):
         """Set severity level to show messages that are above this level.
@@ -164,44 +171,52 @@ class FwLogSyslog(Fwlog):
         if not os.path.exists(huge_line_log_filename) or os.access(huge_line_log_filename, os.W_OK):
             self.huge_line_log = FwLogFile(huge_line_log_filename)
 
-    def _log(self, log_message, to_terminal=True, to_syslog=True, truncate_long_line=True):
+    def _log(self, log_message, to_terminal=True, to_syslog=True, truncate_long_line=True, print_bt=False):
         """Print log message.
 
         :param log_message:       Message contents.
         :param to_terminal:       Print to terminal.
         :param to_syslog:         Print to syslog.
+        :param print_bt:          Print backtrace after the log_message. For debugging.
 
         :returns: None.
         """
+        stack = ''.join(traceback.format_stack()) if print_bt else ""
 
         if to_terminal and self.to_terminal_enabled:
             print(log_message)
+            if stack:
+                print(stack)
 
         if to_syslog and self.to_syslog_enabled:
 
-            chunk_len = 4096  # Should be big enough to include `add-tunnel` with certificate for IKEv2 tunnels
+            try:
+                chunk_len = 4096  # Should be big enough to include `add-tunnel` with certificate for IKEv2 tunnels
 
-            # Prepend prefix (name of class that produced log line) and truncate the log line to 4K.
-            # Note syslog discards lines beyond 8K by default, so take a caution if you modify this code!
-            #
-            log_message = self._build_log_line_prefix() + log_message
-            if len(log_message) < chunk_len:
-                syslog.syslog(log_message)
-                return
+                # Prepend prefix (name of class that produced log line) and truncate the log line to 4K.
+                # Note syslog discards lines beyond 8K by default, so take a caution if you modify this code!
+                #
+                log_message = self._build_log_line_prefix() + log_message
+                if len(log_message) < chunk_len:
+                    syslog.syslog(log_message)
+                    return
 
-            if truncate_long_line:
-                truncated_message = log_message[0:chunk_len] + ' <truncated>'
-                syslog.syslog(truncated_message)
-                if self.huge_line_log:
-                    self.huge_line_log._log(log_message)
-                return
+                if truncate_long_line:
+                    truncated_message = log_message[0:chunk_len] + ' <truncated>'
+                    syslog.syslog(truncated_message)
+                    if self.huge_line_log:
+                        self.huge_line_log._log(log_message)
+                    return
 
-            msgs = [log_message[i:i+chunk_len] for i in range(0, len(log_message), chunk_len)]
-            for idx, msg in enumerate(msgs):
-                if idx == 0:
-                    syslog.syslog(msg)
-                else:
-                    syslog.syslog(">> " + msg)
+                msgs = [log_message[i:i+chunk_len] for i in range(0, len(log_message), chunk_len)]
+                for idx, msg in enumerate(msgs):
+                    if idx == 0:
+                        syslog.syslog(msg)
+                    else:
+                        syslog.syslog(">> " + msg)
+            finally:
+                if stack:
+                    syslog.syslog(stack)
 
 class FwLogDevNull(Fwlog):
     def __init__(self, identification="fwagent"):
@@ -212,12 +227,13 @@ class FwLogDevNull(Fwlog):
     def __str__(self):
         return "dev_null"
 
-    def _log(self, log_message, to_terminal=True, to_syslog=True, truncate_long_line=True):
+    def _log(self, log_message, to_terminal=True, to_syslog=True, truncate_long_line=True, print_bt=False):
         """Print log message.
 
         :param log_message:       Message contents.
         :param to_terminal:       Print to terminal.
         :param to_syslog:         Print to syslog.
+        :param print_bt:          Print backtrace after the log_message. For debugging.
 
         :returns: None.
         """
@@ -249,46 +265,54 @@ class FwLogFile(Fwlog):
         self.f = open(main_filename, 'w')
         self.cur_size = 0
 
-    def _log(self, log_message, to_terminal=True, to_syslog=True, truncate_long_line=False):
+    def _log(self, log_message, to_terminal=True, to_syslog=True, truncate_long_line=False, print_bt=False):
         """Print log message.
 
         :param log_message:       Message contents.
         :param to_terminal:       Print to terminal - NOT IN USE for FwLogFile
         :param to_syslog:         Print to syslog
+        :param print_bt:          Print backtrace after the log_message. For debugging.
 
         :returns: None.
         """
+        stack = ''.join(traceback.format_stack()) if print_bt else ""
 
         if to_terminal and self.to_terminal_enabled:
             print(log_message)
+            if stack:
+                print(stack)
 
         log_prefix  = self._build_log_line_prefix(add_date=True)
         log_message = log_message.replace('\r\n', '#012').replace('\n', '#012')  # Mimic syslog format
         log_message = log_prefix + log_message
 
         if to_syslog and self.to_syslog_enabled:
+            try:
+                # Split long line into chunks of 8K to make it compatible with various editors.
+                #
+                chunk_len = 8000
+                total_len = len(log_message)
 
-            # Split long line into chunks of 8K to make it compatible with various editors.
-            #
-            chunk_len = 8000
-            total_len = len(log_message)
+                if total_len <= chunk_len:
+                    self.f.write(log_message + '\n')
+                elif truncate_long_line:
+                    truncated_msg = log_message[0:chunk_len] + f" <{total_len} bytes were truncated to {chunk_len}>\n"
+                    self.f.write(log_prefix + truncated_msg)
+                else:
+                    msgs = [log_message[i:i+chunk_len] for i in range(0, total_len, chunk_len)]
+                    self.f.write(log_prefix + "--multiline-start--\n")
+                    for msg in msgs:
+                        self.f.write(msg + '\n')
+                    self.f.write(log_prefix + "--multiline-end--\n")
+                self.f.flush()
+                self.cur_size += total_len
 
-            if total_len <= chunk_len:
-                self.f.write(log_message + '\n')
-            elif truncate_long_line:
-                truncated_msg = log_message[0:chunk_len] + f" <{total_len} bytes were truncated to {chunk_len}>\n"
-                self.f.write(log_prefix + truncated_msg)
-            else:
-                msgs = [log_message[i:i+chunk_len] for i in range(0, total_len, chunk_len)]
-                self.f.write(log_prefix + "--multiline-start--\n")
-                for msg in msgs:
-                    self.f.write(msg + '\n')
-                self.f.write(log_prefix + "--multiline-end--\n")
-            self.f.flush()
-
-            self.cur_size += total_len
-            if self.cur_size > self.max_size:
-                self._rotate()
+            finally:
+                if stack:
+                    self.f.write(stack + '\n')
+                    self.f.flush()
+                if self.cur_size > self.max_size:
+                    self._rotate()
 
 
 class FwObjectLogger:
@@ -309,20 +333,20 @@ class FwObjectLogger:
     def __ne__(self, other):
         return str(self.log) != str(other.log)
 
-    def excep(self, log_message, to_terminal=True, to_syslog=True):
-        self.log.excep(self.prefix + log_message, to_terminal=to_terminal, to_syslog=to_syslog)
+    def excep(self, log_message, to_terminal=True, to_syslog=True, print_bt=False):
+        self.log.excep(self.prefix + log_message, to_terminal=to_terminal, to_syslog=to_syslog, print_bt=print_bt)
 
-    def error(self, log_message, to_terminal=True, to_syslog=True):
-        self.log.error(self.prefix + log_message, to_terminal=to_terminal, to_syslog=to_syslog)
+    def error(self, log_message, to_terminal=True, to_syslog=True, print_bt=False):
+        self.log.error(self.prefix + log_message, to_terminal=to_terminal, to_syslog=to_syslog, print_bt=print_bt)
 
-    def warning(self, log_message, to_terminal=True, to_syslog=True):
-        self.log.warning(self.prefix + log_message, to_terminal=to_terminal, to_syslog=to_syslog)
+    def warning(self, log_message, to_terminal=True, to_syslog=True, print_bt=False):
+        self.log.warning(self.prefix + log_message, to_terminal=to_terminal, to_syslog=to_syslog, print_bt=print_bt)
 
-    def info(self, log_message, to_terminal=True, to_syslog=True):
-        self.log.info(self.prefix + log_message, to_terminal=to_terminal, to_syslog=to_syslog)
+    def info(self, log_message, to_terminal=True, to_syslog=True, print_bt=False):
+        self.log.info(self.prefix + log_message, to_terminal=to_terminal, to_syslog=to_syslog, print_bt=print_bt)
 
-    def debug(self, log_message, to_terminal=True, to_syslog=True):
-        self.log.debug(self.prefix + log_message, to_terminal=to_terminal, to_syslog=to_syslog)
+    def debug(self, log_message, to_terminal=True, to_syslog=True, print_bt=False):
+        self.log.debug(self.prefix + log_message, to_terminal=to_terminal, to_syslog=to_syslog, print_bt=print_bt)
 
-    def trace(self, log_message, to_terminal=True, to_syslog=True):
-        self.log.trace(self.prefix + log_message, to_terminal=to_terminal, to_syslog=to_syslog)
+    def trace(self, log_message, to_terminal=True, to_syslog=True, print_bt=False):
+        self.log.trace(self.prefix + log_message, to_terminal=to_terminal, to_syslog=to_syslog, print_bt=print_bt)

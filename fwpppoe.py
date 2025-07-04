@@ -129,10 +129,14 @@ class FwPppoeConnection():
             for if_name in if_names:
                 fwglobals.g.cache.pppoe_if_names.pop(if_name)
 
-    def save(self):
+    def _is_configured_in_linux(self):
+        return os.path.exists(self.path + self.filename)
+
+    def configure_in_linux(self):
         """Create PPPoE connection configuration file.
         """
-        self.remove()
+        if self._is_configured_in_linux():
+            self.remove()
         try:
             with open(self.path + self.filename, 'w') as file:
                 file.write('noipdefault' + os.linesep)
@@ -179,6 +183,9 @@ class FwPppoeConnection():
         """
         if self._is_open():
             return
+
+        if not self._is_configured_in_linux():
+            self.configure_in_linux()
 
         sys_cmd = f'ip -4 addr flush label "{self.if_name}"'
         rc, _ = fwutils.os_system(sys_cmd, 'PPPoE open')
@@ -592,7 +599,7 @@ class FwPppoeClient(FwObject):
         for dev_id, conn in self.connections.items():
             conn.addr = ''
             conn.gw = ''
-            conn.save()
+            conn.configure_in_linux()
 
         for dev_id, pppoe_iface in self.interfaces.items():
             pppoe_iface.is_connected = False
@@ -811,7 +818,7 @@ class FwPppoeClient(FwObject):
         rc = conn.setup_tun_if_params()
         if not rc:
             return (False, f'PPPoE: {dev_id} TUN was not created')
-        conn.save()
+        conn.configure_in_linux()
 
         return (True, None)
 
@@ -826,7 +833,7 @@ class FwPppoeClient(FwObject):
         """
         conn = self.connections.get(dev_id)
         conn.reset_tun_if_params()
-        conn.save()
+        conn.configure_in_linux()
 
         return (True, None)
 
