@@ -864,6 +864,8 @@ def reset(soft=False, quiet=False, pppoe=False):
 
     fwlte.disconnect_all()
 
+    fwutils.netplan_apply("reset")
+
     if daemon_was_alive:
         start(start_router=False, start_applications=True)  # Start daemon main loop
 
