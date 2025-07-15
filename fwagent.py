@@ -1158,6 +1158,9 @@ class FwagentDaemon(FwObject):
 
 
     def reset_device(self, pppoe=True):
+        '''Implementation of 'fwagent reset' command. Cleans databases, caches, etc.
+        of running agent daemon.
+        '''
         self.log.debug(f"reset_device: pppoe={pppoe}")
         if pppoe:
             fwglobals.g.pppoe.clean()
