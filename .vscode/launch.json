@@ -87,13 +87,13 @@
             }
         },
         {
-            "name": "fwagent reset -s",
+            "name": "fwagent reset -p",
             "type": "python",
             "request": "launch",
             "program": "${workspaceFolder}/fwagent.py",
             "args": [
                 "reset",
-                "-s"
+                "-p"
             ],
             "cwd": "${workspaceRoot}",
             "env": {

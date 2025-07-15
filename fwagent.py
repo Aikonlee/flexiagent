@@ -840,9 +840,15 @@ def reset(soft=False, quiet=False, pppoe=False):
     if not reset_device:
         return
 
+    if not pppoe and fwpppoe.is_pppoe_configured():
+        fwglobals.log.info("Note: this command doesn't clear pppoe configuration, use 'fwagent reset -p' to clear it")
+
+
     daemon_was_alive = daemon_is_alive()
     if daemon_was_alive:
         stop(stop_router=True, stop_applications=True)  # Stop daemon main loop
+        daemon_rpc_safe('reset_device', pppoe=pppoe)
+        pppoe = False  # no need to reset it again later, if it was reset by reset_device()
     else:
         if fw_os_utils.vpp_does_run():
             print("stopping the router...")
@@ -858,8 +864,7 @@ def reset(soft=False, quiet=False, pppoe=False):
 
     fwlte.disconnect_all()
 
-    if not pppoe and fwpppoe.is_pppoe_configured():
-        fwglobals.log.info("Note: this command doesn't clear pppoe configuration, use 'fwagent reset -p' to clear it")
+    fwutils.netplan_apply("reset")
 
     if daemon_was_alive:
         start(start_router=False, start_applications=True)  # Start daemon main loop
@@ -1152,11 +1157,21 @@ class FwagentDaemon(FwObject):
         self.log.debug(f"{log_prefix}: stopped")
 
 
+    def reset_device(self, pppoe=True):
+        '''Implementation of 'fwagent reset' command. Cleans databases, caches, etc.
+        of running agent daemon.
+        '''
+        self.log.debug(f"reset_device: pppoe={pppoe}")
+        if pppoe:
+            fwglobals.g.pppoe.clean()
+        self.log.debug(f"reset_device: done")
+
+
     def show(self, what=None, **args):
         if what == 'version':
             return fwutils.get_device_versions(fwglobals.g.VERSIONS_FILE)['components']['agent']['version']
         if what == 'cache':
-            return json.dumps(fwglobals.g.cache.db, indent=2, sort_keys=True, default=lambda x: x.__dict__)
+            return json.dumps(fwglobals.g.cache.db, indent=2, sort_keys=True, cls=fwutils.FwJsonEncoder)
         if what == 'threads':
             threads_summary = {}
             threads_verbose = {}

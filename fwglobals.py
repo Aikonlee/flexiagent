@@ -325,6 +325,11 @@ class Fwglobals(FwObject):
                     'disabled_routes': {},
                 },
                 'LTE': {},
+                'PPPOE': {
+                    'dev_ids': {},
+                    'if_names': {},
+                    'vpp_if_names': {},
+                },
                 'BLACKLIST_INTERFACES': {},
                 'THREADS': {
                     'snapshots': {},
@@ -343,6 +348,9 @@ class Fwglobals(FwObject):
             self.linux_interfaces_by_name   = self.db['LINUX_INTERFACES_BY_NAME']
             self.wan_monitor                = self.db['WAN_MONITOR']
             self.lte                        = self.db['LTE']
+            self.pppoe_dev_ids              = self.db['PPPOE']['dev_ids']
+            self.pppoe_if_names             = self.db['PPPOE']['if_names']
+            self.pppoe_vpp_if_names         = self.db['PPPOE']['vpp_if_names']
             self.blacklist_interfaces       = self.db['BLACKLIST_INTERFACES']
             self.thread_snapshots           = self.db['THREADS']['snapshots']
             self.thread_to_locks            = self.db['THREADS']['thread_to_locks']
