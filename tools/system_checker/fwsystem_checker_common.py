@@ -84,7 +84,7 @@ class Checker:
     def __init__(self, debug=False):
         """Constructor method
         """
-        fwglobals.initialize(quiet=True)
+        fwglobals.initialize()
         self.log = fwlog.FwLogFile(fwglobals.g.SYSTEM_CHECKER_LOG_FILE, level=fwlog.FWLOG_LEVEL_DEBUG)
         self.log.set_target(to_terminal=fwglobals.log.to_terminal_enabled)  # if STDOUT was suppressed globally, preserve this suppression
 

@@ -371,7 +371,7 @@ if __name__ == '__main__':
     # no reason. Note it is too late to check system, if router was started :)
     #
     try:
-        subprocess.check_call(['pidof', 'vpp'])
+        subprocess.check_call(['pidof', 'vpp'], stdout=subprocess.DEVNULL)
         # If we reached this point, i.e. if no exception occurred, the vpp pid was found
         print ("error: cannot run fwsystem_checker when the router is running, please stop router first")
         sys.exit(FW_EXIT_CODE_OK)
