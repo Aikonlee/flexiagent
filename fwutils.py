@@ -4584,7 +4584,7 @@ def create_span_in_vpp(src_dev_id, dest_vpp_if_name, recreate_if_exists=False):
     cmd = f'set int span {src_vpp_if_name} destination {dest_vpp_if_name}'
     out = vpp_cli_execute_one(cmd)
     if out: # assume error
-        raise Exception('Cannot create span device in vpp: src={src_vpp_if_name} dest={dest_vpp_if_name} output={out}')
+        raise Exception(f'Cannot create span device in vpp: src={src_vpp_if_name} dest={dest_vpp_if_name} output={out}')
 
     fwglobals.log.info(f'create_span_in_vpp(): src={src_vpp_if_name} dest={dest_vpp_if_name} created in vpp.')
     return True
