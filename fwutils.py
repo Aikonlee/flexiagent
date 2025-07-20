@@ -613,7 +613,13 @@ def get_linux_interfaces(cached=True, if_dev_id=None):
 
     :return: Dictionary of interfaces by full form dev id, or specific interface if 'dev_id' was provided.
     """
-    with fwglobals.g.cache.lock:
+    # We use fwglobals.g.handle_request_lock to ensure that if cache is going to be rebuilt,
+    # there is no undergoing configuration. The cache rebuilding fetches information from the many
+    # different parts of the system - VPP, Linux, drivers, agent databases and caches.
+    # Any of these can be impacted by the undergoing configuration, taking the cache to the undefined state.
+    # So, we prevent that by using the handle_request_lock.
+    #
+    with fwglobals.g.handle_request_lock:
 
         interfaces = fwglobals.g.cache.linux_interfaces
 
