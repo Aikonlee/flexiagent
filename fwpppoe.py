@@ -621,12 +621,9 @@ class FwPppoeClient(FwObject):
         return nameservers
 
     def _update_resolvd(self, ppp_if_name, nameservers = []):
-        cmd = f'systemd-resolve --interface {ppp_if_name}'
-
-        for nameserver in nameservers:
-            cmd += f' --set-dns {nameserver}'
-
-        fwutils.os_system(cmd, '_update_resolvd')
+        nameservers_str = ' '.join(nameservers)
+        if nameservers_str:
+            fwutils.os_system(f"resolvectl dns {ppp_if_name} {nameservers_str}", '_update_resolvd')
 
     def _restore_netplan(self):
         """Restore Netplan by adding PPPoE interfaces back.

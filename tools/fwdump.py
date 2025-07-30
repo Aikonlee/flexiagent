@@ -127,7 +127,7 @@ def init_global_variables():
                                                     'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
         'linux_systemd_resolved_conf_orig':  { 'shell_cmd': 'cp /etc/systemd/resolved.conf.orig <temp_folder>/systemd_resolved.conf.orig 2>/dev/null ; ' +
                                                     'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
-        'linux_systemd_resolved_status': { 'shell_cmd': 'systemd-resolve --status > <temp_folder>/systemd_resolved.status.log 2>/dev/null ; ' +
+        'linux_systemd_resolved_status': { 'shell_cmd': 'resolvectl status > <temp_folder>/systemd_resolved.status.log 2>/dev/null ; ' +
                                                     'true' },       # Add 'true' to avoid error status code returned by shell_cmd if file does not exists
         'linux_routes':                 { 'shell_cmd': 'ip route > <dumper_out_file>' },
         'linux_sys_class_net':          { 'shell_cmd': 'ls -l /sys/class/net/ > <dumper_out_file>' },

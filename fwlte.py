@@ -1230,9 +1230,9 @@ class FwModem(FwLinuxModem):
 
             # configure dns servers for the interface.
             # If the LTE interface is configured in netplan, the user must set the dns servers manually in netplan.
-            set_dns_str = ' '.join(map(lambda server: '--set-dns=' + server, dns_servers))
+            set_dns_str = ' '.join(dns_servers)
             if set_dns_str:
-                fwutils.os_system(f"systemd-resolve {set_dns_str} --interface {self.linux_if}")
+                fwutils.os_system(f"resolvectl dns {self.linux_if} {set_dns_str}")
 
             fwutils.clear_linux_interfaces_cache() # remove this code when move ip configuration to netplan
         except Exception as e:

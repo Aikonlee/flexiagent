@@ -792,7 +792,7 @@ def update_linux_interfaces(dev_id, gw):
             fwglobals.log.debug(f"update_linux_interfaces({dev_id}): gw={gw}")
 
 def get_linux_dns():
-    '''Retrieves DNS information for provided interfaces, using "systemd-resolve --status" command.
+    '''Retrieves DNS information for provided interfaces, using "resolvectl status" command.
 
     :param if_names: list of interface names available currently in Linux
 
@@ -800,7 +800,7 @@ def get_linux_dns():
     '''
     dns = {}
 
-    # The "systemd-resolve --status" provides info in following format:
+    # The "resolvectl status" provides info in following format:
     #   ...
     #   Link 2 (enp0s3)
     #           Current Scopes: DNS
@@ -818,7 +818,7 @@ def get_linux_dns():
     #
     if_name = None
     try:
-        out     = subprocess.check_output("systemd-resolve --status", shell=True).decode().splitlines()
+        out     = subprocess.check_output("resolvectl status", shell=True).decode().splitlines()
         for line in out:
             # Find start of interface section
             m = re.match(r'Link [0-9]+ \(([^ ]+)\)', line.lstrip())
