@@ -40,8 +40,35 @@ from build.config import config
 active_router_fn_extension = config.exec_file_suffix # .e.g "run"
 edge_ui_backup_extension = config.netplan.edge_ui_backup_extension
 
+# Define a custom opener function that sets the file permissions
+# The 'mode' argument of os.open() is what controls the permissions
+def _secure_opener(path, flags):
+    '''
+    A custom opener function to create a file with read/write permissions
+    for the user only.
+
+    Args:
+        path (str): The path to the file.
+        flags (int): The flags passed by the main open() call (e.g., os.O_RDWR).
+
+    Returns:
+        int: A file descriptor for the newly opened file.
+    '''
+    # The octal value 0o600 corresponds to 'rw-------' permissions:
+    # r (4) + w (2) + x (0) for the user
+    # r (0) + w (0) + x (0) for the group
+    # r (0) + w (0) + x (0) for others
+    # The integer value is 448.
+    permissions = 0o600
+
+    # We must also include the os.O_CREAT flag to ensure the file is created
+    # if it doesn't already exist.
+    # The 'flags' parameter from the open() call is passed to us, so we
+    # just need to add the O_CREAT flag.
+    return os.open(path, flags | os.O_CREAT, mode=permissions)
+
 def _copyfile(source_name, dest_name, buffer_size=1024*1024):
-    with open(source_name, 'r') as source, open(dest_name, 'w') as dest:
+    with open(source_name, 'r') as source, open(dest_name, 'w', opener=_secure_opener) as dest:
         while True:
             copy_buffer = source.read(buffer_size)
             if not copy_buffer:
@@ -193,7 +220,7 @@ def netplan_unload_assigned_ports(assigned_linux_interfaces):
         if changed_vlans:
             config['network']['vlans'] = vlans_updates
         if changed_ethernets or changed_vlans:
-            with open(fname, 'w') as file_stream:
+            with open(fname, 'w', opener=_secure_opener) as file_stream:
                 yaml.dump(config, file_stream)
             netplan_apply = True
 
@@ -291,7 +318,7 @@ def load_netplan_filenames(read_from_disk=False, get_only=False):
     fwglobals.g.db['netplan'] = netplan_db
 
 def _write_to_netplan_file(fname, config, **args):
-    with open(fname, 'w') as stream:
+    with open(fname, 'w', opener=_secure_opener) as stream:
         yaml.safe_dump(config, stream, **args)
         stream.flush()
         os.fsync(stream.fileno())
@@ -744,7 +771,7 @@ def remove_interface(if_name):
                     if if_name in ethernets:
                         removed_section = copy.deepcopy(ethernets[if_name])
                         del ethernets[if_name]
-                        with open(fname, 'w') as file_stream:
+                        with open(fname, 'w', opener=_secure_opener) as file_stream:
                             yaml.dump(config, file_stream)
                         fwutils.netplan_apply('remove_interface_netplan')
                         return (fname, removed_section)
@@ -759,7 +786,7 @@ def add_interface(if_name, fname, netplan_section):
             if 'ethernets' in network:
                 ethernets = network['ethernets']
                 ethernets[if_name] = netplan_section
-                with open(fname, 'w') as file_stream:
+                with open(fname, 'w', opener=_secure_opener) as file_stream:
                     yaml.dump(config, file_stream)
                 fwutils.netplan_apply('add_interface_netplan')
 
@@ -990,7 +1017,7 @@ def generate_recovery_netplan():
 
     # Finally dump configuration into flexiwan.yaml.recovery.
     #
-    with open(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY, 'w', encoding="utf-8") as fd:
+    with open(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY, 'w', opener=_secure_opener, encoding="utf-8") as fd:
         yaml.dump(recovery_yaml, fd)
 
 
