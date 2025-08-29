@@ -69,6 +69,12 @@ class FwFrr(FwObject):
         dump = [ { key: self.db[key] } for key in db_keys ] # We can't json.dumps(self.db) directly as it is SqlDict and not dict
         return json.dumps(dump, indent=2, sort_keys=True)
 
+    def ospf_vrf_add(self, vrf_name='vrf1'):
+        ret, err_str =  self.run_vrf_add(vrf_name)
+        if not ret:
+            return (False, f"failed to add VRF {err_str}")
+        self.log.debug(f"ospf_vrf_add({vrf_name}): created new VRF entry")
+
     def ospf_network_add(self, dev_id, address=None, area='0.0.0.0'):
         """Adds network to configuration of FRR, which should be published by OSPF.
         We use addresses of LAN interfaces to describe such networks. As a result,
@@ -235,8 +241,19 @@ class FwFrr(FwObject):
                 self.log.debug(f"run_ospf_remove({address}, {area}): removal command is unnecessary. Network non-existent")
                 return (True, None)
 
-        ret, err_str = fwutils.frr_vtysh_run(["router ospf", f"no network {address} area {area}"], wait_after=wait_after)
+        ret, err_str = fwutils.frr_vtysh_run(["router ospf vrf vrf1", f"no network {address} area {area}"], wait_after=wait_after)
         return ret, err_str
+
+    def run_vrf_add(self, vrf_name):
+
+        ret, err_str = fwutils.frr_vtysh_run([f"vrf {vrf_name}", "vni 1"])
+        return ret, err_str
+
+    def run_vrf_remove(self, vrf_name):
+
+        ret, err_str = fwutils.frr_vtysh_run([f"no vrf {vrf_name}", "vni 1"])
+        return ret, err_str
+
 
     def run_ospf_add(self, address, area):
         # If VRRP is in a backup state, OSPF configuration should be adjusted to reflect that. 
@@ -245,15 +262,15 @@ class FwFrr(FwObject):
         if fwglobals.g.router_api.vrrp_state == 'BACKUP':
             fwglobals.g.router_api.vrrp_state = None
 
-        ret, err_str = fwutils.frr_vtysh_run(["router ospf", f"network {address} area {area}"])
+        ret, err_str = fwutils.frr_vtysh_run(["router ospf vrf vrf1", f"network {address} area {area}"])
         return ret, err_str
 
     def run_bgp_remove_network(self, local_asn, address):
-        ret, err_str = fwutils.frr_vtysh_run([f"router bgp {local_asn}", 'address-family ipv4 unicast', f"no network {address}"])
+        ret, err_str = fwutils.frr_vtysh_run([f"router bgp {local_asn} vrf vrf1", 'address-family ipv4 unicast', f"no network {address}"])
         return ret, err_str
 
     def run_bgp_add_network(self, local_asn, address):
-        ret, err_str = fwutils.frr_vtysh_run([f"router bgp {local_asn}", 'address-family ipv4 unicast', f"network {address}"])
+        ret, err_str = fwutils.frr_vtysh_run([f"router bgp {local_asn} vrf vrf1", 'address-family ipv4 unicast', f"network {address}"])
         return ret, err_str
 
     def translate_route_map_to_frr_commands(self, name, description, action, seq, match_acl_name=None, next_hop=None, custom_commands=[]):

@@ -69,6 +69,9 @@ import fwtranslate_add_tunnel
 #      network 192.168.56.107/24 area 0.0.0.0
 #
 #
+
+vrf1_init = None
+
 def add_interface(params):
     """Generate commands to configure interface in Linux and VPP
 
@@ -131,6 +134,99 @@ def add_interface(params):
 
     if is_pppoe:
         dhcp = 'no'
+
+    if int_type == 'lan':
+        ######################################################
+        # Assign Tap interface to VRF
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']      = "exec"
+        cmd['cmd']['module']    = "fwutils"
+        cmd['cmd']['descr']     = "Down interface in Linux"
+        cmd['cmd']['params']    = {
+                     'cmd': f"sudo ip link set dev DEV-STUB down",
+                     'substs': [ {'replace':'DEV-STUB', 'key':'cmd', 'val_by_func':'dev_id_to_tap', 'arg': dev_id} ]
+        }
+        cmd['revert'] = {}
+        cmd['revert']['func']   = "exec"
+        cmd['revert']['module'] = "fwutils"
+        cmd['revert']['descr']  = "Up interface in Linux"
+        cmd['revert']['params'] = {
+                        'cmd': f"sudo ip link set dev DEV-STUB up",
+                        'substs': [ {'replace':'DEV-STUB', 'key':'cmd', 'val_by_func':'dev_id_to_tap', 'arg': dev_id} ]
+        }
+        cmd_list.append(cmd)
+
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']      = "exec"
+        cmd['cmd']['module']    = "fwutils"
+        cmd['cmd']['descr']     = "Set interface to vrf1 in Linux"
+        cmd['cmd']['params']    = {
+                     'cmd': f"ip link set DEV-STUB vrf vrf1",
+                     'substs': [ {'replace':'DEV-STUB', 'key':'cmd', 'val_by_func':'dev_id_to_tap', 'arg': dev_id} ]
+        }
+        cmd_list.append(cmd)
+
+        ######################################################
+        # Assign VPP interface to VRF
+        ######################################################
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']      = "call_vpp_api"
+        cmd['cmd']['object']    = "fwglobals.g.router_api.vpp_api"
+        cmd['cmd']['descr']     = "Set table for loopback interface %s" % dev_id
+        cmd['cmd']['params']    = {
+                        'api':    "sw_interface_set_table",
+                        'args': {
+                            'vrf_id':  1,
+                            'substs': [
+                                {
+                                    'add_param': 'sw_if_index',
+                                    'val_by_func': 'dev_id_to_vpp_sw_if_index',
+                                    'arg': dev_id
+                                }
+                            ]
+                        },
+        }
+        cmd['revert'] = {}
+        cmd['revert']['func']   = "call_vpp_api"
+        cmd['revert']['object'] = "fwglobals.g.router_api.vpp_api"
+        cmd['revert']['descr']  = "Unset table for loopback interface %s" % dev_id
+        cmd['revert']['params'] = {
+                        'api':  "sw_interface_set_table",
+                        'args': {
+                            'vrf_id':  0,
+                            'substs': [
+                                {
+                                    'add_param': 'sw_if_index',
+                                    'val_by_func': 'dev_id_to_vpp_sw_if_index',
+                                    'arg': dev_id
+                                }
+                            ]
+                        },
+        }
+        cmd_list.append(cmd)
+
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']      = "exec"
+        cmd['cmd']['module']    = "fwutils"
+        cmd['cmd']['descr']     = "UP interface in Linux"
+        cmd['cmd']['params']    = {
+                     'cmd': f"sudo ip link set dev DEV-STUB up",
+                     'substs': [ {'replace':'DEV-STUB', 'key':'cmd', 'val_by_func':'dev_id_to_tap', 'arg': dev_id} ]
+        }
+        cmd['revert'] = {}
+        cmd['revert']['func']   = "exec"
+        cmd['revert']['module'] = "fwutils"
+        cmd['revert']['descr']  = "Down interface in Linux"
+        cmd['revert']['params'] = {
+                        'cmd': f"sudo ip link set dev DEV-STUB down",
+                        'substs': [ {'replace':'DEV-STUB', 'key':'cmd', 'val_by_func':'dev_id_to_tap', 'arg': dev_id} ]
+        }
+        cmd_list.append(cmd)
+        ######################################################
 
     if is_vlan:
         parent_dev_id, vlan_id = fwutils.dev_id_parse_vlan(dev_id)
@@ -613,6 +709,15 @@ def add_interface(params):
         # OSPF per interface configuration
         frr_cmd = []
         restart_frr = False
+
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']    = "ospf_vrf_add"
+        cmd['cmd']['object']  = "fwglobals.g.router_api.frr"
+        cmd['cmd']['descr']   =  f"add vrf1 to OSPF"
+
+        cmd_list.append(cmd)
+
         hello_interval = ospf.get('helloInterval')
         if hello_interval:
             frr_cmd.append(f'ip ospf hello-interval {hello_interval}')
@@ -647,7 +752,7 @@ def add_interface(params):
             cmd['cmd']['func']    = "frr_vtysh_run"
             cmd['cmd']['module']  = "fwutils"
             cmd['cmd']['params'] = {
-                        'commands'   : ["interface DEV-STUB"] + frr_cmd,
+                        'commands'   : ["interface DEV-STUB vrf vrf1"] + frr_cmd,
                         'restart_frr': restart_frr,
                         'substs': [ {'replace':'DEV-STUB', 'key': 'commands', 'val_by_func': func, 'arg': arg} ]
             }
@@ -656,7 +761,7 @@ def add_interface(params):
             cmd['revert']['func']    = "frr_vtysh_run"
             cmd['revert']['module']  = "fwutils"
             cmd['revert']['params'] = {
-                        'commands'   : ["interface DEV-STUB"] + frr_cmd_revert,
+                        'commands'   : ["interface DEV-STUB vrf vrf1"] + frr_cmd_revert,
                         'restart_frr': restart_frr,
                         'substs': [ {'replace':'DEV-STUB', 'key': 'commands', 'val_by_func': func, 'arg': arg} ]
             }

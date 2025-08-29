@@ -76,7 +76,8 @@ def peer_stats_get_ping_time(tunnels):
             continue
 
         cmd = "fping %s -C 1 -q -t %s" % (" ".join(hosts), timeout)
-        cmd += " -I %s" % interface
+        #cmd += " -I %s" % interface
+        cmd += " -I %s" % 'vrf1'
         if tunnel_id in fping_processes:
             if fping_processes[tunnel_id].poll() is not None:
                 (output, errors) = fping_processes[tunnel_id].communicate()
@@ -118,7 +119,8 @@ def tunnel_stats_get_ping_time(tunnels):
     tunnels_keys = list(tunnels.keys())
 
     for i in range(0, len(tunnels_keys), PING_HOST_NUM):
-        cmd = "fping %s -C 1 -q -t %s" % (" ".join(tunnels_keys[i:i+PING_HOST_NUM]), fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT)
+        #cmd = "fping %s -C 1 -q -t %s" % (" ".join(tunnels_keys[i:i+PING_HOST_NUM]), fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT)
+        cmd = "fping -I vrf1 %s -C 1 -q -t %s" % (" ".join(tunnels_keys[i:i+PING_HOST_NUM]), fwglobals.g.cfg.WAN_MONITOR_PROBE_TIMEOUT)
 
         # use tunnel_id from first element of hosts butch as process_id
         process_id = tunnels[tunnels_keys[i]]

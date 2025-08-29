@@ -230,6 +230,91 @@ def set_loopback_ip_and_bring_up(cmd_list, addr, cache_key, internal=False, mtu=
         }
         cmd_list.append(cmd)
     else:
+
+        ######################################################
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']      = "call_vpp_api"
+        cmd['cmd']['object']    = "fwglobals.g.router_api.vpp_api"
+        cmd['cmd']['descr']     = "Set table for loopback interface %s" % cache_key
+        cmd['cmd']['params']    = {
+                        'api':    "sw_interface_set_table",
+                        'args': {
+                            'vrf_id':  1,
+                            'substs': [ { 'add_param':'sw_if_index', 'val_by_key':cache_key} ]
+                        },
+        }
+        cmd['revert'] = {}
+        cmd['revert']['func']   = "call_vpp_api"
+        cmd['revert']['object'] = "fwglobals.g.router_api.vpp_api"
+        cmd['revert']['descr']  = "Unset table for loopback interface %s" % cache_key
+        cmd['revert']['params'] = {
+                        'api':  "sw_interface_set_table",
+                        'args': {
+                            'vrf_id':  0,
+                            'substs': [ { 'add_param':'sw_if_index', 'val_by_key':cache_key} ]
+                        },
+        }
+        cmd_list.append(cmd)
+        ######################################################
+        ######################################################
+        # Assign Tap interface to VRF
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']      = "exec"
+        cmd['cmd']['module']    = "fwutils"
+        cmd['cmd']['descr']     = "Down interface in Linux"
+        cmd['cmd']['params']    = {
+                        'cmd': f"sudo ip link set dev DEV-STUB down",
+                        'substs': [ {'replace':'DEV-STUB', 'key': 'cmd',
+                                    'val_by_func':'vpp_sw_if_index_to_tap', 'arg_by_key':cache_key} ]
+        }
+        cmd['revert'] = {}
+        cmd['revert']['func']   = "exec"
+        cmd['revert']['module'] = "fwutils"
+        cmd['revert']['descr']  = "Up interface in Linux"
+        cmd['revert']['params'] = {
+                        'cmd': f"sudo ip link set dev DEV-STUB up",
+                        'substs': [ {'replace':'DEV-STUB', 'key': 'cmd',
+                                    'val_by_func':'vpp_sw_if_index_to_tap', 'arg_by_key':cache_key} ]
+        }
+        cmd_list.append(cmd)
+
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']      = "exec"
+        cmd['cmd']['module']    = "fwutils"
+        cmd['cmd']['descr']     = "Set interface to vrf1 in Linux"
+        cmd['cmd']['params']    = {
+                        'cmd': f"ip link set DEV-STUB vrf vrf1",
+                        'substs': [ {'replace':'DEV-STUB', 'key': 'cmd',
+                                    'val_by_func':'vpp_sw_if_index_to_tap', 'arg_by_key':cache_key} ]
+        }
+        cmd_list.append(cmd)
+
+
+        cmd = {}
+        cmd['cmd'] = {}
+        cmd['cmd']['func']      = "exec"
+        cmd['cmd']['module']    = "fwutils"
+        cmd['cmd']['descr']     = "UP interface in Linux"
+        cmd['cmd']['params']    = {
+                        'cmd': f"sudo ip link set dev DEV-STUB up",
+                        'substs': [ {'replace':'DEV-STUB', 'key': 'cmd',
+                                    'val_by_func':'vpp_sw_if_index_to_tap', 'arg_by_key':cache_key} ]
+        }
+        cmd['revert'] = {}
+        cmd['revert']['func']   = "exec"
+        cmd['revert']['module'] = "fwutils"
+        cmd['revert']['descr']  = "Down interface in Linux"
+        cmd['revert']['params'] = {
+                        'cmd': f"sudo ip link set dev DEV-STUB down",
+                        'substs': [ {'replace':'DEV-STUB', 'key': 'cmd',
+                                    'val_by_func':'vpp_sw_if_index_to_tap', 'arg_by_key':cache_key} ]
+        }
+        cmd_list.append(cmd)
+        ######################################################
+
         cmd = {}
         cmd['cmd'] = {}
         cmd['cmd']['func']      = "exec"
@@ -850,6 +935,7 @@ def _add_vxlan_tunnel(cmd_list, cache_key, dev_id, vni, src, dst, params):
             'instance'             : vni,
             'decap_next_index'     : 1 # VXLAN_INPUT_NEXT_L2_INPUT, vpp/include/vnet/vxlan/vxlan.h
     }
+
     cmd = {}
     cmd['cmd'] = {}
     cmd['cmd']['func']   = "call_vpp_api"
@@ -871,6 +957,34 @@ def _add_vxlan_tunnel(cmd_list, cache_key, dev_id, vni, src, dst, params):
     cmd['revert']['params']['args']['is_add'] = 0
     cmd['revert']['descr']      = "delete vxlan tunnel %s -> %s" % (src, dst)
     cmd_list.append(cmd)
+
+
+    ######################################################
+    cmd = {}
+    cmd['cmd'] = {}
+    cmd['cmd']['func']      = "call_vpp_api"
+    cmd['cmd']['object']    = "fwglobals.g.router_api.vpp_api"
+    cmd['cmd']['descr']     = "Set table for vxlan interface %s" % cache_key
+    cmd['cmd']['params']    = {
+                    'api':    "sw_interface_set_table",
+                    'args': {
+                        'vrf_id':  1,
+                        'substs': [ { 'add_param':'sw_if_index', 'val_by_key':cache_key} ]
+                    },
+    }
+    cmd['revert'] = {}
+    cmd['revert']['func']   = "call_vpp_api"
+    cmd['revert']['object'] = "fwglobals.g.router_api.vpp_api"
+    cmd['revert']['descr']  = "Unset table for vxlan interface %s" % cache_key
+    cmd['revert']['params'] = {
+                    'api':  "sw_interface_set_table",
+                    'args': {
+                        'vrf_id':  0,
+                        'substs': [ { 'add_param':'sw_if_index', 'val_by_key':cache_key} ]
+                    },
+    }
+    cmd_list.append(cmd)
+    ######################################################
 
     # interface.api.json: sw_interface_set_flags (..., sw_if_index, flags, ...)
     cmd = {}
@@ -1908,7 +2022,7 @@ def add_tunnel(params):
         ospf_cost               = params['loopback-iface'].get('ospf-cost')
         ospf_hello_timer        = params['loopback-iface'].get('ospf-hello-timer')
         ospf_dead_timer         = params['loopback-iface'].get('ospf-dead-timer')
-        ospf_area               = params['loopback-iface'].get('ospf-area', '0.0.0.0')
+        ospf_area               = '0.0.0.0'
         encryption_mode         = params.get("encryption-mode", "psk")
         loop0_ip                = params['loopback-iface']['addr']
         remote_loop0_ip         = fwutils.build_tunnel_remote_loopback_ip(loop0_ip)       # 10.100.0.4 -> 10.100.0.5 / 10.100.0.5 -> 10.100.0.4
@@ -1965,8 +2079,8 @@ def add_tunnel(params):
     if routing == 'ospf':
 
         # Add point-to-point type of interface for the tunnel address
-        ospf_if_commands_cmd = ["interface DEV-STUB", "ip ospf network point-to-point"]
-        ospf_if_commands_revert = ["interface DEV-STUB", "no ip ospf network point-to-point"]
+        ospf_if_commands_cmd = ["interface DEV-STUB vrf vrf1", "ip ospf network point-to-point"]
+        ospf_if_commands_revert = ["interface DEV-STUB vrf vrf1", "no ip ospf network point-to-point"]
 
         if ospf_cost :
             ospf_if_commands_cmd.append(f"ip ospf cost {ospf_cost}")
@@ -2011,7 +2125,6 @@ def add_tunnel(params):
         cmd['revert']['params'] = { 
                     'address': loop0_ip,
                     'area': ospf_area,
-
                     # Use 'wait_after' to ensure that redistributed routes that might be received over tunnel
                     # are removed from kernel and from vpp FIB
                     #
@@ -2045,14 +2158,14 @@ def add_tunnel(params):
             add_frr_cmds = fwglobals.g.router_api.frr.translate_bgp_neighbor_to_frr_commands(neighbor, global_keepalive_timer, global_hold_timer)
 
             local_asn = bgp_config.get('localAsn')
-            revert_cmds = [f'router bgp {local_asn}', f'no neighbor {remote_loop0_ip}']
+            revert_cmds = [f'router bgp {local_asn} vrf vrf1', f'no neighbor {remote_loop0_ip}']
             cmd = {}
             cmd['cmd'] = {}
             cmd['cmd']['func']      = "frr_vtysh_run"
             cmd['cmd']['module']    = "fwutils"
             cmd['cmd']['descr']     = "add remote ip %s as bgp neighbor" % remote_loop0_ip
             cmd['cmd']['params']    = {
-                'commands': [f'router bgp {local_asn}'] + add_frr_cmds,
+                'commands': [f'router bgp {local_asn} vrf vrf1'] + add_frr_cmds,
                 'on_error_commands': revert_cmds,
             }
             cmd['revert'] = {}

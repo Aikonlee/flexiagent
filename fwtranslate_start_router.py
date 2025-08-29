@@ -94,6 +94,37 @@ def start_router(params=None):
     cmd['revert']['descr']  = "fwrouter_api._on_stop_router_after()"
     cmd_list.append(cmd)
 
+    # Create VRF table in Linux
+    fwutils.exec("sudo ip link del vrf1")
+    cmd = {}
+    cmd['cmd'] = {}
+    cmd['cmd']['func']    = "exec"
+    cmd['cmd']['module']  = "fwutils"
+    cmd['cmd']['params'] = {
+        'cmd': "sudo ip link add vrf1 type vrf table 1"
+        }
+    cmd['cmd']['descr'] = "create vrf1 in Linux"
+    cmd['revert'] = {}
+    cmd['revert']['func']   = "exec"
+    cmd['revert']['module'] = "fwutils"
+    cmd['revert']['descr']  = "delete vrf1 in Linux"
+    cmd['revert']['params'] = { 'cmd': "sudo ip link del vrf1" }
+    cmd_list.append(cmd)
+
+    # Bring VRF up in Linux
+    cmd = {}
+    cmd['cmd'] = {}
+    cmd['cmd']['func']    = "exec"
+    cmd['cmd']['module']  = "fwutils"
+    cmd['cmd']['params'] = { 'cmd': "sudo ip link set dev vrf1 up" }
+    cmd['cmd']['descr'] = "bring vrf1 up in Linux"
+    cmd['revert'] = {}
+    cmd['revert']['func']   = "exec"
+    cmd['revert']['module'] = "fwutils"
+    cmd['revert']['params'] = { 'cmd': "sudo ip link set dev vrf1 down" }
+    cmd['revert']['descr']  = "bring vrf1 down in Linux"
+    cmd_list.append(cmd)
+
     vpp_startup_conf_dev_ids = [] # only interfaces that should be in the dpdk section in startup.conf
     linux_if_name_list       = [] # dpdk and non-dpdk interfaces should be listed here
     vmxnet3_dev_id_list      = []
@@ -282,6 +313,27 @@ def start_router(params=None):
     cmd['revert']['object'] = "fwglobals.g.router_api.vpp_api"
     cmd['revert']['descr']  = "disconnect from vpp papi"
     cmd_list.append(cmd)
+
+    # Create VRF table in VPP
+    cmd = {}
+    cmd['cmd'] = {}
+    cmd['cmd']['func']    = "call_vpp_api"
+    cmd['cmd']['object']  = "fwglobals.g.router_api.vpp_api"
+    cmd['cmd']['descr']   = "Add IP table - setup VRFt"
+    cmd['cmd']['params']  = {
+                    'api':  "ip_table_add_del",
+                    'args': {
+                        'is_add': True,
+                        'table': {
+                            'table_id': 1,  # VRF table ID
+                            'name'    : 'vrf1',  # VRF
+                            'is_ipv6' : False,  # IPv4 VRF
+                        }
+                    },
+                    'ignore_retval': False,
+    }
+    cmd_list.append(cmd)
+
     cmd = {}
     cmd['cmd'] = {}
     cmd['cmd']['func']    = "vpp_enable_tap_inject"
@@ -315,6 +367,16 @@ def start_router(params=None):
                     }
     }
     cmd_list.append(cmd)
+
+    # Set VRF table punt route for broadcast packets
+    cmd = {}
+    cmd['cmd'] = {}
+    cmd['cmd']['func']   = "exec"
+    cmd['cmd']['module'] = "fwutils"
+    cmd['cmd']['params'] = { 'cmd': "sudo vppctl ip route add table 1 255.255.255.255/32 via punt" }
+    cmd['cmd']['descr'] = "punt ip broadcast"
+    cmd_list.append(cmd)
+
 
     cmd = {}
     cmd['cmd'] = {}

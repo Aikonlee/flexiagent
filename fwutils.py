@@ -3549,7 +3549,7 @@ def frr_setup_config():
         f"match ip address {fwglobals.g.FRR_OSPF_ACL}",
         f"route-map {fwglobals.g.FRR_LAN_NAT_ROUTE_MAP} permit 1",
         f"match ip address {fwglobals.g.FRR_LAN_NAT_ROUTE_ACL}",
-        "router ospf", f"redistribute kernel route-map {fwglobals.g.FRR_OSPF_ROUTE_MAP}",
+        "router ospf vrf vrf1", f"redistribute kernel route-map {fwglobals.g.FRR_OSPF_ROUTE_MAP}",
         f"redistribute static route-map {fwglobals.g.FRR_LAN_NAT_ROUTE_MAP}"
     ])
     frr_vtysh_run(frr_commands)
@@ -3991,6 +3991,7 @@ def exec(cmd, timeout=60, logger=None):
 
     :returns: tuple of (<boolean success>, <output/error string>)
     """
+    fwglobals.log.debug(f"JD start {cmd}")
     try:
         p = subprocess.Popen(cmd, shell=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, universal_newlines=True)
         (out, err) = p.communicate(timeout=timeout)
@@ -4004,6 +4005,7 @@ def exec(cmd, timeout=60, logger=None):
         ok, err = False, str(err)
     if logger:
         logger.debug(f"{cmd}: {ok}: {err}")
+    fwglobals.log.debug(f"JD end {cmd}: {ok}: {err}")
     return (ok, err)
 
 def exec_with_timeout(cmd, timeout=60):
@@ -4464,7 +4466,7 @@ def shutdown_activate_bgp_peer_if_exists(neighbor_ip, shutdown):
             return (True, None)
 
         local_asn = bgp_config.get('localAsn')
-        vtysh_cmd = [f'router bgp {local_asn}']
+        vtysh_cmd = [f'router bgp {local_asn} vrf vrf1']
         if shutdown:
             vtysh_cmd.append(f'neighbor {neighbor_ip} shutdown')
         else:

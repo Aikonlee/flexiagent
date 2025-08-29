@@ -103,7 +103,7 @@ def add_routing_bgp(params):
     best_path_multipath_relax = params.get('bestPathMultipathRelax')
 
     vtysh_commands = [
-        f'router bgp {local_asn}',
+        f'router bgp {local_asn} vrf vrf1',
 
         # used to disable the connection verification process for EBGP peering sessions
         # that are reachable by a single hop but are configured on a loopback interface
@@ -204,13 +204,13 @@ def add_routing_bgp(params):
                     'commands': vtysh_commands,
                     'restart_frr': True,
                     'wait_after': 2,
-                    'on_error_commands': [f'no router bgp {local_asn}']
+                    'on_error_commands': [f'no router bgp {local_asn} vrf vrf1'],
     }
     cmd['revert'] = {}
     cmd['revert']['func']   = "frr_vtysh_run"
     cmd['revert']['module'] = "fwutils"
     cmd['revert']['params'] = {
-                    'commands': [f'no router bgp {local_asn}'],
+                    'commands': [f'no router bgp {local_asn} vrf vrf1'],
                     'restart_frr': True,
                     'wait_after': 2
     }
@@ -328,7 +328,7 @@ def _modify_neighbors(cmd_list, new_params, old_params):
         global_hold_timer      = old_params.get('holdInterval')
         
         ip = neighbor.get('ip')
-        vtysh_commands = [f'router bgp {local_asn}']
+        vtysh_commands = [f'router bgp {local_asn} vrf vrf1']
         vtysh_commands += fwglobals.g.router_api.frr.translate_bgp_neighbor_to_frr_commands(neighbor, global_keepalive_timer, global_hold_timer)
 
         vtysh_commands.append(f'address-family ipv4 unicast')
