@@ -85,15 +85,17 @@ class Application(FwApplicationInterface):
             self.log.info("Install NTOP-NG repository")
             distro = os.popen('lsb_release -rs').read().strip()
             base_url = 'https://packages.ntop.org/apt-stable'
-            key_url = f'{base_url}/ntop.key'
-            repo_url = f'{base_url}/{distro}'
+            repo_url = f'{base_url}/{distro}/all'
+            repo_pkg = 'apt-ntop-stable.deb'
+            apt_source_path = '/etc/apt/sources.list.d/ntop.list'
 
             commands = [
-                f'apt-key adv --fetch-keys {key_url}',
+                f'rm -f {apt_source_path}',
                 'apt-get update && apt-get install -y software-properties-common',
-                'add-apt-repository universe',
-                f'echo deb {repo_url}/ x64/ > /etc/apt/sources.list.d/ntop.list',
-                f'echo deb {repo_url}/ all/ >> /etc/apt/sources.list.d/ntop.list'
+                'add-apt-repository -y universe',
+                f'wget {repo_url}/{repo_pkg} -O /tmp/{repo_pkg}',
+                f'apt install -y /tmp/{repo_pkg}',
+                f'rm /tmp/{repo_pkg}',
             ]
             fw_os_utils.run_linux_commands(commands)
 
