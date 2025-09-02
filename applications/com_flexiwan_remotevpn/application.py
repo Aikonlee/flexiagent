@@ -166,9 +166,16 @@ class Application(FwApplicationInterface):
         try:
             self.stop()
 
-            commands = ['rm -rf /etc/openvpn/server/*']
+            apt_source_path = "/etc/apt/sources.list.d/openvpn-aptrepo.list"
+            apt_key_path = "/etc/apt/keyrings/openvpn-archive-keyring.gpg"
+            commands = []
             if not files_only:
                 commands.append('apt-get remove -y openvpn')
+                commands.append(f'rm -r {apt_source_path}')
+                commands.append(f'rm -r {apt_key_path}')
+
+            # Remove openvpn server config when removing only files, this is called when removing router package
+            commands.append('rm -rf /etc/openvpn/server/*')
 
             fw_os_utils.run_linux_commands(commands)
 
