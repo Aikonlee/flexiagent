@@ -60,22 +60,29 @@ class Application(FwApplicationInterface):
 
             self._create_symbol_links()
 
-            distro = os.popen('lsb_release -cs').read().strip()
+            openvpn_release = params.get('openvpn_release', '2.6')
+
+            apt_key_path = "/etc/apt/keyrings/openvpn-archive-keyring.gpg"
+            apt_repo_url = f"http://build.openvpn.net/debian/openvpn/release/{openvpn_release}"
+            apt_key_url = "https://swupdate.openvpn.net/repos/repo-public.gpg"
             try:
                 fw_os_utils.run_linux_commands( [
-                    'wget -O - https://swupdate.openvpn.net/repos/repo-public.gpg|apt-key add -',
-                    f'echo "deb http://build.openvpn.net/debian/openvpn/release/2.5 {distro} main" > /etc/apt/sources.list.d/openvpn-aptrepo.list',
+                    f'wget -O- {apt_key_url} | gpg --dearmor --yes -o {apt_key_path}',
                 ])
             except Exception as e:
-                self.log.error(f"failed to install from openvpn repo. trying another way: {str(e)}")
+                self.log.error(f"failed to install GPG key from openvpn repo. trying another way: {str(e)}")
+                apt_repo_url = f"https://vpnrepo.flexiwan.com/debian/openvpn/release/{openvpn_release}"
+                apt_key_url = f"{apt_repo_url}/pubkey.gpg"
                 fw_os_utils.run_linux_commands([
-                    'wget -O - https://vpnrepo.flexiwan.com/debian/openvpn/release/2.5/pubkey.gpg | apt-key add -',
-                    f'echo "deb https://vpnrepo.flexiwan.com/debian/openvpn/release/2.5/ {distro} main" > /etc/apt/sources.list.d/openvpn-aptrepo.list'
+                    f'wget -O- {apt_key_url} | gpg --dearmor --yes -o {apt_key_path}',
                 ]
             )
 
+            apt_source_path = "/etc/apt/sources.list.d/openvpn-aptrepo.list"
+            distro = os.popen('lsb_release -cs').read().strip()
             fw_os_utils.run_linux_commands([
-                'apt install -y ca-certificates && apt-get update && apt-get install -y openvpn',
+                f'echo "deb [signed-by={apt_key_path}] {apt_repo_url} {distro} main" > {apt_source_path}',
+                'apt-get update && apt-get install -y ca-certificates openvpn',
             ])
             self.log.info(f'application installed successfully')
 
