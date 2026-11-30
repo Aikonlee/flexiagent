@@ -185,6 +185,12 @@ class FwWatchdogConnection(FwObject):
         if not connected and fwglobals.g.router_api.state_is_starting_stopping():
             return
 
+        if not connected:
+            # Connection recovery can issue stop-router shortly after a
+            # successful local start. Keep the router running when management
+            # is unreachable; do not start or feed the recovery state machine.
+            return
+
         self.reconnect_failures = 0 if connected else self.reconnect_failures + 1
         fwglobals.g.db.put('watchdog/connection/reconnect_failures', self.reconnect_failures)
 

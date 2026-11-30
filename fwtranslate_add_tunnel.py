@@ -327,7 +327,6 @@ def _add_loopback(cmd_list, cache_key, iface_params, tunnel_params, bridge_cache
                     'args': {
                                 'mac_address':mac_bytes,
                                 'is_specified': 1,
-                                'setup_flags': (no_vppsb|vppsb_tun),
                                 'substs': [ { 'add_param':'user_instance', 'val_by_key':bridge_cache_key} ],
                     },
                     'ignore_retval': False,
@@ -843,10 +842,6 @@ def _add_vxlan_tunnel(cmd_list, cache_key, dev_id, vni, src, dst, params):
             'src_address'          : src_addr,
             'dst_address'          : dst_addr,
             'vni'                  : vni,
-            'dest_port'            : int(params.get('dstPort', vxlan_port)),
-            'substs': [{'add_param': 'next_hop_sw_if_index', 'val_by_func': 'dev_id_to_vpp_sw_if_index', 'arg': params['dev_id']},
-                       {'add_param': 'next_hop_ip', 'val_by_func': 'get_tunnel_gateway', 'arg': [dst, dev_id]}],
-            'qos_id'               : params['tunnel-id'],
             'instance'             : vni,
             'decap_next_index'     : 1 # VXLAN_INPUT_NEXT_L2_INPUT, vpp/include/vnet/vxlan/vxlan.h
     }
@@ -888,12 +883,14 @@ def _add_vxlan_tunnel(cmd_list, cache_key, dev_id, vni, src, dst, params):
     }
     cmd_list.append(cmd)
 
-def _add_ipsec_sa(cmd_list, local_sa, local_sa_id):
+def _add_ipsec_sa(cmd_list, local_sa, local_sa_id, tunnel_src, tunnel_dst):
     """Add IPSEC sa command into the list.
 
     :param cmd_list:            List of commands.
     :param local_sa:            SA parameters.
     :param local_sa_id:         SA identifier.
+    :param tunnel_src:          Outer IPv4 source address for the SA.
+    :param tunnel_dst:          Outer IPv4 destination address for the SA.
 
     :returns: None.
     """
@@ -949,7 +946,11 @@ def _add_ipsec_sa(cmd_list, local_sa, local_sa_id):
         'integrity_key': {
             'data': integr_key,
             'length': len(integr_key),
-        }
+        },
+        # VPP 26.02 requires tunnel-mode flags and the outer tunnel addresses.
+        'flags': 0x4,  # IPSEC_API_SAD_FLAG_IS_TUNNEL
+        'tunnel_src': ipaddress.ip_address(tunnel_src.split('/')[0]),
+        'tunnel_dst': ipaddress.ip_address(tunnel_dst.split('/')[0]),
     }
 
     cmd = {}
@@ -1434,9 +1435,13 @@ def _add_loop_bridge_l2gre_ipsec(cmd_list, params, l2gre_tunnel_ips, bridge_cach
     :returns: None.
     """
     local_sa_id = generate_sa_id()
-    _add_ipsec_sa(cmd_list, params['ipsec']['local-sa'], local_sa_id)
+    # local-sa is the inbound SA (peer WAN -> local WAN), remote-sa is the
+    # outbound SA (local WAN -> peer WAN).
+    _add_ipsec_sa(cmd_list, params['ipsec']['local-sa'], local_sa_id,
+                  l2gre_tunnel_ips['dst'], l2gre_tunnel_ips['src'])
     remote_sa_id = generate_sa_id()
-    _add_ipsec_sa(cmd_list, params['ipsec']['remote-sa'], remote_sa_id)
+    _add_ipsec_sa(cmd_list, params['ipsec']['remote-sa'], remote_sa_id,
+                  l2gre_tunnel_ips['src'], l2gre_tunnel_ips['dst'])
 
     _add_loopback(
                 cmd_list,

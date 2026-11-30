@@ -234,7 +234,7 @@ def start_router(params=None):
     cmd['cmd'] = {}
     cmd['cmd']['func']    = "exec"
     cmd['cmd']['module']  = "fwutils"
-    cmd['cmd']['params']  = { 'cmd': 'sudo modprobe vfio-pci  &&  (echo Y | sudo tee /sys/module/vfio/parameters/enable_unsafe_noiommu_mode)' }
+    cmd['cmd']['params']  = { 'cmd': 'sudo modprobe vfio-pci  &&  (if [ -e /sys/module/vfio/parameters/enable_unsafe_noiommu_mode ]; then echo Y | sudo tee /sys/module/vfio/parameters/enable_unsafe_noiommu_mode; fi)' }
     cmd['cmd']['descr']   = "enable vfio-pci driver in Linux"
     cmd_list.append(cmd)
 
@@ -294,7 +294,7 @@ def start_router(params=None):
     cmd['cmd']['object']  = "fwglobals.g.router_api.vpp_api"
     cmd['cmd']['descr']   = "enable NAT pluging and configure it"
     cmd['cmd']['params']  = {
-                    'api':  "nat44_plugin_enable_disable",
+                    'api':  "nat44_ed_plugin_enable_disable",
                     'args': {
                         'enable':   1,
                         'flags':    1,      # nat.h: _(0x01, IS_ENDPOINT_DEPENDENT)

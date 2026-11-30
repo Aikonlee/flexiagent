@@ -125,7 +125,12 @@ get_curr_version() {
     curr_ver=`echo "$ver_entry" | awk '{split($0, res, " "); print res[2]}'`
 
     # check and compare version specified in ${VERSIONS_FILE} vs installed package version
-    package_ver=$(dpkg-query -W -f='${Version}\n' flexiwan-router)
+    package_ver=$(dpkg-query -W -f='${Version}\n' flexiwan-router 2>/dev/null) || package_ver=""
+    if [ -z "$package_ver" ]; then
+        # Source-installed flexiagent has no flexiwan-router dpkg package.
+        log "get current version: flexiwan-router package not installed; skip version mismatch check"
+        return 0
+    fi
     log "get current version: ${package_ver} package version installed"
 
     if [ "$curr_ver" != "$package_ver" ]; then

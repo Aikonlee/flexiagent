@@ -40,6 +40,34 @@ from build.config import config
 active_router_fn_extension = config.exec_file_suffix # .e.g "run"
 edge_ui_backup_extension = config.netplan.edge_ui_backup_extension
 
+
+def _dev_id_to_linux_ifname(dev_id):
+    """Resolve a Linux ifname for a PCI dev_id through sysfs.
+
+    Used when the VPP tap (vppN) does not exist yet, e.g. before tap-inject is
+    enabled. Accepts both management-style 'pci:0000:02:00.00' and kernel-style
+    '0000:02:00.0' addresses; nothing is hardcoded to a particular NIC.
+    """
+    if not dev_id:
+        return None
+
+    addr = str(dev_id).strip()
+    if addr.startswith('pci:'):
+        addr = addr[4:]
+    candidates = {addr}
+    match = re.match(r'^([0-9a-fA-F]+):([0-9a-fA-F]+):([0-9a-fA-F]+)\.0?([0-7])$', addr)
+    if match:
+        domain, bus, slot, function = match.groups()
+        candidates.add('%s:%s:%s.%s' % (domain, bus, slot, int(function)))
+        candidates.add('%s:%s:%s.0%s' % (domain, bus, slot, int(function)))
+
+    for candidate in candidates:
+        for net_path in glob.glob('/sys/bus/pci/devices/%s/net/*' % candidate):
+            ifname = os.path.basename(net_path.rstrip('/'))
+            if ifname:
+                return ifname
+    return None
+
 def _copyfile(source_name, dest_name, buffer_size=1024*1024):
     with open(source_name, 'r') as source, open(dest_name, 'w') as dest:
         while True:
@@ -426,6 +454,15 @@ def add_remove_netplan_interface(is_add, dev_id, ip, gw, metric, dhcp, type, dns
     set_name = ''
     old_ifname = ''
     ifname = if_name if if_name else fwutils.dev_id_to_tap(dev_id)
+    if not ifname:
+        # The tap may not exist yet (tap-inject is enabled later on 26.02).
+        # Fall back to the Linux interface bound to the same PCI device.
+        fallback_ifname = _dev_id_to_linux_ifname(dev_id)
+        if fallback_ifname:
+            fwglobals.log.warning(
+                "add_remove_netplan_interface: %s has no VPP tap, using Linux interface %s" %
+                (dev_id, fallback_ifname))
+            ifname = fallback_ifname
     if not ifname:
         err_str = "add_remove_netplan_interface: %s was not found" % dev_id
         fwglobals.log.error(err_str)

@@ -67,7 +67,7 @@ def get_nat_wan_setup_config(dev_id):
     cmd['cmd']['descr'] = "Enable NAT output feature on interface %s " % (
         dev_id)
     cmd['cmd']['params'] = {
-                    'api': "nat44_interface_add_del_output_feature",
+                    'api': "nat44_ei_interface_add_del_output_feature",
                     'args': {
                         'is_add': 1,
                         'substs': [
@@ -82,7 +82,7 @@ def get_nat_wan_setup_config(dev_id):
     cmd['revert']['descr'] = "Disable NAT output feature on interface %s " % (
         dev_id)
     cmd['revert']['params'] = {
-                    'api': "nat44_interface_add_del_output_feature",
+                    'api': "nat44_ei_interface_add_del_output_feature",
                     'args': {
                         'is_add': 0,
                         'substs': [
@@ -498,7 +498,6 @@ def get_wan_interface_addr_setup_config(dev_id):
                     'api': "nat44_add_del_interface_addr",
                     'args': {
                         'is_add': 1,
-                        'is_session_recovery': 1, #session recovery is enabled (adds resiliency on address flap)
                         'substs': [
                             {'add_param': 'sw_if_index',
                              'val_by_func': 'dev_id_to_vpp_sw_if_index', 'arg': dev_id}
