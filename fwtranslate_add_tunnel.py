@@ -922,7 +922,7 @@ def _add_ipsec_sa(cmd_list, local_sa, local_sa_id, tunnel_src, tunnel_dst):
         "sha-512-256":  6
     }
 
-    # ipsec.api.json: ipsec_sad_entry_add_del (..., is_add, entry <type vl_api_ipsec_sad_entry_t>, ...)
+    # ipsec.api.json: ipsec_sad_entry_add_del_v2 (..., is_add, entry <type vl_api_ipsec_sad_entry_v2_t>, ...)
     if not local_sa['crypto-alg'] in crypto_algs:
         raise Exception("fwtranslate_add_tunnel: crypto-alg %s is not supported" % local_sa['crypto-alg'])
     if not local_sa['integr-alg'] in integr_algs:
@@ -933,6 +933,8 @@ def _add_ipsec_sa(cmd_list, local_sa, local_sa_id, tunnel_src, tunnel_dst):
     crypto_key  = fwutils.hex_str_to_bytes(str(local_sa['crypto-key']))  # str() is needed in Python 2
     integr_key  = fwutils.hex_str_to_bytes(str(local_sa['integr-key']))
 
+    # VPP 26.02 deprecates ipsec_sad_entry_add_del (v1); build a fully specified
+    # vl_api_ipsec_sad_entry_v2_t instead of relying on vpp_papi defaults.
     entry = {
         'sad_id': local_sa_id,
         'spi': local_sa['spi'],
@@ -951,6 +953,12 @@ def _add_ipsec_sa(cmd_list, local_sa, local_sa_id, tunnel_src, tunnel_dst):
         'flags': 0x4,  # IPSEC_API_SAD_FLAG_IS_TUNNEL
         'tunnel_src': ipaddress.ip_address(tunnel_src.split('/')[0]),
         'tunnel_dst': ipaddress.ip_address(tunnel_dst.split('/')[0]),
+        'tunnel_flags': 0,
+        'dscp': 0,
+        'tx_table_id': 0,
+        'salt': 0,
+        'udp_src_port': 4500,
+        'udp_dst_port': 4500,
     }
 
     cmd = {}
@@ -958,7 +966,7 @@ def _add_ipsec_sa(cmd_list, local_sa, local_sa_id, tunnel_src, tunnel_dst):
     cmd['cmd']['func']   = "call_vpp_api"
     cmd['cmd']['object'] = "fwglobals.g.router_api.vpp_api"
     cmd['cmd']['params'] = {
-                    'api':  "ipsec_sad_entry_add_del",
+                    'api':  "ipsec_sad_entry_add_del_v2",
                     'args': { 'is_add': 1, 'entry': entry }
     }
     cmd['cmd']['descr']   = "add SA rule no.%d (spi=%d, crypto=%s, integrity=%s)" % (local_sa_id, local_sa['spi'], local_sa['crypto-alg'] , local_sa['integr-alg'])
@@ -966,7 +974,7 @@ def _add_ipsec_sa(cmd_list, local_sa, local_sa_id, tunnel_src, tunnel_dst):
     cmd['revert']['func']   = "call_vpp_api"
     cmd['revert']['object'] = "fwglobals.g.router_api.vpp_api"
     cmd['revert']['params'] = {
-                    'api':  'ipsec_sad_entry_add_del',
+                    'api':  'ipsec_sad_entry_add_del_v2',
                     'args': { 'is_add': 0, 'entry': entry }
     }
     cmd['revert']['descr']  = "remove SA rule no.%d (spi=%d, crypto=%s, integrity=%s)" % (local_sa_id, local_sa['spi'], local_sa['crypto-alg'] , local_sa['integr-alg'])
