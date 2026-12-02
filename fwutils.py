@@ -2944,6 +2944,30 @@ def tunnel_change_postprocess(remove, vpp_if_name):
 #
 def fix_received_message(msg):
 
+    def _normalize_start_router_params(request):
+        """Normalize 'params' of a 'start-router' request.
+
+        Contract:
+          - params missing or None (JSON null) -> 'params' key is dropped, which is
+            the existing representation of a parameter-less start-router.
+          - params is a dict                   -> left as is (handled by the caller).
+          - params is anything else (bool, number, string, list, ...) -> invalid,
+            ValueError is raised; fix_received_message() logs it and returns None,
+            so the request is rejected explicitly instead of being passed on or
+            failing with an accidental TypeError.
+        The received request is never modified; a normalized copy is returned.
+        """
+        if 'params' not in request:
+            return request
+        params = request['params']
+        if params is None:
+            request = copy.copy(request)
+            del request['params']
+            return request
+        if not isinstance(params, dict):
+            raise ValueError("start-router: 'params' must be an object or null, got %s" % type(params).__name__)
+        return request
+
     def _fix_aggregation_format(msg):
         requests = []
 
@@ -2952,11 +2976,16 @@ def fix_received_message(msg):
             return  \
                 {
                     'message': 'aggregated',
-                    'params' : { 'requests': copy.deepcopy(msg) }
+                    'params' : { 'requests': [
+                        _normalize_start_router_params(r) if isinstance(r, dict) and r.get('message') == 'start-router' else r
+                        for r in copy.deepcopy(msg)] }
                 }
 
         # 'start-router' aggregation
         # 'start-router' might include interfaces and routes. Move them into list.
+        if msg['message'] == 'start-router':
+            msg = _normalize_start_router_params(msg)
+
         if msg['message'] == 'start-router' and 'params' in msg:
 
             start_router_params = copy.deepcopy(msg['params'])  # We are going to modify params, so preserve original message
@@ -3018,6 +3047,8 @@ def fix_received_message(msg):
         #
         if msg['message'] == 'aggregated':
             requests = [copy.deepcopy(r) for r in msg['params']['requests'] if r]
+            requests = [_normalize_start_router_params(r) if isinstance(r, dict) and r.get('message') == 'start-router' else r
+                        for r in requests]
             return \
                 {
                     'message': 'aggregated',
