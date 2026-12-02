@@ -76,7 +76,7 @@ class TestVppSetDhcpDetect(unittest.TestCase):
         self.cli.assert_not_called()
 
     def test_out_of_range_index(self):
-        for index in (0, 254 * 254):
+        for index in (-1, 0xffffffff, 254 * 254):
             with self.subTest(index=index):
                 self.index.return_value = index
                 self.assertEqual(
@@ -86,8 +86,44 @@ class TestVppSetDhcpDetect(unittest.TestCase):
         self.name.assert_not_called()
         self.cli.assert_not_called()
 
+    def test_malformed_index_types(self):
+        for index in (True, False, "1", "", 1.0, b"1", [1], (1,), {}, object()):
+            with self.subTest(index=index):
+                self.index.return_value = index
+                self.assertEqual(
+                    self.fwutils.vpp_set_dhcp_detect(self.dev_id, remove=False),
+                    (False, "invalid VPP WAN interface index"),
+                )
+        self.name.assert_not_called()
+        self.cli.assert_not_called()
+
+    def test_index_zero_add_and_remove(self):
+        # VPP sw_if_index 0 (local0) is a valid unsigned index, not "missing".
+        self.index.return_value = 0
+        for remove, op in ((False, ""), (True, "del ")):
+            with self.subTest(remove=remove):
+                self.cli.reset_mock()
+                self.assertEqual(
+                    self.fwutils.vpp_set_dhcp_detect(self.dev_id, remove=remove),
+                    (True, None),
+                )
+                self.name.assert_called_with(0)
+                self.cli.assert_called_once_with(
+                    "set interface ip address %stest-wan 169.254.1.1/32" % op,
+                    wait=False,
+                )
+
+    def test_index_upper_bound(self):
+        self.index.return_value = 254 * 254 - 1
+        self.assertEqual(
+            self.fwutils.vpp_set_dhcp_detect(self.dev_id, remove=False), (True, None)
+        )
+        self.cli.assert_called_once_with(
+            "set interface ip address test-wan 169.254.254.254/32", wait=False
+        )
+
     def test_missing_or_invalid_name(self):
-        for name in (None, "", 123):
+        for name in (None, "", 123, b"test-wan", ["test-wan"]):
             with self.subTest(name=name):
                 self.name.return_value = name
                 success, error = self.fwutils.vpp_set_dhcp_detect(self.dev_id, remove=False)
@@ -95,17 +131,63 @@ class TestVppSetDhcpDetect(unittest.TestCase):
                 self.assertIn(self.dev_id, error)
         self.cli.assert_not_called()
 
-    def test_cli_failures(self):
-        for output in (
-            None, "unknown input", "unknown interface test-wan",
-            "expected IP4/IP6 address/length", "ERROR", "Failed", "ret=-1",
-            "Invalid address", "No Such interface",
+    def test_whitespace_or_control_names(self):
+        for name in (
+            " ", "test wan", " test-wan", "test-wan ", "test\twan", "test-wan\n",
+            "test\rwan", "test\x00wan", "test\x0bwan", "test\x0cwan",
+            "test\x1bwan", "test\x7fwan", "test\x85wan", "test\u00a0wan",
+            "test\u2028wan",
         ):
-            with self.subTest(output=output):
-                self.cli.return_value = output
-                success, error = self.fwutils.vpp_set_dhcp_detect(self.dev_id, remove=False)
-                self.assertFalse(success)
-                self.assertIn(str(output), error)
+            for remove in (False, True):
+                with self.subTest(name=name, remove=remove):
+                    self.name.return_value = name
+                    success, error = self.fwutils.vpp_set_dhcp_detect(
+                        self.dev_id, remove=remove
+                    )
+                    self.assertFalse(success)
+                    self.assertIn(self.dev_id, error)
+        self.cli.assert_not_called()
+
+    def test_non_alphanumeric_names_allowed(self):
+        # Only tokenization-altering characters are rejected, not punctuation.
+        for name in ("GigabitEthernet0/8/0", "tap_1.2-3", "loop0", "vxlan_tunnel:1"):
+            with self.subTest(name=name):
+                self.cli.reset_mock()
+                self.name.return_value = name
+                self.assertEqual(
+                    self.fwutils.vpp_set_dhcp_detect(self.dev_id, remove=False),
+                    (True, None),
+                )
+                self.cli.assert_called_once_with(
+                    "set interface ip address %s 169.254.2.2/32" % name, wait=False
+                )
+
+    def test_cli_failures(self):
+        for remove in (False, True):
+            for output in (
+                None, "unknown input", "unknown interface test-wan",
+                "expected IP4/IP6 address/length", "ERROR", "Failed", "ret=-1",
+                "Invalid address", "No Such interface",
+            ):
+                with self.subTest(output=output, remove=remove):
+                    self.cli.return_value = output
+                    success, error = self.fwutils.vpp_set_dhcp_detect(
+                        self.dev_id, remove=remove
+                    )
+                    self.assertFalse(success)
+                    self.assertIn(str(output), error)
+                    self.assertIn("failed vppctl_cmd=", error)
+                    self.fwutils.fwglobals.log.debug.assert_not_called()
+
+    def test_empty_output_success_add_and_remove(self):
+        for remove in (False, True):
+            with self.subTest(remove=remove):
+                self.cli.return_value = ""
+                self.assertEqual(
+                    self.fwutils.vpp_set_dhcp_detect(self.dev_id, remove=remove),
+                    (True, None),
+                )
+        self.fwutils.fwglobals.log.debug.assert_not_called()
 
     def test_empty_output(self):
         self.assertEqual(

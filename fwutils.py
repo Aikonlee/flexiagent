@@ -2862,10 +2862,17 @@ def vpp_set_dhcp_detect(dev_id, remove):
     sw_if_index = dev_id_to_vpp_sw_if_index(dev_id)
     if sw_if_index is None:
         return (False, f"missing VPP WAN interface index for {dev_id}")
-    if not 0 < sw_if_index < 254 * 254:
+    # VPP sw_if_index is an unsigned integer where 0 (local0) is a valid value;
+    # do not reject it as falsy. None, -1 and 0xffffffff (~0, 'invalid index')
+    # fall outside the accepted range. bool is an int subclass but not an index.
+    if isinstance(sw_if_index, bool) or not isinstance(sw_if_index, int) or \
+       not 0 <= sw_if_index < 254 * 254:
         return (False, "invalid VPP WAN interface index")
     int_name = vpp_sw_if_index_to_name(sw_if_index)
     if not int_name or not isinstance(int_name, str):
+        return (False, f"invalid VPP WAN interface name for {dev_id}")
+    # Whitespace or control characters would split or alter the vppctl tokens.
+    if any(ch.isspace() or ord(ch) < 0x20 or 0x7f <= ord(ch) <= 0x9f for ch in int_name):
         return (False, f"invalid VPP WAN interface name for {dev_id}")
     address = "169.254.%d.%d/32" % (sw_if_index // 254 + 1,
                                      sw_if_index % 254 + 1)
