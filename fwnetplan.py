@@ -464,6 +464,27 @@ def add_remove_netplan_interface(is_add, dev_id, ip, gw, metric, dhcp, type, dns
                 (dev_id, fallback_ifname))
             ifname = fallback_ifname
     if not ifname:
+        # Ported from publishing commit 8732614 (fix(agent): skip netplan update
+        # for DPDK-bound PCI interfaces).  Narrow guard: only a PCI device that
+        # VPP knows (mapped sw_if_index) or that is assigned to VPP, and that has
+        # neither a VPP tap nor a kernel netdev, is treated as "waiting for
+        # tap-inject".  Anything else (unknown device, non-PCI, probe failure)
+        # still falls through to the "was not found" error below.
+        try:
+            dev_id_full = fwutils.dev_id_to_full(dev_id)
+            if dev_id_full and fwutils.dev_id_parse(dev_id_full)[0] == 'pci':
+                sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id_full, verbose=False)
+                if sw_if_index is not None:
+                    ifname = fwutils.vpp_sw_if_index_to_tap(sw_if_index)
+                if not ifname and (sw_if_index is not None or fwutils.is_interface_assigned_to_vpp(dev_id_full)):
+                    # A DPDK-bound PCI interface may be waiting for VPP tap-inject.
+                    fwglobals.log.warning(
+                        f"add_remove_netplan_interface: no VPP tap for {dev_id}; skipping netplan update")
+                    return (True, '')
+        except Exception as e:
+            fwglobals.log.debug(f"add_remove_netplan_interface: DPDK/VPP probe of {dev_id} failed: {str(e)}")
+            ifname = ''
+    if not ifname:
         err_str = "add_remove_netplan_interface: %s was not found" % dev_id
         fwglobals.log.error(err_str)
         return (False, err_str)
