@@ -2838,31 +2838,29 @@ def vpp_cli_execute(cmds, debug = False, log_prefix=None, raise_exception_on_err
     return (True, None)
 
 def vpp_set_dhcp_detect(dev_id, remove):
-    """Enable/disable DHCP detect feature.
+    """Keep IPv4 enabled on a DHCP WAN before Linux receives its first lease.
 
-    :param params: params:
-                        dev_id -  Interface device bus address.
-                        remove  - True to remove rule, False to add.
-
-    :returns: (True, None) tuple on success, (False, <error string>) on failure.
+    VPP 26.02 no longer provides `set dhcp detect`. Without an IPv4 address,
+    its ip4-not-enabled input feature drops DHCP offers before tap-inject can
+    forward them to the Linux client. Use an interface-specific /32 in the
+    link-local range; Linux owns the actual WAN address through DHCP.
     """
     addr_type, _ = dev_id_parse(dev_id)
-
-    if  "pci" not in addr_type:
+    if "pci" not in addr_type:
         return (False, "addr type needs to be a pci address")
 
-    op = 'del' if remove else ''
-
     sw_if_index = dev_id_to_vpp_sw_if_index(dev_id)
+    if not 0 < sw_if_index < 254 * 254:
+        return (False, "invalid VPP WAN interface index")
     int_name = vpp_sw_if_index_to_name(sw_if_index)
-
-    vppctl_cmd = 'set dhcp detect intfc %s %s' % (int_name, op)
-
+    address = "169.254.%d.%d/32" % (sw_if_index // 254 + 1,
+                                     sw_if_index % 254 + 1)
+    op = "del " if remove else ""
+    vppctl_cmd = "set interface ip address %s%s %s" % (op, int_name, address)
     out = _vppctl_read(vppctl_cmd, wait=False)
-    if out is None:
-        return (False, "failed vppctl_cmd=%s" % vppctl_cmd)
-
-    return True
+    if out is None or "unknown input" in out.lower() or "error" in out.lower():
+        return (False, "failed vppctl_cmd=%s: %s" % (vppctl_cmd, out))
+    return (True, None)
 
 
 def tunnel_change_postprocess(remove, vpp_if_name):
