@@ -21,10 +21,13 @@
 ################################################################################
 
 import copy
+import errno
 import glob
 import os
 import re
 import shutil
+import stat
+import tempfile
 import time
 import yaml
 
@@ -68,13 +71,93 @@ def _dev_id_to_linux_ifname(dev_id):
                 return ifname
     return None
 
+def _atomic_write_secure(fname, write_cb):
+    '''Writes a netplan file so it is never readable by group/others.
+
+    Netplan files may contain secrets (Wi-Fi passwords, PPPoE credentials, ...), so
+    every file the agent writes must be 0600 regardless of umask and of the mode of
+    the file that is replaced. The content is written into a private temporary file
+    (mkstemp: O_EXCL, 0600, same directory), forced to 0600, fsync-ed, and then
+    atomically moved over 'fname' with os.replace(). Consequences:
+      - a reader never sees a partial file and a failed write keeps the old file;
+      - the temporary file is removed on any error;
+      - if 'fname' is a symlink, the symlink itself is replaced by a regular 0600 file
+        and the link target is never opened, modified or chmod-ed.
+
+    :param fname:    path of the file to create or replace.
+    :param write_cb: callable that gets the opened text stream and writes the content.
+    '''
+    dirname = os.path.dirname(os.path.abspath(fname))
+    fd, tmp_name = tempfile.mkstemp(prefix='.' + os.path.basename(fname) + '.', suffix='.tmp', dir=dirname)
+    try:
+        try:
+            os.fchmod(fd, 0o600)
+            stream = os.fdopen(fd, 'w', encoding='utf-8')
+        except BaseException:
+            os.close(fd)
+            raise
+        with stream:
+            write_cb(stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(tmp_name, fname)
+    except BaseException:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
+    try:    # make the rename durable, best effort
+        dir_fd = os.open(dirname, os.O_RDONLY)
+        try:
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+    except OSError:
+        pass
+
+def _dump_to_netplan_file(fname, config):
+    '''Writes config with yaml.dump() into netplan file securely (see _atomic_write_secure()).'''
+    _atomic_write_secure(fname, lambda stream: yaml.dump(config, stream))
+
+def _open_netplan_source(fname):
+    """Open only regular files, rejecting symlinks and avoiding FIFO blocks."""
+    fd = os.open(fname, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise OSError(errno.EINVAL, "netplan source is not a regular file", fname)
+        return os.fdopen(fd, 'rb')
+    except BaseException:
+        os.close(fd)
+        raise
+
+def _copy_netplan_stream(source, dst, buffer_size):
+    _atomic_write_secure(dst, lambda dest: shutil.copyfileobj(source, dest.buffer, buffer_size))
+
+def _move_netplan_file(src, dst):
+    """Publish a private copy of the open source before removing its old name."""
+    with _open_netplan_source(src) as source:
+        source_stat = os.fstat(source.fileno())
+        _copy_netplan_stream(source, dst, 1024*1024)
+        try:
+            current_stat = os.lstat(src)
+        except FileNotFoundError:
+            return
+        # Keep the descriptor open through cleanup so the inode cannot be reused.
+        # Leave a replacement seen here alone. Unlink never follows a symlink.
+        if os.path.samestat(source_stat, current_stat):
+            _remove_file_quiet(src)
+
+def _remove_file_quiet(fname):
+    try:
+        os.remove(fname)
+    except FileNotFoundError:
+        pass
+
 def _copyfile(source_name, dest_name, buffer_size=1024*1024):
-    with open(source_name, 'r') as source, open(dest_name, 'w') as dest:
-        while True:
-            copy_buffer = source.read(buffer_size)
-            if not copy_buffer:
-                break
-            fwutils.file_write_and_flush(dest, copy_buffer)
+    """Copy a regular source and atomically publish the destination at mode 0600."""
+    with _open_netplan_source(source_name) as source:
+        _copy_netplan_stream(source, dest_name, buffer_size)
 
 def backup_linux_netplan_files():
     for values in list(fwglobals.g.NETPLAN_FILES.values()):
@@ -93,7 +176,7 @@ def backup_linux_netplan_files():
     # Take recovery yaml to be out of service to avoid collision with vRouter configuration
     #
     if os.path.exists(fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE):
-        shutil.move(fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE, fwglobals.g.NETPLAN_RECOVERY_FILE_SILENCED)
+        _move_netplan_file(fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE, fwglobals.g.NETPLAN_RECOVERY_FILE_SILENCED)
 
 def restore_linux_netplan_files_created_by_vpp():
     '''
@@ -121,7 +204,7 @@ def restore_linux_netplan_files_created_by_vpp():
     # Get recovery yaml back to service if it was suppressed
     #
     if os.path.exists(fwglobals.g.NETPLAN_RECOVERY_FILE_SILENCED):
-        shutil.move(fwglobals.g.NETPLAN_RECOVERY_FILE_SILENCED, fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE)
+        _move_netplan_file(fwglobals.g.NETPLAN_RECOVERY_FILE_SILENCED, fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE)
 
     if files:
         fwutils.netplan_apply('restore_linux_netplan_files_created_by_vpp')
@@ -221,8 +304,7 @@ def netplan_unload_assigned_ports(assigned_linux_interfaces):
         if changed_vlans:
             config['network']['vlans'] = vlans_updates
         if changed_ethernets or changed_vlans:
-            with open(fname, 'w') as file_stream:
-                yaml.dump(config, file_stream)
+            _dump_to_netplan_file(fname, config)
             netplan_apply = True
 
     if netplan_apply:
@@ -319,10 +401,11 @@ def load_netplan_filenames(read_from_disk=False, get_only=False):
     fwglobals.g.db['netplan'] = netplan_db
 
 def _write_to_netplan_file(fname, config, **args):
-    with open(fname, 'w') as stream:
-        yaml.safe_dump(config, stream, **args)
-        stream.flush()
-        os.fsync(stream.fileno())
+    _atomic_write_secure(fname, lambda stream: yaml.safe_dump(config, stream, **args))
+
+def write_netplan_file(fname, config, **args):
+    '''Public entry point for other modules (e.g. system checker) that write netplan files.'''
+    _write_to_netplan_file(fname, config, **args)
 
 def _revert_netplan_file(fname, config, reason):
     fwglobals.log.error(reason)
@@ -337,11 +420,26 @@ def _add_netplan_file(fname):
     config['network'] = {'version': 2, 'renderer': 'networkd'}
     _write_to_netplan_file(fname, config, default_flow_style=False)
 
+def _redact_netplan_config(obj):
+    '''Returns copy of netplan config with values of secret-looking keys masked.'''
+    if isinstance(obj, dict):
+        return {k: ('<redacted>' if isinstance(k, str) and re.search(r'pass|psk|key|secret|token|auth', k, re.I)
+                    else _redact_netplan_config(v)) for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_redact_netplan_config(v) for v in obj]
+    return obj
+
 def _dump_netplan_file(fname):
     if fname:
         try:
             with open(fname, 'r') as f:
-                fwglobals.log.error("NETPLAN file contents: " + f.read())
+                content = f.read()
+            try:
+                content = yaml.safe_dump(_redact_netplan_config(yaml.safe_load(content)), default_flow_style=False)
+            except Exception:
+                # Do not log the raw text (and not the parser error, which quotes it): it may hold secrets.
+                content = "<content withheld: not parseable as YAML>"
+            fwglobals.log.error("NETPLAN file contents (secrets redacted): " + content)
         except Exception as e:
             err_str = "_dump_netplan_file failed: file: %s, error: %s"\
               % (fname, str(e))
@@ -802,8 +900,7 @@ def remove_interface(if_name):
                     if if_name in ethernets:
                         removed_section = copy.deepcopy(ethernets[if_name])
                         del ethernets[if_name]
-                        with open(fname, 'w') as file_stream:
-                            yaml.dump(config, file_stream)
+                        _dump_to_netplan_file(fname, config)
                         fwutils.netplan_apply('remove_interface_netplan')
                         return (fname, removed_section)
     return ('', '')
@@ -817,8 +914,7 @@ def add_interface(if_name, fname, netplan_section):
             if 'ethernets' in network:
                 ethernets = network['ethernets']
                 ethernets[if_name] = netplan_section
-                with open(fname, 'w') as file_stream:
-                    yaml.dump(config, file_stream)
+                _dump_to_netplan_file(fname, config)
                 fwutils.netplan_apply('add_interface_netplan')
 
 def create_baseline_if_not_exist(fname):
@@ -826,8 +922,10 @@ def create_baseline_if_not_exist(fname):
         return fname
 
     fname_baseline = fname.replace('yaml', 'baseline.yaml')
-    os.system(f'cp {fname} {fname}.{edge_ui_backup_extension}')
-    os.system(f'mv {fname} {fname_baseline}')
+    # No shell: file names are never interpreted, copy is private (0600), move keeps 0600.
+    # Failures are raised (the former os.system() calls silently ignored them).
+    _copyfile(fname, f'{fname}.{edge_ui_backup_extension}')
+    _move_netplan_file(fname, fname_baseline)
     return fname_baseline
 
 
@@ -964,7 +1062,7 @@ def generate_recovery_netplan():
     interfaces configured in the recovery yaml.
     '''
     # ensure no stale file in system if this function fails for any reason
-    os.system(f'rm -f {fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY}')
+    _remove_file_quiet(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY)
 
     # Fetch names of interfaces in kernel.
     # If VPP does not run at the moment, we take them from Linux,
@@ -1048,8 +1146,7 @@ def generate_recovery_netplan():
 
     # Finally dump configuration into flexiwan.yaml.recovery.
     #
-    with open(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY, 'w', encoding="utf-8") as fd:
-        yaml.dump(recovery_yaml, fd)
+    _dump_to_netplan_file(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY, recovery_yaml)
 
 
 def validate_recovery_netplan():
@@ -1074,8 +1171,8 @@ def validate_recovery_netplan():
 def start_recovery_netplan():
     fwglobals.log.debug("start_recovery_netplan: replace all yaml-s with recovery one")
     for filepath in glob.glob("/etc/netplan/*.yaml"):
-        shutil.move(filepath, f"{filepath}{fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT}")
-    shutil.copy(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY, fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE)
+        _move_netplan_file(filepath, f"{filepath}{fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT}")
+    _copyfile(fwglobals.g.NETPLAN_RECOVERY_FILE_STANDBY, fwglobals.g.NETPLAN_RECOVERY_FILE_ACTIVE)
     fwutils.netplan_apply('start_recovery_netplan')
 
 
@@ -1084,7 +1181,7 @@ def stop_recovery_netplan():
     for filepath in glob.glob(f"/etc/netplan/*{fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT}"):
         original = filepath.split(fwglobals.g.NETPLAN_RECOVERY_BAD_FILE_EXT)[0]
         fwglobals.log.debug(f"stop_recovery_netplan: restore {filepath} into {original}")
-        shutil.move(filepath, original)
+        _move_netplan_file(filepath, original)
         netplan_apply_required = True
     for filepath in glob.glob("/etc/netplan/*flexiwan*recovery*.yaml"):
         fwglobals.log.debug(f"stop_recovery_netplan: remove {filepath}")

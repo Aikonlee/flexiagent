@@ -437,8 +437,8 @@ class Checker:
                                           'metric': metric}]
                     del section['gateway4']
 
-        with open(fname, 'w') as stream:
-            yaml.safe_dump(config, stream)
+        # Netplan files may hold secrets: write atomically as 0600, never through a symlink.
+        fwnetplan.write_netplan_file(fname, config)
 
     def _fix_duplicate_metric(self, primary_gw):
         metric, metrics = self._get_duplicate_metric()
