@@ -315,7 +315,7 @@ class FwDhcpServer(FwObject):
         # add interface to the listen interfaces
         int_configs = self.config['Dhcp4']['interfaces-config']['interfaces']
         if not '*' in int_configs:
-            self.config['Dhcp4']['interfaces-config'] = ['*']
+            self.config['Dhcp4']['interfaces-config']['interfaces'] = ['*']
 
         if preserve_ip:
             self.ips_to_drop_release.update(map(str.strip, routers_list))
