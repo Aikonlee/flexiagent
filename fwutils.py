@@ -2837,6 +2837,16 @@ def vpp_cli_execute(cmds, debug = False, log_prefix=None, raise_exception_on_err
 
     return (True, None)
 
+def _vpp_cli_reported_failure(out):
+    if out is None:
+        return True
+    output = out.lower()
+    return any(marker in output for marker in (
+        "unknown input", "unknown interface", "error", "failed", "ret=-",
+        "expected ", "invalid", "no such",
+    ))
+
+
 def vpp_set_dhcp_detect(dev_id, remove):
     """Keep IPv4 enabled on a DHCP WAN before Linux receives its first lease.
 
@@ -2850,16 +2860,22 @@ def vpp_set_dhcp_detect(dev_id, remove):
         return (False, "addr type needs to be a pci address")
 
     sw_if_index = dev_id_to_vpp_sw_if_index(dev_id)
+    if sw_if_index is None:
+        return (False, f"missing VPP WAN interface index for {dev_id}")
     if not 0 < sw_if_index < 254 * 254:
         return (False, "invalid VPP WAN interface index")
     int_name = vpp_sw_if_index_to_name(sw_if_index)
+    if not int_name or not isinstance(int_name, str):
+        return (False, f"invalid VPP WAN interface name for {dev_id}")
     address = "169.254.%d.%d/32" % (sw_if_index // 254 + 1,
                                      sw_if_index % 254 + 1)
     op = "del " if remove else ""
     vppctl_cmd = "set interface ip address %s%s %s" % (op, int_name, address)
     out = _vppctl_read(vppctl_cmd, wait=False)
-    if out is None or "unknown input" in out.lower() or "error" in out.lower():
+    if _vpp_cli_reported_failure(out):
         return (False, "failed vppctl_cmd=%s: %s" % (vppctl_cmd, out))
+    if out:
+        fwglobals.log.debug(f"vpp_set_dhcp_detect: unexpected output from {vppctl_cmd}: {out}")
     return (True, None)
 
 
