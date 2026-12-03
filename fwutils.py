@@ -2506,9 +2506,16 @@ def vpp_startup_conf_add_dpdk_config (vpp_config_filename, devices):
     num_workers = p.get_cpu_workers()
     config = p.get_root_element()
 
+    # VPP accepts this flag directly under dpdk. Carry forward an explicit setting.
+    checksum_flag = 'no-tx-checksum-offload'
+    preserve_checksum_flag = any(
+        key == checksum_flag and not children for key, children in (config['dpdk'] or [])
+    )
     p.remove_element(config, 'dpdk')
     tup = p.create_element('dpdk')
     config.append(tup)
+    if preserve_checksum_flag:
+        tup.append(p.create_element(checksum_flag))
 
     if len(devices) == 0:
         # When the list of devices in the startup.conf file is empty, the vpp attempts
