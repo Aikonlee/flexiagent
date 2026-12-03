@@ -1221,10 +1221,58 @@ def _build_dev_id_to_vpp_if_name_maps(dev_id, vpp_if_name):
         dev_id = fwglobals.g.cache.vpp_if_name_to_dev_id.get(vpp_if_name)
         if dev_id: return dev_id
 
-    fwglobals.log.debug("_build_dev_id_to_vpp_if_name_maps(%s, %s): not found: sh hard: %s" % (dev_id, vpp_if_name, shif))
-    fwglobals.log.debug("_build_dev_id_to_vpp_if_name_maps(%s, %s): not found: sh vmxnet3: %s" % (dev_id, vpp_if_name, vmxnet3hw))
-    fwglobals.log.debug("_build_dev_id_to_vpp_if_name_maps(%s, %s): not found: %s" % (dev_id, vpp_if_name, str(traceback.extract_stack())))
+    _log_if_map_miss(dev_id, vpp_if_name, shif, vmxnet3hw)
     return None
+
+
+# 'LOG_LINE_SPILL_LIMIT' is the length at which fwlog stops truncating for syslog
+# and starts copying the whole line into agent.huge_lines.log.
+LOG_LINE_SPILL_LIMIT = 4096
+IF_MAP_MISS_DETAIL_LIMIT = LOG_LINE_SPILL_LIMIT // 4
+
+# The first interface-map miss per process also reports the raw VPP tables, once.
+IF_MAP_MISS_DUMP_DONE = False
+
+
+def _log_if_map_miss(dev_id, vpp_if_name, shif, vmxnet3hw):
+    """Report a dev-id/VPP-name mapping miss with bounded output.
+
+    'show hardware-interfaces' is several KB per call and the extracted stack is
+    larger still. Logging them verbatim pushed every miss over fwlog's 4096-char
+    syslog limit, so each one was copied in full into agent.huge_lines.log: on
+    field appliances that file rotated a 100 MB segment every few hours while
+    agent.log stayed empty. Keep the diagnostic value (how many interfaces, which
+    names, where the miss came from) but cap every line below the spill limit, so
+    nothing reaches the huge-lines file.
+    """
+    global IF_MAP_MISS_DUMP_DONE
+
+    def _bounded(text):
+        text = text if isinstance(text, str) else str(text)
+        if len(text) <= IF_MAP_MISS_DETAIL_LIMIT:
+            return text
+        return text[:IF_MAP_MISS_DETAIL_LIMIT] + ' <truncated>'
+
+    try:
+        names = [ln.split()[0] for ln in (shif or '').splitlines() if ln.strip()]
+        names = names[1:] if names else names        # drop the header row
+    except Exception:
+        names = []
+    detail = 'if_count=%d names=%s' % (len(names), ','.join(names[:16]))
+    if len(names) > 16:
+        detail += ',...'
+    fwglobals.log.debug("_build_dev_id_to_vpp_if_name_maps(%s, %s): not found: %s"
+                        % (dev_id, vpp_if_name, _bounded(detail)))
+
+    if IF_MAP_MISS_DUMP_DONE:
+        return
+    IF_MAP_MISS_DUMP_DONE = True
+    fwglobals.log.debug("_build_dev_id_to_vpp_if_name_maps(%s, %s): first miss dump: sh hard: %s"
+                        % (dev_id, vpp_if_name, _bounded(shif)))
+    fwglobals.log.debug("_build_dev_id_to_vpp_if_name_maps(%s, %s): first miss dump: vmxnet3: %s"
+                        % (dev_id, vpp_if_name, _bounded(vmxnet3hw)))
+    fwglobals.log.debug("_build_dev_id_to_vpp_if_name_maps(%s, %s): first miss dump: stack: %s"
+                        % (dev_id, vpp_if_name, _bounded(''.join(traceback.format_stack()[-4:]))))
 
 # 'pci_str_to_bytes' converts "0000:0b:00.0" string to bytes to pack following struct:
 #    struct
