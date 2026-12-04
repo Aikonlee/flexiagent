@@ -166,11 +166,19 @@ class FwWatchdogDeadlock(FwObject):
 
 
 class FwWatchdogConnection(FwObject):
+    _FAILURES_KEY = 'watchdog/connection/reconnect_failures'
+    _MAX_FAILURES = 255
+    _WARNING_THRESHOLD = 2
+    _WARNING_INTERVAL = 300
 
     def __init__(self):
         FwObject.__init__(self)
         self.recovery             = fwrecover_connection.FwRecoverConnection()
-        self.reconnect_failures   = fwglobals.g.db.fetch('watchdog/connection/reconnect_failures', default_val=0)
+        failures = fwglobals.g.db.fetch(self._FAILURES_KEY, default_val=0)
+        if type(failures) is not int:
+            failures = 0
+        self.reconnect_failures = min(self._MAX_FAILURES, max(0, failures))
+        self._next_warning_at = 0
         self.router_cfg_signature = None
 
     def watch(self, _):
@@ -182,31 +190,52 @@ class FwWatchdogConnection(FwObject):
 
     def update_connection_status(self, connected):
 
-        if not connected and fwglobals.g.router_api.state_is_starting_stopping():
-            return
-
         if not connected:
-            # Connection recovery can issue stop-router shortly after a
-            # successful local start. Keep the router running when management
-            # is unreachable; do not start or feed the recovery state machine.
+            try:
+                router_transitioning = fwglobals.g.router_api.state_is_starting_stopping()
+            except Exception:
+                router_transitioning = None
+            if router_transitioning is True:
+                return
+
+            failures = min(self.reconnect_failures + 1, self._MAX_FAILURES)
+            if failures != self.reconnect_failures:
+                fwglobals.g.db.put(self._FAILURES_KEY, failures)
+                self.reconnect_failures = failures
+
+            now = time.monotonic()
+            if failures >= self._WARNING_THRESHOLD and now >= self._next_warning_at:
+                self._next_warning_at = now + self._WARNING_INTERVAL
+                self._warn_disconnect(failures)
             return
 
-        self.reconnect_failures = 0 if connected else self.reconnect_failures + 1
-        fwglobals.g.db.put('watchdog/connection/reconnect_failures', self.reconnect_failures)
+        # Clear any legacy recovery with a success notification before refreshing netplan.
+        if not self.recovery.is_idle():
+            self.recovery.update_connection_status(True)
 
-        if connected:
-            fwnetplan.generate_recovery_netplan()
+        fwglobals.g.db.put(self._FAILURES_KEY, 0)
+        self.reconnect_failures = 0
+        fwnetplan.generate_recovery_netplan()
 
-        if self.recovery.is_idle():
-            if self.reconnect_failures < 2:
-                return      # Ignore the first failure - give it one more chance
-            if fwglobals.g.wan_monitor.check_internet(use_default_threshold=False, time_window=120, min_probes=5):
-                return      # If WAN Monitor has at least one not dead WAN interface in last 2 minutes, don't recover
-            start_time = time.time()
-            fwutils.fwdump(filename="connection_recovery")
-            self.recovery.start(start_time=start_time)
-        else:
-            self.recovery.update_connection_status(connected)
+    def _warn_disconnect(self, failures):
+        try:
+            started = fwglobals.g.router_api.state_is_started()
+        except Exception:
+            started = None
+        router_started = str(started).lower() if isinstance(started, bool) else 'unknown'
+
+        # WAN reachability checks walk the monitored routes. Keep this snapshot
+        # bounded to local lifecycle state and leave WAN reachability unknown.
+        # This warning has no management-message or replay path.
+        try:
+            self.log.warning(
+                f"event=management_disconnect policy=forward_first "
+                f"consecutive_failures={failures} counter_cap={self._MAX_FAILURES} "
+                f"router_started={router_started} wan_reachable=unknown diagnosis=incomplete"
+            )
+        except Exception:
+            # Logger failures must not interrupt the agent's connection loop.
+            pass
 
     def get_connection_recovery_state(self):
         return self.recovery.get_state()
