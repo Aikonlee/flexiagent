@@ -293,6 +293,7 @@ class FwAgent(FwObject):
         data.update({'interfaces': json.dumps(interfaces)})
         data = uparse.urlencode(data).encode()
         req = ureq.Request(url, data)
+        req.add_header("User-Agent", "fwagent/%s" % self.versions["components"]["agent"]["version"])
         ctx = ssl.create_default_context()
         if fwglobals.g.cfg.BYPASS_CERT:
             ctx.check_hostname = False

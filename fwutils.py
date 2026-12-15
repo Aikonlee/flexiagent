@@ -792,15 +792,13 @@ def update_linux_interfaces(dev_id, gw):
             fwglobals.log.debug(f"update_linux_interfaces({dev_id}): gw={gw}")
 
 def get_linux_dns():
-    '''Retrieves DNS information for provided interfaces, using "resolvectl status" command.
-
-    :param if_names: list of interface names available currently in Linux
+    '''Retrieves per-interface DNS information from systemd-resolved.
 
     :return: dict that maps interface name into DNS configuration.
     '''
     dns = {}
 
-    # The "resolvectl status" provides info in following format:
+    # Both status commands provide info in the following format:
     #   ...
     #   Link 2 (enp0s3)
     #           Current Scopes: DNS
@@ -818,7 +816,14 @@ def get_linux_dns():
     #
     if_name = None
     try:
-        out     = subprocess.check_output("resolvectl status", shell=True).decode().splitlines()
+        for cmd in (['resolvectl', 'status'], ['systemd-resolve', '--status']):
+            try:
+                out = subprocess.check_output(cmd).decode().splitlines()
+                break
+            except FileNotFoundError:
+                continue
+        else:
+            return dns
         for line in out:
             # Find start of interface section
             m = re.match(r'Link [0-9]+ \(([^ ]+)\)', line.lstrip())
@@ -827,7 +832,7 @@ def get_linux_dns():
                 continue
             if not if_name:
                 continue     # no need to parse lines out of interface section
-            name_val = line.split(':')
+            name_val = line.split(':', 1)
             if len(name_val) == 2:
                 name, value = name_val[0].strip(), name_val[1].strip()
                 if name == "Current DNS Server":
@@ -835,6 +840,9 @@ def get_linux_dns():
     except Exception as e:
         fwglobals.log.error("get_linux_dns: %s" % str(e))
     return dns
+
+def _is_vxlan_tunnel(vpp_if_name):
+    return bool(vpp_if_name and re.fullmatch(r'vxlan_tunnel[0-9]+', vpp_if_name))
 
 def get_interface_dev_id(if_name, vpp_if_name=None):
     """Convert  interface name into bus address.
@@ -844,6 +852,10 @@ def get_interface_dev_id(if_name, vpp_if_name=None):
     :returns: dev_id.
     """
     if is_interface_without_dev_id(if_name):
+        return ''
+
+    # A tap name can be reused, so skip VXLAN without caching the Linux name.
+    if _is_vxlan_tunnel(vpp_if_name):
         return ''
 
     with fwglobals.g.cache.lock:
@@ -877,6 +889,8 @@ def get_interface_dev_id(if_name, vpp_if_name=None):
         # If not found and vpp is running, try to fetch dev id if interface was created by vppsb, e.g. vpp1
         if not vpp_if_name:
             vpp_if_name = tap_to_vpp_if_name(if_name)
+            if _is_vxlan_tunnel(vpp_if_name):
+                return ''
         if not vpp_if_name:
             # If dev-id was not found, but interface exists in Linux and is not controlled by VPP,
             # it is probably virtual device created by user. Blacklist it to avoid periodical resolutions
@@ -1075,6 +1089,8 @@ def vpp_if_name_to_dev_id(vpp_if_name):
 
     :returns: Interface bus address.
     """
+    if _is_vxlan_tunnel(vpp_if_name):
+        return None
     dev_id = fwglobals.g.cache.vpp_if_name_to_dev_id.get(vpp_if_name)
     if dev_id: return dev_id
     else: return _build_dev_id_to_vpp_if_name_maps(None, vpp_if_name)
@@ -1191,10 +1207,10 @@ def _build_dev_id_to_vpp_if_name_maps(dev_id, vpp_if_name):
 
     vmxnet3hw = fwglobals.g.router_api.vpp_api.vpp.call('vmxnet3_dump')
     for hw_if in vmxnet3hw:
-        vpp_if_name = hw_if.if_name.rstrip(' \t\r\n\0')
+        mapped_name = hw_if.if_name.rstrip(' \t\r\n\0')
         pci_addr = 'pci:%s' % pci_bytes_to_str(hw_if.pci_addr)
-        fwglobals.g.cache.dev_id_to_vpp_if_name[pci_addr] = vpp_if_name
-        fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_if_name] = pci_addr
+        fwglobals.g.cache.dev_id_to_vpp_if_name[pci_addr] = mapped_name
+        fwglobals.g.cache.vpp_if_name_to_dev_id[mapped_name] = pci_addr
 
     # IMPORTANT! PPPoE should be consulted at last, as it might override values found so far!
     #
@@ -1210,9 +1226,9 @@ def _build_dev_id_to_vpp_if_name_maps(dev_id, vpp_if_name):
             parent_vpp_if_name = vpp_sw_if_index_to_name(sw_if.sup_sw_if_index)
             parent_dev_id = fwglobals.g.cache.vpp_if_name_to_dev_id[parent_vpp_if_name]
             pci_addr = build_vlan_dev_id(sw_if.sub_outer_vlan_id, parent_dev_id)
-            vpp_if_name = sw_if.interface_name.rstrip(' \t\r\n\0')
-            fwglobals.g.cache.dev_id_to_vpp_if_name[pci_addr] = vpp_if_name
-            fwglobals.g.cache.vpp_if_name_to_dev_id[vpp_if_name] = pci_addr
+            mapped_name = sw_if.interface_name.rstrip(' \t\r\n\0')
+            fwglobals.g.cache.dev_id_to_vpp_if_name[pci_addr] = mapped_name
+            fwglobals.g.cache.vpp_if_name_to_dev_id[mapped_name] = pci_addr
 
     if dev_id:
         vpp_if_name = fwglobals.g.cache.dev_id_to_vpp_if_name.get(dev_id)
@@ -2562,6 +2578,8 @@ def vpp_startup_conf_add_dpdk_config (vpp_config_filename, devices):
     p.remove_element(config, 'dpdk')
     tup = p.create_element('dpdk')
     config.append(tup)
+    if not os.path.exists('/sys/module/vfio/parameters/enable_unsafe_noiommu_mode'):
+        config['dpdk'].append(p.create_element('uio-driver uio_pci_generic'))
     if preserve_checksum_flag:
         tup.append(p.create_element(checksum_flag))
 
@@ -5044,8 +5062,8 @@ def allocate_bridge_id(object_id, type, result_cache=None):
     # Store 'bridge_id' in cache if provided by caller.
     #
     if result_cache and result_cache['result_attr'] == 'bridge_id':
-        result_cache['cache']['bridge_id_0'] = bridge_id
-        result_cache['cache']['bridge_id_1'] = bridge_id+1
+        result_cache['cache']['bridge_id_0_%s' % object_id] = bridge_id
+        result_cache['cache']['bridge_id_1_%s' % object_id] = bridge_id+1
 
     return bridge_id
 

@@ -517,13 +517,13 @@ def _add_bridge(cmd_list, bridge_cache_key):
 
     :returns: None.
     """
-    # l2.api.json: bridge_domain_add_del (..., bd_id, is_add, ...)
+    # l2.api.json: bridge_domain_add_del_v2 (..., bd_id, is_add, ...)
     cmd = {}
     cmd['cmd'] = {}
     cmd['cmd']['func']      = "call_vpp_api"
     cmd['cmd']['object']    = "fwglobals.g.router_api.vpp_api"
     cmd['cmd']['params']    = {
-                    'api':  "bridge_domain_add_del",
+                    'api':  "bridge_domain_add_del_v2",
                     'args': {
                         'substs': [ { 'add_param':'bd_id', 'val_by_key':bridge_cache_key} ],
                         'is_add':   1,
@@ -531,7 +531,10 @@ def _add_bridge(cmd_list, bridge_cache_key):
                         'forward':  1,
                         'uu_flood': 1,
                         'flood':    1,
-                        'arp_term': 0
+                        'arp_term': 0,
+                        'bd_tag':   "",
+                        'arp_ufwd': 0,
+                        'mac_age':  0
                     },
                     'ignore_retval': False,
     }
@@ -540,10 +543,13 @@ def _add_bridge(cmd_list, bridge_cache_key):
     cmd['revert']['func']   = "call_vpp_api"
     cmd['revert']['object'] = "fwglobals.g.router_api.vpp_api"
     cmd['revert']['params'] = {
-                    'api':  "bridge_domain_add_del",
+                    'api':  "bridge_domain_add_del_v2",
                     'args': {
                         'substs': [ { 'add_param':'bd_id', 'val_by_key':bridge_cache_key} ],
-                        'is_add':0
+                        'is_add':   0,
+                        'bd_tag':   "",
+                        'arp_ufwd': 0,
+                        'mac_age':  0
                     }
     }
     cmd['revert']['descr']  = "delete bridge"
@@ -595,6 +601,25 @@ def _add_interface_to_bridge(cmd_list, iface_description, bridge_cache_key, bvi,
                     },
     }
     cmd_list.append(cmd)
+
+    if not bvi:
+        cmd_list.append({
+            'cmd': {
+                'func': 'call_vpp_api',
+                'object': 'fwglobals.g.router_api.vpp_api',
+                'descr': 'enable L2 forwarding features on %s' % iface_description,
+                'params': {
+                    'api': 'l2_flags',
+                    'args': {
+                        'is_set': 1,
+                        # l2_flags API bits: learn, forward, flood, unknown-unicast flood.
+                        'feature_bitmap': 0x0f,
+                        'substs': [{'add_param': 'sw_if_index', 'val_by_key': cache_key}],
+                    },
+                    'ignore_retval': False,
+                },
+            },
+        })
 
 def _add_gre_tunnel(cmd_list, cache_key, src, dst, local_sa_id = None, remote_sa_id = None, up = True):
     """Add GRE tunnel command into the list.
@@ -1443,14 +1468,19 @@ def _add_loop_bridge_l2gre_ipsec(cmd_list, params, l2gre_tunnel_ips, bridge_cach
     :returns: None.
     """
     local_sa_id = generate_sa_id()
-    # local-sa is the inbound SA (peer WAN -> local WAN), remote-sa is the
-    # outbound SA (local WAN -> peer WAN).
+    # The local (inbound) SA is matched by (spi, outer destination) in VPP,
+    # so its tunnel addresses must be (peer src, local dst); using
+    # (local src, peer dst) makes every received ESP fail with
+    # 'ipsec4-tun-input: no matching tunnel'.
     _add_ipsec_sa(cmd_list, params['ipsec']['local-sa'], local_sa_id,
                   l2gre_tunnel_ips['dst'], l2gre_tunnel_ips['src'])
     remote_sa_id = generate_sa_id()
     _add_ipsec_sa(cmd_list, params['ipsec']['remote-sa'], remote_sa_id,
                   l2gre_tunnel_ips['src'], l2gre_tunnel_ips['dst'])
 
+    # Keep the GRE interface cache key scoped to this tunnel. The IPsec SA
+    # pair defines the peer; the local greN index is not stable across devices.
+    gre_cache_key = 'gre_tunnel_sw_if_index_%s' % params['tunnel-id']
     _add_loopback(
                 cmd_list,
                 loop_cache_key,
@@ -1461,7 +1491,7 @@ def _add_loop_bridge_l2gre_ipsec(cmd_list, params, l2gre_tunnel_ips, bridge_cach
                 cmd_list, bridge_cache_key)
     _add_gre_tunnel(
                 cmd_list,
-                'gre_tunnel_sw_if_index',
+                gre_cache_key,
                 l2gre_tunnel_ips['src'],
                 l2gre_tunnel_ips['dst'],
                 local_sa_id,
@@ -1479,7 +1509,7 @@ def _add_loop_bridge_l2gre_ipsec(cmd_list, params, l2gre_tunnel_ips, bridge_cach
                 bridge_cache_key=bridge_cache_key,
                 bvi=0,
                 shg=1,
-                cache_key='gre_tunnel_sw_if_index')
+                cache_key=gre_cache_key)
 
 def _add_ikev2(cmd_list, params, responder_ip_address, tunnel_intf_cache_key, auth_method, responder_cache_key):
     """Add IKEv2 tunnel, loopback and bridge commands into the list.
@@ -1561,9 +1591,10 @@ def _add_loop_bridge_l2gre_ikev2(cmd_list, params, l2gre_tunnel_ips, bridge_cach
                 bridge_cache_key)
     _add_bridge(
                 cmd_list, bridge_cache_key)
+    gre_tunnel_sw_if_index = 'gre_tunnel_sw_if_index_%s' % params['tunnel-id']
     _add_gre_tunnel(
                 cmd_list,
-                'gre_tunnel_sw_if_index',
+                gre_tunnel_sw_if_index,
                 l2gre_tunnel_ips['src'],
                 l2gre_tunnel_ips['dst'],
                 up = False)
@@ -1574,7 +1605,6 @@ def _add_loop_bridge_l2gre_ikev2(cmd_list, params, l2gre_tunnel_ips, bridge_cach
                 bvi=1,
                 shg=0,
                 cache_key=loop0_cache_key)
-    gre_tunnel_sw_if_index = 'gre_tunnel_sw_if_index'
     _add_interface_to_bridge(
                 cmd_list,
                 iface_description='l2gre_tunnel',
@@ -1613,9 +1643,10 @@ def _add_loop_bridge_vxlan(cmd_list, params, loop_cfg, remote_loop_cfg, vxlan_ip
                 internal=internal)
     _add_bridge(
                 cmd_list, bridge_cache_key)
+    vxlan_cache_key = 'vxlan_tunnel_sw_if_index_%s' % params['tunnel-id']
     _add_vxlan_tunnel(
                 cmd_list,
-                'vxlan_tunnel_sw_if_index',
+                vxlan_cache_key,
                 params.get('dev_id'),
                 vni,
                 vxlan_ips['src'],
@@ -1634,17 +1665,15 @@ def _add_loop_bridge_vxlan(cmd_list, params, loop_cfg, remote_loop_cfg, vxlan_ip
                 bridge_cache_key=bridge_cache_key,
                 bvi=0,
                 shg=1,
-                cache_key='vxlan_tunnel_sw_if_index')
+                cache_key=vxlan_cache_key)
 
-    if internal:
-        # Configure static ARP for remote loop IP.
-        # loop-s are not managed by Linux, so Linux can't answer them.
-        # Short the circuit and don't send ARP requests on network.
-        # Note we use global ARP cache and not bridge private ARP cache,
-        # as the ARP responses generated by bridge has no impact on local site.
-        # The bridge can send them back on the network if ARP request was received
-        # on network. But it can't send them to previous nodes,
-        # if the request were generated by them.
+    if True:
+        # Configure static ARP for the remote overlay loop IP on the BVI.
+        # The BVI is a VPP bridge member, so the Linux tap can leave the
+        # neighbour INCOMPLETE and the OSPF hello never leaves the tunnel.
+        # This applies to both hidden (internal) and visible loop0 BVIs.
+        # The bridge can send the entry back on the network if an ARP request
+        # was received on the network, but it cannot originate one for us.
         remote_loop_ip  = remote_loop_cfg['addr'].split('/')[0]  # Remove length of address
         remote_loop_mac = remote_loop_cfg['mac']
 
@@ -1887,11 +1916,15 @@ def add_tunnel(params):
     loop0_ip = ''
     remote_loop0_ip = None
     routing = None
-    loop0_cache_key='loop0_sw_if_index'
     tunnel_id               = params['tunnel-id']
+    # Cache keys must be unique per tunnel. A single sync can contain more than
+    # one add-tunnel request; global keys let a later GRE/VXLAN interface
+    # overwrite an earlier one and bind the bridge to the wrong local greN.
+    loop0_cache_key='loop0_sw_if_index_%s' % tunnel_id
+    loop1_cache_key = 'loop1_sw_if_index_%s' % tunnel_id
     bridge_ret_attr         = 'bridge_id'
-    bridge0_cache_key       = 'bridge_id_0'
-    bridge1_cache_key       = 'bridge_id_1'
+    bridge0_cache_key       = 'bridge_id_0_%s' % tunnel_id
+    bridge1_cache_key       = 'bridge_id_1_%s' % tunnel_id
 
     cmd = {}
     cmd['cmd'] = {}
@@ -1953,13 +1986,13 @@ def add_tunnel(params):
         else:
             loop1_cfg = copy.deepcopy(params['loopback-iface'])
             loop1_cfg.update({'addr':str(loop1_ip), 'mac':str(loop1_mac), 'mtu': 9000})
-            _add_loop_bridge_vxlan(cmd_list, params, loop1_cfg, remote_loop1_cfg, vxlan_ips, bridge1_cache_key, vni=tunnel_id*2+1, internal=True, loop_cache_key='loop1_sw_if_index')
+            _add_loop_bridge_vxlan(cmd_list, params, loop1_cfg, remote_loop1_cfg, vxlan_ips, bridge1_cache_key, vni=tunnel_id*2+1, internal=True, loop_cache_key=loop1_cache_key)
 
             l2gre_ips = {'src':loop1_ip, 'dst':remote_loop1_ip}
             if encryption_mode == "psk":
                 _add_loop_bridge_l2gre_ipsec(cmd_list, params, l2gre_ips, bridge0_cache_key, loop_cache_key=loop0_cache_key)
             elif encryption_mode == "ikev2":
-                _add_loop_bridge_l2gre_ikev2(cmd_list, params, l2gre_ips, bridge0_cache_key, loop0_cache_key=loop0_cache_key, loop1_cache_key='loop1_sw_if_index')
+                _add_loop_bridge_l2gre_ikev2(cmd_list, params, l2gre_ips, bridge0_cache_key, loop0_cache_key=loop0_cache_key, loop1_cache_key=loop1_cache_key)
 
     # Enable classification on tunnel interface
     fwglobals.g.qos.get_classification_setup_commands(loop0_cache_key,

@@ -234,8 +234,8 @@ def start_router(params=None):
     cmd['cmd'] = {}
     cmd['cmd']['func']    = "exec"
     cmd['cmd']['module']  = "fwutils"
-    cmd['cmd']['params']  = { 'cmd': 'sudo modprobe vfio-pci  &&  (if [ -e /sys/module/vfio/parameters/enable_unsafe_noiommu_mode ]; then echo Y | sudo tee /sys/module/vfio/parameters/enable_unsafe_noiommu_mode; fi)' }
-    cmd['cmd']['descr']   = "enable vfio-pci driver in Linux"
+    cmd['cmd']['params']  = { 'cmd': 'sudo modprobe vfio-pci  &&  (if [ -e /sys/module/vfio/parameters/enable_unsafe_noiommu_mode ]; then echo Y | sudo tee /sys/module/vfio/parameters/enable_unsafe_noiommu_mode; else sudo modprobe uio_pci_generic; fi)' }
+    cmd['cmd']['descr']   = "enable vfio-pci driver or uio fallback in Linux"
     cmd_list.append(cmd)
 
     # Shutdown interfaces, so VPP could capture them on start.
@@ -295,6 +295,7 @@ def start_router(params=None):
     cmd['cmd']['descr']   = "enable NAT pluging and configure it"
     cmd['cmd']['params']  = {
                     'api':  "nat44_ed_plugin_enable_disable",
+                    'ignore_retval': False,
                     'args': {
                         'enable':   1,
                         'flags':    1,      # nat.h: _(0x01, IS_ENDPOINT_DEPENDENT)
