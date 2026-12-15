@@ -163,7 +163,14 @@ def tunnel_stats_test():
     :returns: None.
     """
     if not tunnel_stats_global:
-        return
+        # Lazily reconcile after an agent/router restart: the stats thread can
+        # start before the router config is restored, leaving the dict empty.
+        tunnels_cfg = fwglobals.g.router_cfg.get_tunnels()
+        if not tunnels_cfg:
+            return
+        fill_tunnel_stats_dict()
+        if not tunnel_stats_global:
+            return
 
     tunnel_stats_global_copy = {}
     with tunnel_stats_global_lock:
