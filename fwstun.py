@@ -252,7 +252,7 @@ class FwStun(FwObject):
                 continue
             # Check if the STUN request was successful before resetting
             if cached_addr.get('success') == True:
-                self.initialize_addr(dev_id)
+                self.initialize_addr(dev_id, cached_addr['local_ip'], cached_addr['gateway'])
 
     def _handle_stun_none_response(self, dev_id):
         """ Handle non response after STUN request was sent.
@@ -301,22 +301,34 @@ class FwStun(FwObject):
         updated in the cache. Sent only if the current time equals or greater than
         the calculated time it should be sent ('send_time').
         """
-        for dev_id, cached_addr in self.stun_cache.items():
-
-            if cached_addr.get('success') == True or cached_addr.get('gateway') == '' \
+        for dev_id in list(self.stun_cache):
+            cached_addr = self.stun_cache.get(dev_id)
+            if not cached_addr or cached_addr.get('success') == True or cached_addr.get('gateway') == '' \
                 or self._is_useStun(dev_id) == False:
                 continue
 
             if time.time() >= cached_addr['send_time']:
                 local_ip = cached_addr['local_ip']
-                nat_type, nat_ext_ip, nat_ext_port, server_index = \
-                    self._send_single_stun_request(local_ip, self.vxlan_port, cached_addr['server_index'])
+                gateway = cached_addr['gateway']
+                port = self.vxlan_port
+                try:
+                    nat_type, nat_ext_ip, nat_ext_port, server_index = self._send_single_stun_request(
+                        local_ip, port, cached_addr['server_index'])
+                except OSError as exc:
+                    self.log.warning(f"STUN request failed on {dev_id}: {exc}")
+                    nat_ext_ip = nat_ext_port = ''
 
                 if fwglobals.g.router_threads.teardown:
                     self.log.debug("teardown: stop requests")
                     return  # handle shutdown in the middle _send_single_stun_request() loop
 
-                if nat_ext_port == '':
+                # The interface or VXLAN port can change while waiting for a reply.
+                if (self.stun_cache.get(dev_id) is not cached_addr or
+                        cached_addr['local_ip'] != local_ip or cached_addr['gateway'] != gateway or
+                        self.vxlan_port != port):
+                    continue
+
+                if not nat_ext_ip or not nat_ext_port:
                     self._handle_stun_none_response(dev_id)
                 else:
                     self._handle_stun_response(dev_id, nat_ext_ip, nat_ext_port,
@@ -441,11 +453,14 @@ class FwStun(FwObject):
         # If all tunnels are UP, skip it while clearing the cache
         for dev_id in tun_dev_up_set:
             if dev_id not in tun_dev_down_dict:
-                if self.stun_cache.get(dev_id):
-                    self.stun_cache[dev_id]['success'] = True
-                    self.stun_cache[dev_id]['send_time'] = 0
+                cached_addr = self.stun_cache.get(dev_id)
+                if cached_addr:
+                    # An up tunnel alone cannot supply a missing mapping. Keep its retry deadline.
+                    cached_addr['success'] = bool(cached_addr.get('public_ip') and cached_addr.get('public_port'))
+                    if cached_addr['success']:
+                        cached_addr['send_time'] = 0
                 if self.sym_nat_cache.get(dev_id):
-                    self.sym_nat_cache['probe_time'] = 0
+                    self.sym_nat_cache[dev_id]['probe_time'] = 0
 
         for dev_id in tun_dev_down_dict.keys():
 
