@@ -264,6 +264,49 @@ def reset_system_to_defaults(checker):
                 os.system('reboot now')
     return True
 
+DISTRO_CHECKER_MODULES = {
+    'ubuntu': 'ubuntu',
+    'debian': 'ubuntu',
+}
+
+def get_checker_module_name():
+    """Resolve the platform checker module name for the current Linux distribution."""
+    distro_id = (distro.id() or '').strip().lower()
+    if distro_id in DISTRO_CHECKER_MODULES:
+        return DISTRO_CHECKER_MODULES[distro_id]
+
+    for like_id in (distro.like() or '').lower().split():
+        if like_id in DISTRO_CHECKER_MODULES:
+            return DISTRO_CHECKER_MODULES[like_id]
+
+    distro_name = (distro.name() or '').strip().lower()
+    if distro_name in DISTRO_CHECKER_MODULES:
+        return DISTRO_CHECKER_MODULES[distro_name]
+
+    return None
+
+def load_checker_module():
+    """Import and return the platform checker module for the current distribution."""
+    checker_dir = os.path.dirname(os.path.realpath(__file__))
+    if checker_dir not in sys.path:
+        sys.path.insert(0, checker_dir)
+
+    module_name = get_checker_module_name()
+    if not module_name:
+        raise RuntimeError(
+            "Unsupported Linux distribution: "
+            f"id={distro.id()!r}, like={distro.like()!r}, name={distro.name()!r}"
+        )
+    try:
+        return importlib.import_module(module_name)
+    except ModuleNotFoundError as exc:
+        if exc.name == module_name:
+            raise RuntimeError(
+                f"No system checker module '{module_name}' available for distribution "
+                f"(id={distro.id()!r}, like={distro.like()!r}, name={distro.name()!r})"
+            ) from exc
+        raise
+
 def main(args):
     """Checker entry point.
 
@@ -271,8 +314,11 @@ def main(args):
 
     :returns: Bitmask with status codes.
     """
-    module_name = distro.name().lower()
-    module = importlib.import_module(module_name)
+    try:
+        module = load_checker_module()
+    except RuntimeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return FW_EXIT_CODE_ERROR_UNMET_SYSTEM_REQUIREMENTS
     with module.Checker(args.debug) as checker:
 
         # Check hardware requirements

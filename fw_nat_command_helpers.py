@@ -49,50 +49,8 @@ def get_nat_forwarding_config(enable):
     return cmd
 
 def get_nat_wan_setup_config(dev_id):
-    """
-    Generates command to enable NAT and required default identity mappings
-    on WAN interfaces
-
-    :param dev_id: device identifier of the WAN interface
-    :type dev_id: String
-    :return: Command params carrying the generated config
-    :rtype: list
-    """
+    # NAT policy manages the WAN NAT output feature.
     cmd_list = []
-
-    cmd = {}
-    cmd['cmd'] = {}
-    cmd['cmd']['func']   = "call_vpp_api"
-    cmd['cmd']['object'] = "fwglobals.g.router_api.vpp_api"
-    cmd['cmd']['descr'] = "Enable NAT output feature on interface %s " % (
-        dev_id)
-    cmd['cmd']['params'] = {
-                    'api': "nat44_ei_interface_add_del_output_feature",
-                    'args': {
-                        'is_add': 1,
-                        'substs': [
-                            {'add_param': 'sw_if_index',
-                            'val_by_func': 'dev_id_to_vpp_sw_if_index', 'arg': dev_id}
-                        ]
-                    }
-    }
-    cmd['revert'] = {}
-    cmd['revert']['func']   = "call_vpp_api"
-    cmd['revert']['object'] = "fwglobals.g.router_api.vpp_api"
-    cmd['revert']['descr'] = "Disable NAT output feature on interface %s " % (
-        dev_id)
-    cmd['revert']['params'] = {
-                    'api': "nat44_ei_interface_add_del_output_feature",
-                    'args': {
-                        'is_add': 0,
-                        'substs': [
-                            {'add_param': 'sw_if_index',
-                            'val_by_func': 'dev_id_to_vpp_sw_if_index', 'arg': dev_id}
-                        ]
-                    }
-    }
-    cmd_list.append(cmd)
-
     cmd = {}
     cmd['cmd'] = {}
     cmd['cmd']['func']   = "vpp_wan_tap_inject_configure"
