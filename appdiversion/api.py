@@ -1,8 +1,10 @@
 """Request-pipeline API for application diversion contract tasks."""
 
+import os
+
 from fwobject import FwObject
 from appdiversion import handler
-from appdiversion.backend import NullBackend
+from appdiversion.backend import NullBackend, LinuxSteeringBackend
 from appdiversion.store import AppDiversionSqliteStore, MemoryStore, UnavailableStore
 
 
@@ -10,8 +12,30 @@ class FWAPPDIVERSION_API(FwObject):
     def __init__(self, store=None, backend=None, versions_file=None):
         FwObject.__init__(self)
         self.store = store
-        self.backend = backend if backend is not None else NullBackend()
+        self.backend = backend
         self.versions_file = versions_file
+
+    def _enforcement_backend(self, create=True):
+        if self.backend is None:
+            import fwglobals
+
+            path = fwglobals.g.DATA_PATH + ".appdiversion-steering.json"
+            if not create:
+                try:
+                    os.stat(path)
+                except FileNotFoundError:
+                    return None
+            self.backend = LinuxSteeringBackend(state_path=path)
+        return self.backend
+
+    def apply(self, policies):
+        backend = self._enforcement_backend(bool(policies))
+        if backend is not None:
+            backend.apply(policies)
+
+    def read_back(self):
+        backend = self._enforcement_backend(False)
+        return backend.read_back() if backend is not None else []
 
     def initialize(self):
         import fwglobals
@@ -43,10 +67,10 @@ class FWAPPDIVERSION_API(FwObject):
         params = request.get("params") or {}
         dispatch = {
             "app-diversion.replace": lambda: handler.apply_replace(
-                params, self._active_store(), self.backend
+                params, self._active_store(), self
             ),
             "app-diversion.read": lambda: handler.read_actual(
-                params, self._active_store(), self.backend
+                params, self._active_store(), self
             ),
         }
         if req not in dispatch:
