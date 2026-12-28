@@ -244,7 +244,7 @@ class FWROUTER_API(FwCfgRequestHandler):
 
         monitor = self.thread_monitor_vrrp
         installed = self.vrrp_host_addrs
-        if vrrp_groups is None or (vrrp_groups and not vrrp_dump):
+        if vrrp_groups is None:
             return
         if not hasattr(self, '_vrrp_arp_notify'):
             self._vrrp_arp_notify = {}
@@ -294,6 +294,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         # Keep previous installations only while their owner cannot be resolved.
         preserve = set()
         desired = {}
+        dump_unavailable = not vrrp_dump
         for group in vrrp_groups:
             owner = None
             try:
@@ -301,6 +302,9 @@ class FWROUTER_API(FwCfgRequestHandler):
                 vr_id = group['virtualRouterId']
                 vip = str(ipaddress.IPv4Address(group['virtualIp']))
                 owner = (dev_id, vr_id, vip)
+                if dump_unavailable:
+                    preserve.add(owner)
+                    continue
                 sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id)
                 if sw_if_index is None:
                     preserve.add(owner)
@@ -343,6 +347,18 @@ class FWROUTER_API(FwCfgRequestHandler):
                 current.discard(addr)
                 del installed[key]
 
+        active_taps = {key[0] for key in installed} | {key[0] for key in desired}
+        for tap in active_taps - self._vrrp_arp_notify.keys():
+            path = f"/proc/sys/net/ipv4/conf/{tap}/arp_notify"
+            try:
+                with open(path) as notify:
+                    prior = notify.read().strip()
+                with open(path, 'w') as notify:
+                    notify.write('1')
+                self._vrrp_arp_notify[tap] = prior
+            except OSError as e:
+                monitor.log_error(f"VRRP: failed to set arp_notify on {tap}: {e}")
+
         checked = set()
         for key, owner in desired.items():
             tap, addr, vpp_if = key
@@ -352,15 +368,6 @@ class FWROUTER_API(FwCfgRequestHandler):
                     del installed[key]
             if key not in installed:
                 disable_feature(vpp_if)
-                path = f"/proc/sys/net/ipv4/conf/{tap}/arp_notify"
-                try:
-                    if tap not in self._vrrp_arp_notify:
-                        with open(path) as notify:
-                            self._vrrp_arp_notify[tap] = notify.read().strip()
-                    with open(path, 'w') as notify:
-                        notify.write('1')
-                except OSError as e:
-                    monitor.log_error(f"VRRP: failed to set arp_notify on {tap}: {e}")
                 if not run(f"sudo ip addr replace {addr} dev '{tap}'"):
                     continue
                 remaining = 2
