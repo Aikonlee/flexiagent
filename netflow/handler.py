@@ -24,16 +24,23 @@ _BODY_KEYS = (
 )
 
 
-def advertisement(agent_build, vpp_build):
+def advertisement(agent_build, vpp_build, versions=VERSIONS):
     """Return the NetFlow capability advertisement."""
     if not isinstance(agent_build, str) or not agent_build:
         raise ValueError("agent_build must be a non-empty string")
     if not isinstance(vpp_build, str) or not vpp_build:
         raise ValueError("vpp_build must be a non-empty string")
+    if (
+        not isinstance(versions, (tuple, list))
+        or not versions
+        or any(type(version) is not int or version not in VERSIONS for version in versions)
+        or len(set(versions)) != len(versions)
+    ):
+        raise ValueError("versions must be a non-empty unique subset of VERSIONS")
     return {
         "netflow": {
             "contract": CONTRACT_VERSION,
-            "versions": list(VERSIONS),
+            "versions": list(versions),
             "agentBuild": agent_build,
             "vppBuild": vpp_build,
         }

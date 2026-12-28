@@ -175,7 +175,7 @@ class TestNetflowApi(unittest.TestCase):
                 self.assertEqual(api.advertisement(), {
                     "netflow": {
                         "contract": 1,
-                        "versions": [5, 9, 10],
+                        "versions": [10],
                         "agentBuild": "6.6.7",
                         "vppBuild": "26.02-rc0",
                     }
