@@ -54,6 +54,7 @@ from fwagent_api import FWAGENT_API
 from fwapplications_api import FWAPPLICATIONS_API
 from netflow.api import FWNETFLOW_API
 from appdiversion.api import FWAPPDIVERSION_API
+from vrf.api import FWVRF_API
 from os_api import OS_API
 from fwlog import FwObjectLogger, FwLogFile, FwLogSyslog, FwLogDevNull
 from fwlog import FWLOG_LEVEL_INFO, FWLOG_LEVEL_DEBUG
@@ -126,6 +127,8 @@ request_handlers = {
     'netflow.read':                      {'name': '_call_netflow_api', 'processing': {'synchronous': True, 'exclusive': False}},
     'app-diversion.replace':             {'name': '_call_appdiversion_api', 'processing': {'synchronous': True, 'exclusive': False}},
     'app-diversion.read':                {'name': '_call_appdiversion_api', 'processing': {'synchronous': True, 'exclusive': False}},
+    'vrf.replace':                       {'name': '_call_vrf_api', 'processing': {'synchronous': True, 'exclusive': False}},
+    'vrf.read':                          {'name': '_call_vrf_api', 'processing': {'synchronous': True, 'exclusive': False}},
 
     # Aggregated API
     'aggregated':                   {'name': '_call_aggregated', 'sign': True},
@@ -663,6 +666,7 @@ class Fwglobals(FwObject):
         self.os_api           = OS_API()
         self.netflow_api      = FWNETFLOW_API()
         self.appdiversion_api = FWAPPDIVERSION_API()
+        self.vrf_api          = FWVRF_API()
         self.policies         = FwPolicies(self.POLICY_REC_DB_FILE)
         self.wan_monitor      = FwWanMonitor()
         self.stun_wrapper     = FwStun()
@@ -733,6 +737,7 @@ class Fwglobals(FwObject):
         del self.os_api
         del self.netflow_api
         del self.appdiversion_api
+        del self.vrf_api
         del self.router_api
         del self.agent_api
         del self.applications_api
@@ -764,6 +769,7 @@ class Fwglobals(FwObject):
         self.applications_api.initialize()
         self.netflow_api.initialize()
         self.appdiversion_api.initialize()
+        self.vrf_api.initialize()
         self.statistics.initialize()
         self.qos.initialize()
         self.message_handler.initialize()
@@ -805,6 +811,8 @@ class Fwglobals(FwObject):
                 self.netflow_api.finalize()
             if self.appdiversion_api.initialized:
                 self.appdiversion_api.finalize()
+            if self.vrf_api.initialized:
+                self.vrf_api.finalize()
             if self.modems.initialized:
                 self.modems.finalize()
             if self.fwagent.initialized:
@@ -851,6 +859,9 @@ class Fwglobals(FwObject):
 
     def _call_appdiversion_api(self, request):
         return self.appdiversion_api.call(request)
+
+    def _call_vrf_api(self, request):
+        return self.vrf_api.call(request)
 
     def _call_cli_command(self, request):
         cli_module_name = request['cli_module_name']

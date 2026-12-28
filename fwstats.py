@@ -413,6 +413,12 @@ class FwStatistics(FwObject):
                         info['appDiversion'] = appdiversion["appDiversion"]
                 except Exception:
                     pass
+                try:
+                    vrf = fwglobals.g.vrf_api.advertisement()
+                    if isinstance(vrf, dict) and isinstance(vrf.get("vrf"), dict):
+                        info['vrf'] = vrf["vrf"]
+                except Exception:
+                    pass
                 with fwsystem_checker_common.Checker() as checker:
                     info['cpuInfo'] = checker.get_cpu_info()
 
