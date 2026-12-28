@@ -2,7 +2,7 @@
 
 from fwobject import FwObject
 from vrf import handler
-from vrf.backend import NullBackend
+from vrf.backend import LinuxVppVrfBackend, NullBackend
 from vrf.store import MemoryStore, UnavailableStore, VrfSqliteStore
 
 
@@ -10,8 +10,25 @@ class FWVRF_API(FwObject):
     def __init__(self, store=None, backend=None, versions_file=None):
         FwObject.__init__(self)
         self.store = store
-        self.backend = backend if backend is not None else NullBackend()
+        self.backend = backend
         self.versions_file = versions_file
+
+    # Defer dependency lookup until inside the handler's error boundary.
+    def _enforcement_backend(self):
+        if self.backend is None:
+            import fwglobals
+
+            self.backend = LinuxVppVrfBackend(
+                fwglobals.g.router_api.vpp_api.vpp,
+                state_path=fwglobals.g.DATA_PATH + ".vrf-enforcement.json",
+            )
+        return self.backend
+
+    def apply(self, vrfs):
+        self._enforcement_backend().apply(vrfs)
+
+    def read_back(self):
+        return self._enforcement_backend().read_back()
 
     def initialize(self):
         import fwglobals
@@ -41,10 +58,10 @@ class FWVRF_API(FwObject):
         params = request.get("params") or {}
         dispatch = {
             "vrf.replace": lambda: handler.apply_replace(
-                params, self._active_store(), self.backend
+                params, self._active_store(), self
             ),
             "vrf.read": lambda: handler.read_actual(
-                params, self._active_store(), self.backend
+                params, self._active_store(), self
             ),
         }
         if req not in dispatch:
