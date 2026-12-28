@@ -152,6 +152,7 @@ class FWROUTER_API(FwCfgRequestHandler):
         self.vpp_coredump_in_progress = False
         self.monitor_interfaces  = {}  # Interfaces that are monitored for IP changes
         self.vpp_link_statuses   = {}  # dict contains map of link state by dev_id
+        self.vrrp_host_addrs     = {}
         self.vrrp_state          = fwglobals.g.db.fetch('router_api/vrrp/state')
 
         pending_cfg_db = fwrouter_cfg.FwRouterCfg(pending_cfg_file)
@@ -231,6 +232,169 @@ class FWROUTER_API(FwCfgRequestHandler):
             self._sync_vrrp_state(vrrp_groups, vrrp_dump)
         except Exception as e:
             self.thread_monitor_vrrp.log_error(f"_sync_vrrp_state: {e} ({traceback.format_exc()})")
+
+        try:
+            self._sync_vrrp_host_addresses(vrrp_groups, vrrp_dump, ticks % 3 == 0)
+        except Exception as e:
+            self.thread_monitor_vrrp.log_error(f"_sync_vrrp_host_addresses: {e} ({traceback.format_exc()})")
+
+    def _sync_vrrp_host_addresses(self, vrrp_groups, vrrp_dump, check_features=False):
+        import re
+        import subprocess
+
+        monitor = self.thread_monitor_vrrp
+        installed = self.vrrp_host_addrs
+        if vrrp_groups is None or (vrrp_groups and not vrrp_dump):
+            return
+        if not hasattr(self, '_vrrp_arp_notify'):
+            self._vrrp_arp_notify = {}
+            self._vrrp_disabled_interfaces = set()
+            self._vrrp_feature_prev = {}
+
+        tap_addresses = {}
+
+        def addresses(tap):
+            if tap not in tap_addresses:
+                try:
+                    result = subprocess.run(['ip', '-o', '-4', 'addr', 'show', 'dev', tap],
+                                            capture_output=True, text=True, timeout=5)
+                    if result.returncode == 0:
+                        tap_addresses[tap] = set(re.findall(r'\binet\s+(\S+)', result.stdout))
+                    elif 'does not exist' in result.stderr or 'Cannot find device' in result.stderr:
+                        tap_addresses[tap] = set()
+                    else:
+                        monitor.log_error(f"VRRP: cannot list addresses on {tap}: {result.stderr}")
+                        tap_addresses[tap] = None
+                except (OSError, subprocess.SubprocessError) as e:
+                    monitor.log_error(f"VRRP: cannot list addresses on {tap}: {e}")
+                    tap_addresses[tap] = None
+            return tap_addresses[tap]
+
+        def run(cmd):
+            ok, error = fwutils.os_system(cmd, print_error=False)
+            if not ok:
+                monitor.log_error(f"VRRP: {error}")
+            return ok
+
+        def disable_feature(vpp_if, check_only=False):
+            if check_only or vpp_if not in self._vrrp_feature_prev:
+                try:
+                    result = subprocess.run(['vppctl', 'show', 'interface', 'features', vpp_if],
+                                            capture_output=True, text=True, timeout=5, check=True)
+                except (OSError, subprocess.SubprocessError) as e:
+                    monitor.log_error(f"VRRP: cannot inspect features on {vpp_if}: {e}")
+                    return
+                present = 'vrrp4-arp-input' in result.stdout
+                if check_only and not present:
+                    return
+                self._vrrp_feature_prev.setdefault(vpp_if, present)
+            if run(f"vppctl set interface feature '{vpp_if}' vrrp4-arp-input arc arp disable"):
+                self._vrrp_disabled_interfaces.add(vpp_if)
+
+        # Keep previous installations only while their owner cannot be resolved.
+        preserve = set()
+        desired = {}
+        for group in vrrp_groups:
+            owner = None
+            try:
+                dev_id = group['devId']
+                vr_id = group['virtualRouterId']
+                vip = str(ipaddress.IPv4Address(group['virtualIp']))
+                owner = (dev_id, vr_id, vip)
+                sw_if_index = fwutils.dev_id_to_vpp_sw_if_index(dev_id)
+                if sw_if_index is None:
+                    preserve.add(owner)
+                    continue
+                state = next((v.runtime.state for v in vrrp_dump
+                              if v.config.vr_id == vr_id and v.config.sw_if_index == sw_if_index), None)
+                if state is None:
+                    preserve.add(owner)
+                    continue
+                if state != 2:
+                    continue
+                tap = fwutils.dev_id_to_tap(dev_id)
+                vpp_if = fwutils.dev_id_to_vpp_if_name(dev_id)
+                if not all(re.fullmatch(r'[a-zA-Z0-9_.:/-]+', name or '') and name not in ('.', '..')
+                           for name in (tap, vpp_if)):
+                    monitor.log_error(f"VRRP: missing or invalid interface for {dev_id}")
+                    preserve.add(owner)
+                    continue
+                interfaces = fwglobals.g.router_cfg.get_interfaces(dev_id=dev_id)
+                addr = interfaces[0].get('addr') if interfaces else None
+                if not addr or '/' not in addr:
+                    monitor.log_debug(f"VRRP: missing address prefix for {dev_id}")
+                    preserve.add(owner)
+                    continue
+                prefix = ipaddress.IPv4Interface(addr).network.prefixlen
+                desired[(tap, f"{vip}/{prefix}", vpp_if)] = owner
+            except Exception as e:
+                if owner is not None:
+                    preserve.add(owner)
+                monitor.log_error(f"VRRP: failed to resolve host address for {group}: {e}")
+
+        for key, (owner, remaining) in list(installed.items()):
+            if owner in preserve or key in desired:
+                continue
+            tap, addr, vpp_if = key
+            current = addresses(tap)
+            if current is None:
+                continue
+            if addr not in current or run(f"sudo ip addr del {addr} dev '{tap}'"):
+                current.discard(addr)
+                del installed[key]
+
+        checked = set()
+        for key, owner in desired.items():
+            tap, addr, vpp_if = key
+            if key in installed:
+                current = addresses(tap)
+                if current is not None and addr not in current:
+                    del installed[key]
+            if key not in installed:
+                disable_feature(vpp_if)
+                path = f"/proc/sys/net/ipv4/conf/{tap}/arp_notify"
+                try:
+                    if tap not in self._vrrp_arp_notify:
+                        with open(path) as notify:
+                            self._vrrp_arp_notify[tap] = notify.read().strip()
+                    with open(path, 'w') as notify:
+                        notify.write('1')
+                except OSError as e:
+                    monitor.log_error(f"VRRP: failed to set arp_notify on {tap}: {e}")
+                if not run(f"sudo ip addr replace {addr} dev '{tap}'"):
+                    continue
+                remaining = 2
+            else:
+                _, remaining = installed[key]
+                installed[key] = (owner, remaining)
+                if remaining == 0:
+                    # A VR re-apply can re-enable the shared feature on INIT exit.
+                    if check_features and vpp_if not in checked:
+                        checked.add(vpp_if)
+                        disable_feature(vpp_if, check_only=True)
+                    continue
+                disable_feature(vpp_if)
+                remaining -= 1
+
+            # Announce once on installation and once on each of the next two ticks.
+            installed[key] = (owner, remaining)
+            vip = owner[2]
+            run(f"vppctl arping gratuitous {vip} '{vpp_if}' interval 1 repeat 2")
+
+        # Restore shared settings only after the last successful deletion.
+        for tap in self._vrrp_arp_notify.keys() - {key[0] for key in installed}:
+            try:
+                with open(f"/proc/sys/net/ipv4/conf/{tap}/arp_notify", 'w') as notify:
+                    notify.write(self._vrrp_arp_notify[tap])
+                del self._vrrp_arp_notify[tap]
+            except OSError as e:
+                monitor.log_error(f"VRRP: failed to restore arp_notify on {tap}: {e}")
+        for vpp_if in self._vrrp_feature_prev.keys() - {key[2] for key in installed}:
+            if vpp_if in self._vrrp_disabled_interfaces and self._vrrp_feature_prev[vpp_if]:
+                if not run(f"vppctl set interface feature '{vpp_if}' vrrp4-arp-input arc arp"):
+                    continue
+            self._vrrp_disabled_interfaces.discard(vpp_if)
+            del self._vrrp_feature_prev[vpp_if]
 
     def _sync_vrrp_link_tracking_interfaces(self, vrrp_groups):
         vr_ids_by_tracked_dev_id, \
