@@ -407,6 +407,12 @@ class FwStatistics(FwObject):
                         info['netflow'] = netflow["netflow"]
                 except Exception:
                     pass
+                try:
+                    appdiversion = fwglobals.g.appdiversion_api.advertisement()
+                    if isinstance(appdiversion, dict) and isinstance(appdiversion.get("appDiversion"), dict):
+                        info['appDiversion'] = appdiversion["appDiversion"]
+                except Exception:
+                    pass
                 with fwsystem_checker_common.Checker() as checker:
                     info['cpuInfo'] = checker.get_cpu_info()
 
