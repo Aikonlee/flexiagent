@@ -52,6 +52,7 @@ from fwrouter_api import FWROUTER_API
 from fwsystem_api import FWSYSTEM_API
 from fwagent_api import FWAGENT_API
 from fwapplications_api import FWAPPLICATIONS_API
+from netflow.api import FWNETFLOW_API
 from os_api import OS_API
 from fwlog import FwObjectLogger, FwLogFile, FwLogSyslog, FwLogDevNull
 from fwlog import FWLOG_LEVEL_INFO, FWLOG_LEVEL_DEBUG
@@ -120,6 +121,8 @@ request_handlers = {
     'get-bgp-status':                    {'name': '_call_agent_api', 'processing': {'synchronous': True, 'exclusive': False}},
     'get-router-stats':                  {'name': '_call_agent_api'},
     'get-dhcp-status':                   {'name': '_call_agent_api'},
+    'netflow.configure':                 {'name': '_call_netflow_api', 'processing': {'synchronous': True, 'exclusive': False}},
+    'netflow.read':                      {'name': '_call_netflow_api', 'processing': {'synchronous': True, 'exclusive': False}},
 
     # Aggregated API
     'aggregated':                   {'name': '_call_aggregated', 'sign': True},
@@ -655,6 +658,7 @@ class Fwglobals(FwObject):
         self.router_api       = FWROUTER_API(self.router_cfg, self.ROUTER_PENDING_CFG_FILE, self.MULTILINK_DB_FILE, self.FRR_DB_FILE)
         self.applications_api = FWAPPLICATIONS_API()
         self.os_api           = OS_API()
+        self.netflow_api      = FWNETFLOW_API()
         self.policies         = FwPolicies(self.POLICY_REC_DB_FILE)
         self.wan_monitor      = FwWanMonitor()
         self.stun_wrapper     = FwStun()
@@ -723,6 +727,7 @@ class Fwglobals(FwObject):
         del self.policies
         del self.traffic_identifications
         del self.os_api
+        del self.netflow_api
         del self.router_api
         del self.agent_api
         del self.applications_api
@@ -752,6 +757,7 @@ class Fwglobals(FwObject):
         self.system_api.initialize()  # This one does not depend on VPP :)
         self.routes.initialize()
         self.applications_api.initialize()
+        self.netflow_api.initialize()
         self.statistics.initialize()
         self.qos.initialize()
         self.message_handler.initialize()
@@ -789,6 +795,8 @@ class Fwglobals(FwObject):
                 self.router_api.finalize()
             if self.applications_api.initialized:
                 self.applications_api.finalize()
+            if self.netflow_api.initialized:
+                self.netflow_api.finalize()
             if self.modems.initialized:
                 self.modems.finalize()
             if self.fwagent.initialized:
@@ -829,6 +837,9 @@ class Fwglobals(FwObject):
 
     def _call_applications_api(self, request):
         return self.applications_api.call(request)
+
+    def _call_netflow_api(self, request):
+        return self.netflow_api.call(request)
 
     def _call_cli_command(self, request):
         cli_module_name = request['cli_module_name']
