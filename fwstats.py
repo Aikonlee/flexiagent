@@ -403,8 +403,8 @@ class FwStatistics(FwObject):
                 info['ikev2']                 = fwglobals.g.ikev2.get_certificate_expiration()
                 try:
                     netflow = fwglobals.g.netflow_api.advertisement()
-                    if netflow:
-                        info['netflow'] = netflow
+                    if isinstance(netflow, dict) and isinstance(netflow.get("netflow"), dict):
+                        info['netflow'] = netflow["netflow"]
                 except Exception:
                     pass
                 with fwsystem_checker_common.Checker() as checker:

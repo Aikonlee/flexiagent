@@ -209,7 +209,9 @@ class TestNetflowApi(unittest.TestCase):
         self.assertIn("self.netflow_api      = FWNETFLOW_API()", fwglobals_text)
         self.assertIn("def _call_netflow_api(self, request):", fwglobals_text)
         self.assertIn("netflow = fwglobals.g.netflow_api.advertisement()", fwstats_text)
-        self.assertIn("if netflow:", fwstats_text)
+        self.assertIn('if isinstance(netflow, dict) and isinstance(netflow.get("netflow"), dict):', fwstats_text)
+        self.assertIn("""info['netflow'] = netflow["netflow"]""", fwstats_text)
+        self.assertNotIn("info['netflow'] = netflow\n", fwstats_text)
 
 
 if __name__ == "__main__":
