@@ -20,6 +20,7 @@ class Vpp:
         self.calls = []
         self.tables = {}
         self.bindings = {}
+        self.addresses = {}
         self.routes = {}
         self.fail = None
 
@@ -36,7 +37,18 @@ class Vpp:
         if api == "ip_route_dump":
             return [Record(route=r) for r in self.routes.values()
                     if r["table_id"] == kw["table"]["table_id"]]
-        if api == "sw_interface_set_table":
+        if api == "ip_address_dump":
+            index = kw["sw_if_index"]
+            return [Record(sw_if_index=index, prefix=p) for p in self.addresses.get(index, [])]
+        if api == "sw_interface_add_del_address":
+            addresses = self.addresses.setdefault(kw["sw_if_index"], [])
+            if kw["is_add"]:
+                addresses.append(kw["prefix"])
+            else:
+                addresses.remove(kw["prefix"])
+        elif api == "sw_interface_set_table":
+            if self.addresses.get(kw["sw_if_index"]):
+                return Record(retval=-114)
             self.bindings[kw["sw_if_index"]] = kw["vrf_id"]
         elif api == "ip_table_add_del":
             table = kw["table"]
@@ -115,6 +127,83 @@ class BackendTests(unittest.TestCase):
     def fresh(self):
         return LinuxVppVrfBackend(self.vpp, self.ip, self.path, {"wan-blue": ("tap7", 7)}.get)
 
+    def seed_addresses(self):
+        prefixes = [{"address": {"af": 0, "un": {"ip4": bytes([192, 168, n, 1])}}, "len": 24}
+                    for n in (1, 2)]
+        self.vpp.addresses[7] = prefixes.copy()
+        return prefixes
+
+    def test_bind_preserves_addresses(self):
+        original = self.seed_addresses()
+        self.backend.apply([domain()])
+        self.assertEqual(self.vpp.bindings[7], 1001)
+        self.assertCountEqual(self.vpp.addresses[7], original)
+        self.assertEqual(self.backend.read_back(), [self.effective])
+
+    def test_bind_accepts_fresh_prefix_objects(self):
+        class Prefix:
+            __hash__ = None
+
+            def __init__(self):
+                self.address = Record(un=Record(ip4=b"\xc0\xa8\x01\x01"))
+                self.len = 24
+
+        original = Prefix()
+        self.vpp.addresses[7] = [original]
+        call = self.vpp.call
+
+        def fresh_readback(api, **kw):
+            result = call(api, **kw)
+            if api == "ip_address_dump" and self.vpp.bindings.get(7) == 1001:
+                for row in result:
+                    row.prefix = Prefix()
+            return result
+
+        with patch.object(self.vpp, "call", fresh_readback):
+            self.backend._bind(7, 1001)
+        self.assertEqual(self.vpp.bindings[7], 1001)
+        self.assertEqual(self.vpp.addresses[7], [original])
+
+    def test_removal_preserves_addresses(self):
+        original = self.seed_addresses()
+        self.backend.apply([domain()])
+        self.backend.apply([])
+        self.assertEqual(self.vpp.bindings[7], 0)
+        self.assertCountEqual(self.vpp.addresses[7], original)
+
+    def test_failed_bind_restores_addresses(self):
+        original = self.seed_addresses()
+        self.vpp.fail = "sw_interface_set_table"
+        with self.assertRaisesRegex(RuntimeError, "sw_interface_set_table"):
+            self.backend.apply([domain()])
+        self.assertEqual(self.vpp.bindings.get(7, 0), 0)
+        self.assertCountEqual(self.vpp.addresses[7], original)
+
+    def test_missing_address_detected_and_retried(self):
+        original = self.seed_addresses()
+        call = self.vpp.call
+        dropped = False
+
+        def drop_first_add(api, **kw):
+            nonlocal dropped
+            if api == "sw_interface_add_del_address" and kw["is_add"] and not dropped:
+                dropped = True
+                return Record(retval=0)
+            return call(api, **kw)
+
+        with patch.object(self.vpp, "call", drop_first_add):
+            with self.assertRaisesRegex(RuntimeError, "IPv4 address mismatch"):
+                self.backend.apply([domain()])
+        self.assertCountEqual(self.vpp.addresses[7], original)
+
+    def test_already_bound_skips_address_changes(self):
+        self.seed_addresses()
+        self.vpp.bindings[7] = 1001
+        self.backend.apply([domain()])
+        for api, _ in self.vpp.calls:
+            self.assertNotIn(api, ("ip_address_dump", "sw_interface_add_del_address",
+                                   "sw_interface_set_table"))
+
     def test_empty_and_in_memory(self):
         backend = LinuxVppVrfBackend(self.vpp, self.ip, resolver=lambda dev: ("tap7", 7))
         self.assertEqual(backend.read_back(), [])
@@ -129,6 +218,8 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(self.vpp.calls, [
             ("ip_table_add_del", dict(is_add=True, table=dict(
                 table_id=1001, is_ip6=False, name="vrf-1001"))),
+            ("sw_interface_get_table", dict(sw_if_index=7, is_ipv6=False)),
+            ("ip_address_dump", dict(sw_if_index=7, is_ipv6=False)),
             ("sw_interface_set_table", dict(sw_if_index=7, is_ipv6=False, vrf_id=1001)),
             ("ip_route_add_del", dict(is_add=True, route={
                 "table_id": 1001, "n_paths": 1,

@@ -6,6 +6,7 @@ import json
 import os
 import subprocess
 import tempfile
+from collections import Counter
 from typing import Protocol
 
 
@@ -46,6 +47,10 @@ def _field(obj, name, default=None):
 def _ipv4(address):
     union = _field(address, "un", address)
     return ipaddress.IPv4Address(_field(union, "ip4", union))
+
+
+def _prefix_key(prefix):
+    return _ipv4(_field(prefix, "address")).packed, int(_field(prefix, "len"))
 
 
 def _matches_route(detail, table, route, index):
@@ -163,7 +168,44 @@ class LinuxVppVrfBackend(Backend):
         })
 
     def _bind(self, index, table):
-        self._call("sw_interface_set_table", sw_if_index=index, is_ipv6=False, vrf_id=table)
+        interface = dict(sw_if_index=index, is_ipv6=False)
+        current = self._call("sw_interface_get_table", **interface)
+        if _field(current, "vrf_id") == table:
+            return
+
+        def addresses():
+            return [_field(row, "prefix") for row in self._call("ip_address_dump", **interface)]
+
+        def change(prefix, add):
+            self._call("sw_interface_add_del_address", sw_if_index=index,
+                       is_add=add, del_all=False, prefix=prefix)
+
+        # VPP rejects table changes while IPv4 addresses are configured.
+        original = addresses()
+        keys = [_prefix_key(prefix) for prefix in original]
+        try:
+            for prefix in original:
+                change(prefix, False)
+            self._call("sw_interface_set_table", vrf_id=table, **interface)
+            for prefix in original:
+                change(prefix, True)
+            if original:
+                if Counter(map(_prefix_key, addresses())) != Counter(keys):
+                    raise RuntimeError(f"IPv4 address mismatch on VPP interface {index}")
+        except Exception:
+            if original:
+                try:
+                    live = set(map(_prefix_key, addresses()))
+                except Exception:
+                    live = set()
+                for prefix, key in zip(original, keys):
+                    if key not in live:
+                        try:
+                            change(prefix, True)
+                        except Exception:
+                            # Continue recovery and preserve the original failure.
+                            pass
+            raise
 
     def _route(self, table, route, index, add):
         if self._resolver is None:
