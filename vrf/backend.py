@@ -250,7 +250,7 @@ class LinuxVppVrfBackend(Backend):
             raise ValueError("Invalid ip JSON")
         return rows
 
-    def _verified(self, vrf, tables, bindings, routes):
+    def _verified(self, vrf, tables, routes):
         table = vrf["vrfId"]
         master = f"vrf-{table}"
         if table not in tables:
@@ -268,7 +268,9 @@ class LinuxVppVrfBackend(Backend):
         resolved = self._resolve([vrf])
         for name, index in resolved.values():
             member, = self._rows("link", "show", "dev", name)
-            if member.get("master") != master or bindings.get(index) != table:
+            reply = self._call("sw_interface_get_table", sw_if_index=index, is_ipv6=False)
+            binding = _field(reply, "vrf_id")
+            if member.get("master") != master or type(binding) is not int or binding != table:
                 return False
 
         if vrf["routes"]:
@@ -303,8 +305,6 @@ class LinuxVppVrfBackend(Backend):
                 table = _field(detail, "table", detail)
                 if not _field(table, "is_ip6", False):
                     tables.add(_field(table, "table_id"))
-            bindings = {_field(item, "sw_if_index"): _field(item, "vrf_id", _field(item, "table_id"))
-                        for item in self._call("sw_interface_dump")}
         except Exception:
             return []
 
@@ -318,7 +318,7 @@ class LinuxVppVrfBackend(Backend):
         result = []
         for vrf in vrfs:
             try:
-                if self._verified(vrf, tables, bindings, routes):
+                if self._verified(vrf, tables, routes):
                     table = vrf["vrfId"]
                     result.append({**vrf, "linuxTableId": table, "vppTableId": table})
             except Exception:

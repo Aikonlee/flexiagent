@@ -30,7 +30,9 @@ class Vpp:
         if api == "ip_table_dump":
             return [Record(table=Record(**t)) for t in self.tables.values()]
         if api == "sw_interface_dump":
-            return [Record(sw_if_index=i, table_id=t) for i, t in self.bindings.items()]
+            return [Record(sw_if_index=i) for i in self.bindings]
+        if api == "sw_interface_get_table":
+            return Record(retval=0, vrf_id=self.bindings.get(kw["sw_if_index"], 0))
         if api == "ip_route_dump":
             return [Record(route=r) for r in self.routes.values()
                     if r["table_id"] == kw["table"]["table_id"]]
@@ -145,6 +147,20 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
         self.assertEqual(json.loads(self.path.read_text()), {"vrfs": [domain()]})
         self.assertEqual(self.fresh().read_back(), [self.effective])
+
+    def test_read_back_without_interface_dump_table_fields(self):
+        self.backend.apply([domain()])
+        detail, = self.vpp.call("sw_interface_dump")
+        self.assertFalse(hasattr(detail, "vrf_id"))
+        self.assertFalse(hasattr(detail, "table_id"))
+        self.vpp.calls.clear()
+        self.assertEqual(self.backend.read_back(), [self.effective])
+        self.assertIn(("sw_interface_get_table", dict(sw_if_index=7, is_ipv6=False)), self.vpp.calls)
+
+    def test_read_back_rejects_member_in_default_table(self):
+        self.backend.apply([domain()])
+        self.vpp.bindings[7] = 0
+        self.assertEqual(self.backend.read_back(), [])
 
     def test_idempotent(self):
         self.backend.apply([domain()])
