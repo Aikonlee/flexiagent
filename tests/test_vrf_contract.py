@@ -4,6 +4,7 @@ import copy
 import os
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
@@ -145,6 +146,36 @@ class ReplaceTests(unittest.TestCase):
         self.assertEqual(self.call(replace(generation=2, vrfs=[]))["ok"], True)
         self.assertEqual(self.store.load(), {"generation": 2, "vrfs": []})
         self.assertEqual(self.backend.read_back(), [])
+
+    def test_same_generation_replay_reapplies_after_lost_effective_state(self):
+        self.assertTrue(self.call(replace())["ok"])
+        self.backend.effective = []
+        with patch.object(self.store, "save", wraps=self.store.save) as save:
+            self.assertTrue(self.call(replace())["ok"])
+            save.assert_called_once_with({"generation": 1, "vrfs": [domain()]})
+        self.assertEqual(self.backend.applies, 2)
+        self.assertEqual(self.backend.effective, [
+            {**domain(), "linuxTableId": None, "vppTableId": 1001}
+        ])
+
+    def test_same_generation_replay_failures_do_not_save(self):
+        self.assertTrue(self.call(replace())["ok"])
+        previous = self.store.load()
+        for flag, error, attempts in (
+            ("read_error", "MISMATCH", 0),
+            ("apply_error", "APPLY_FAILED", 1),
+            ("mismatch", "MISMATCH", 1),
+        ):
+            with self.subTest(flag=flag), patch.object(self.backend, flag, True):
+                self.backend.effective = []
+                before = self.backend.applies
+                with patch.object(self.store, "save") as save:
+                    result = self.call(replace())
+                    save.assert_not_called()
+                self.assertFalse(result["ok"])
+                self.assertEqual(result["errorCode"], error)
+                self.assertEqual(self.backend.applies, before + attempts)
+                self.assertEqual(self.store.load(), previous)
 
     def test_vlan_and_route_numeric_boundaries(self):
         first = domain("one", 1001,

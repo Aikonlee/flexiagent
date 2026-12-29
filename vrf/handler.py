@@ -68,9 +68,15 @@ def apply_replace(params, store, backend: Backend):
         if generation < previous_generation:
             return _failure(generation, "INVALID_CONFIG")
         if generation == previous_generation:
-            if vrfs == previous_vrfs:
+            if vrfs != previous_vrfs:
+                return _failure(generation, "INVALID_CONFIG")
+            try:
+                actual = backend.read_back()
+            except Exception:
+                return _failure(generation, "MISMATCH")
+            if _effective_state_matches(actual, vrfs):
                 return _success(generation)
-            return _failure(generation, "INVALID_CONFIG")
+            # Persisted state can survive a reboot that clears VPP state.
 
     try:
         backend.apply(vrfs)
