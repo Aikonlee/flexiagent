@@ -1,4 +1,4 @@
-"""In-process Linux and VPP simulations for VRF enforcement."""
+"""In-process VPP simulation for VRF enforcement."""
 
 import ipaddress
 import json
@@ -69,64 +69,21 @@ class Vpp:
         return Record(retval=0)
 
 
-class Ip:
-    def __init__(self):
-        self.calls = []
-        self.links = {"tap7": {}}
-        self.routes = {}
-        self.fail = None
-
-    def __call__(self, argv):
-        self.calls.append(argv)
-        args = argv[1:]
-        if args[:2] == self.fail:
-            return Record(returncode=1, stderr="permission denied")
-        if args[0] == "-j":
-            args = args[1:]
-        out = []
-        if args[:2] == ["link", "show"]:
-            if args[3] not in self.links:
-                return Record(returncode=1, stderr="Device does not exist")
-            out = [self.links[args[3]]]
-        elif args[:2] == ["link", "add"]:
-            self.links[args[2]] = {"type": args[4], "flags": []}
-        elif args[:2] == ["link", "del"]:
-            del self.links[args[2]]
-        elif args[:2] == ["link", "set"]:
-            link = self.links[args[3]]
-            if args[4] == "up":
-                link["flags"].append("UP")
-            elif args[4] == "master":
-                link["master"] = args[5]
-            else:
-                del link["master"]
-        elif args[:2] == ["route", "show"]:
-            out = [r for (table, dst), r in self.routes.items() if table == args[-1]]
-        elif args[:2] == ["route", "replace"]:
-            row = {"dst": args[2], "dev": args[args.index("dev") + 1]}
-            if "via" in args:
-                row.update(gateway=args[4], metric=int(args[8]))
-            self.routes[args[-1], args[2]] = row
-        elif args[:2] == ["route", "del"]:
-            del self.routes[args[-1], args[2]]
-        else:
-            raise AssertionError(args)
-        return Record(returncode=0, stdout=json.dumps(out), stderr="")
-
-
 class BackendTests(unittest.TestCase):
     def setUp(self):
         tmp = TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         self.path = Path(tmp.name) / "state"
-        self.ip = Ip()
+        self.ip = Mock(side_effect=AssertionError("unexpected ip call"))
+        self.addCleanup(self.ip.assert_not_called)
+        self.pending = Path(str(self.path) + ".pending")
         self.vpp = Vpp()
         self.backend = self.fresh()
         self.store = MemoryStore()
-        self.effective = dict(domain(), linuxTableId=1001, vppTableId=1001)
+        self.effective = dict(domain(), linuxTableId=None, vppTableId=1001)
 
     def fresh(self):
-        return LinuxVppVrfBackend(self.vpp, self.ip, self.path, {"wan-blue": ("tap7", 7)}.get)
+        return LinuxVppVrfBackend(self.vpp, self.ip, self.path, {"wan-blue": ("tap7", 7), "wan-red": ("tap8", 8)}.get)
 
     def seed_addresses(self):
         prefixes = [{"address": {"af": 0, "un": {"ip4": bytes([192, 168, n, 1])}}, "len": 24}
@@ -231,7 +188,7 @@ class BackendTests(unittest.TestCase):
 
     def test_exact_programming_and_restart(self):
         self.backend.apply([domain()])
-        self.assertEqual(self.vpp.calls, [
+        self.assertEqual(self.vpp.calls[1:6], [
             ("ip_table_add_del", dict(is_add=True, table=dict(
                 table_id=1001, is_ip6=False, name="vrf-1001"))),
             ("sw_interface_get_table", dict(sw_if_index=7, is_ipv6=False)),
@@ -244,13 +201,6 @@ class BackendTests(unittest.TestCase):
                            "nh": {"address": {"af": 0, "un": {"ip4": bytes([192, 0, 2, 1])}}}}],
             })),
         ])
-        self.assertEqual(self.ip.calls, [line.split() for line in (
-            "ip link show dev vrf-1001",
-            "ip link add vrf-1001 type vrf table 1001",
-            "ip link set dev vrf-1001 up",
-            "ip link set dev tap7 master vrf-1001",
-            "ip route replace 192.0.2.0/24 via 192.0.2.1 dev tap7 metric 10 table 1001",
-        )])
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
         self.assertEqual(json.loads(self.path.read_text()), {"vrfs": [domain()]})
         self.assertEqual(self.fresh().read_back(), [self.effective])
@@ -273,7 +223,6 @@ class BackendTests(unittest.TestCase):
         self.backend.apply([domain()])
         self.backend.apply([domain()])
         self.assertEqual(self.backend.read_back(), [self.effective])
-        self.assertEqual(sum(a[1:3] == ["link", "add"] for a in self.ip.calls), 1)
         self.assertEqual(len(self.vpp.routes), 1)
 
     def test_move(self):
@@ -282,7 +231,6 @@ class BackendTests(unittest.TestCase):
         self.fresh().apply([domain("red", 2000)])
         self.assertEqual([kw["vrf_id"] for api, kw in self.vpp.calls
                           if api == "sw_interface_set_table"], [2000])
-        self.assertFalse(any("nomaster" in a for a in self.ip.calls))
         self.assertEqual(self.backend.read_back()[0]["vrfId"], 2000)
 
     def test_cleanup(self):
@@ -294,9 +242,8 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(self.vpp.tables, {})
         self.assertEqual(self.vpp.calls[-1][0], "ip_table_add_del")
         self.assertFalse(self.vpp.calls[-1][1]["is_add"])
-        for line in ("ip link set dev tap7 nomaster", "ip route del 192.0.2.0/24 table 1001",
-                     "ip link del vrf-1001"):
-            self.assertIn(line.split(), self.ip.calls)
+        mutations = [api for api, _ in self.vpp.calls if api.endswith(("set_table", "add_del"))]
+        self.assertEqual(mutations, ["sw_interface_set_table", "ip_route_add_del", "ip_table_add_del"])
         self.assertEqual(self.backend.read_back(), [])
 
     def test_vpp_failure(self):
@@ -308,27 +255,93 @@ class BackendTests(unittest.TestCase):
         self.assertFalse(self.path.exists())
         self.assertIsNone(self.store.load())
 
-    def test_linux_failure_preserves_previous(self):
+    def test_failed_move_restores_previous(self):
         self.backend.apply([domain()])
-        self.ip.fail = ["route", "replace"]
-        with self.assertRaisesRegex(RuntimeError, "permission denied"):
-            self.backend.apply([domain(revision=2)])
-        self.assertEqual(json.loads(self.path.read_text())["vrfs"], [domain()])
+        call = self.vpp.call
+
+        def fail_new_route(api, **kw):
+            if api == "ip_route_add_del" and kw["route"]["table_id"] == 2000:
+                self.assertEqual(self.pending.stat().st_mode & 0o777, 0o600)
+                self.assertEqual(json.loads(self.pending.read_text()), {"vrfs": [red]})
+                return Record(retval=-3)
+            return call(api, **kw)
+
+        red = domain("red", 2000)
+        with patch.object(self.vpp, "call", fail_new_route):
+            with self.assertRaisesRegex(RuntimeError, "ip_route_add_del failed: -3"):
+                self.backend.apply([red])
+        self.assertFalse(self.pending.exists())
+        self.assertEqual(set(self.vpp.tables), {1001})
+        self.assertEqual(self.fresh().read_back(), [self.effective])
+
+    def test_verification_failure_rolls_back(self):
+        self.vpp.fail = "ip_route_dump"
+        with self.assertRaisesRegex(RuntimeError, "verification"):
+            self.backend.apply([domain()])
+        self.assertFalse(self.pending.exists())
+        self.assertFalse(self.path.exists())
+        self.assertEqual(self.vpp.bindings[7], 0)
+        self.assertEqual(self.vpp.tables, {})
+        self.assertEqual(self.vpp.routes, {})
+
+    def test_crash_after_first_mutation(self):
+        call = self.vpp.call
+
+        def crash(api, **kw):
+            if api == "ip_table_add_del":
+                self.assertEqual(json.loads(self.pending.read_text()), {"vrfs": [domain()]})
+                self.assertEqual(self.pending.stat().st_mode & 0o777, 0o600)
+                call(api, **kw)
+                raise SystemExit
+            return call(api, **kw)
+
+        with patch.object(self.vpp, "call", crash), self.assertRaises(SystemExit):
+            self.backend.apply([domain()])
+        self.assertIn(1001, self.vpp.tables)
+        self.assertEqual(self.fresh().read_back(), [])
+        self.assertFalse(self.pending.exists())
+        self.assertEqual(self.vpp.tables, {})
+
+    def test_pending_recovery(self):
+        red = domain("red", 2000, members=[{"devId": "wan-red"}],
+                     routes=[dict(domain()["routes"][0], devId="wan-red")])
+        self.backend.apply([domain()])
+        for action in ("apply", "read_back"):
+            with self.subTest(action=action):
+                self.backend._table(2000, True)
+                self.backend._bind(8, 2000)
+                self.backend._route(2000, red["routes"][0], 8, True)
+                self.pending.write_text(json.dumps({"vrfs": [domain(), red]}))
+                self.vpp.calls.clear()
+                backend = self.fresh()
+                if action == "apply":
+                    backend.apply([domain()])
+                self.assertEqual(backend.read_back(), [self.effective])
+                self.assertEqual(self.vpp.bindings, {7: 1001, 8: 0})
+                self.assertEqual(set(self.vpp.tables), {1001})
+                self.assertEqual(len(self.vpp.routes), 1)
+                self.assertFalse(self.pending.exists())
+                self.assertEqual([kw["table"]["table_id"] for api, kw in self.vpp.calls
+                                  if api == "ip_table_add_del"], [2000])
+
+    def test_pending_does_not_unbind_persisted_member(self):
+        self.backend.apply([domain()])
+        self.backend._table(2000, True)
+        self.pending.write_text(json.dumps({"vrfs": [domain("red", 2000)]}))
+        self.assertEqual(self.fresh().read_back(), [self.effective])
+        self.assertFalse(self.pending.exists())
+
+    def test_remove_member_and_route_keep_table(self):
+        self.backend.apply([domain()])
+        self.backend.apply([domain(members=[], routes=[])])
+        self.assertEqual(self.vpp.bindings[7], 0)
+        self.assertEqual(self.vpp.routes, {})
+        self.assertIn(1001, self.vpp.tables)
 
     def test_unresolved_before_mutation(self):
         with self.assertRaises(RuntimeError):
             self.backend.apply([domain(), domain("red", 2000, members=[{"devId": "x"}], routes=[])])
-        self.assertEqual((self.ip.calls, self.vpp.calls), ([], []))
-
-    def test_reboot_and_missing_kernel_readback(self):
-        self.backend.apply([domain()])
-        self.ip.links.clear()
-        self.assertEqual(self.fresh().read_back(), [])
-        self.ip.links["tap7"] = {}
-        self.ip.fail = ["-j", "link"]
-        reply = handler.apply_replace(replace(), self.store, self.fresh())
-        self.assertEqual(reply["errorCode"], "MISMATCH")
-        self.assertIsNone(self.store.load())
+        self.assertEqual(self.vpp.calls, [])
 
     def test_missing_corrupt_state(self):
         self.assertEqual(self.backend.read_back(), [])
@@ -336,21 +349,22 @@ class BackendTests(unittest.TestCase):
             self.path.write_text(data)
             self.assertEqual(self.backend.read_back(), [])
 
-    def test_leak_and_removal(self):
+    def test_exports_fail_before_mutation(self):
         red = domain("red", 2000, members=[], routes=[])
         blue = domain(exports=[{"prefix": "192.0.2.0/24", "to": 2000}])
-        self.backend.apply([blue, red])
-        self.assertIn("ip route replace 192.0.2.0/24 dev vrf-1001 table 2000".split(), self.ip.calls)
-        self.assertEqual(len(self.backend.read_back()), 2)
-        self.ip.routes["2000", "192.0.2.0/24"]["dev"] = "wrong"
-        self.assertEqual([v["name"] for v in self.backend.read_back()], ["red"])
-        self.backend.apply([domain(), red])
-        self.assertIn("ip route del 192.0.2.0/24 table 2000".split(), self.ip.calls)
+        with self.assertRaisesRegex(RuntimeError, "exports"):
+            self.backend.apply([red, blue])
+        self.assertEqual(self.vpp.calls, [])
+        self.assertFalse(self.pending.exists())
+
+    def test_effective_table_ids(self):
+        self.assertTrue(handler._effective_state_matches([self.effective], [domain()]))
+        for change in (dict(linuxTableId=1001), dict(vppTableId=1002), dict(vppTableId=1001.0)):
+            self.assertFalse(handler._effective_state_matches([{**self.effective, **change}], [domain()]))
 
     def test_live_drift(self):
         for change in (lambda: self.vpp.tables.clear(), lambda: self.vpp.bindings.clear(),
-                       lambda: self.vpp.routes.clear(), lambda: self.ip.routes.clear(),
-                       lambda: self.ip.links["tap7"].clear()):
+                       lambda: self.vpp.routes.clear()):
             self.backend.apply([domain()])
             change()
             self.assertEqual(self.backend.read_back(), [])
@@ -364,24 +378,16 @@ class BackendTests(unittest.TestCase):
         self.assertTrue(reply["ok"])
         self.assertEqual(reply["actual"], {"contract": 1, "generation": 3, "vrfs": [self.effective]})
 
-    def test_default_resolution_and_detailed_link(self):
+    def test_default_resolution(self):
         utils = Mock()
-        utils.get_linux_interfaces.return_value = {"full": {"name": "tap7"}}
-        utils.dev_id_to_full.return_value = "full"
         utils.dev_id_to_vpp_if_name.return_value = "Gig7"
         utils.vpp_if_name_to_sw_if_index.return_value = 7
-        utils.ip_str_to_bytes.side_effect = [
-            (bytes([192, 0, 2, 0]), 24), (bytes([192, 0, 2, 1]), 32)]
         backend = LinuxVppVrfBackend(self.vpp, self.ip)
         with patch.dict(sys.modules, {"fwutils": utils}):
             backend.apply([domain()])
-            utils.get_linux_interfaces.assert_called_once_with(cached=False)
-            utils.vpp_if_name_to_sw_if_index.assert_called_once_with("Gig7")
-            info = {"info_kind": "vrf", "info_data": {"table": 1001}}
-            self.ip.links["vrf-1001"] = {"linkinfo": info, "flags": ["UP"]}
             self.assertEqual(backend.read_back(), [self.effective])
-            info["info_data"]["table"] = 2000
-            self.assertEqual(backend.read_back(), [])
+            utils.get_linux_interfaces.assert_not_called()
+            utils.vpp_if_name_to_sw_if_index.assert_called_with("Gig7")
 
     def test_lazy_api(self):
         api = load_api().FWVRF_API(store=self.store, versions_file="unused")

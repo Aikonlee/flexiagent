@@ -59,7 +59,7 @@ class RecordingBackend:
         if self.apply_error:
             raise RuntimeError("apply failed")
         self.effective = [
-            {**copy.deepcopy(item), "linuxTableId": item["vrfId"], "vppTableId": item["vrfId"]}
+            {**copy.deepcopy(item), "linuxTableId": None, "vppTableId": item["vrfId"]}
             for item in vrfs
         ]
 
@@ -129,7 +129,7 @@ class ReplaceTests(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(self.store.load(), {"generation": 1, "vrfs": expected})
         self.assertEqual([item["vrfId"] for item in self.backend.read_back()], [1002, 1001])
-        self.assertEqual(self.backend.read_back()[1]["linuxTableId"], 1001)
+        self.assertIsNone(self.backend.read_back()[1]["linuxTableId"])
         self.assertEqual(self.backend.read_back()[1]["vppTableId"], 1001)
         read = read_actual({"contract": 1, "generation": 8}, self.store, self.backend)
         self.assertEqual(read["actual"]["generation"], 1)
@@ -255,7 +255,7 @@ class ReplaceTests(unittest.TestCase):
         for mismatch in ("empty", "missing", "wrong"):
             self.backend.mismatch = mismatch == "empty"
             if mismatch == "missing":
-                self.backend.read_back = lambda: [{**domain(), "linuxTableId": 1001}]
+                self.backend.read_back = lambda: [{**domain(), "linuxTableId": None}]
             elif mismatch == "wrong":
                 self.backend.read_back = lambda: [
                     {**domain(), "linuxTableId": 1002, "vppTableId": 1001}
@@ -292,7 +292,7 @@ class NullBackendTests(unittest.TestCase):
         backend = NullBackend()
         backend.apply([domain()])
         self.assertEqual(backend.read_back(), [
-            {**domain(), "linuxTableId": 1001, "vppTableId": 1001}
+            {**domain(), "linuxTableId": None, "vppTableId": 1001}
         ])
 
 

@@ -85,7 +85,7 @@ class TestVrfApi(unittest.TestCase):
         self.assertEqual(read["message"]["actual"], {
             "contract": 1,
             "generation": 1,
-            "vrfs": [{**self.domain(), "linuxTableId": 1001, "vppTableId": 1001}],
+            "vrfs": [{**self.domain(), "linuxTableId": None, "vppTableId": 1001}],
         })
         with self.assertRaisesRegex(Exception, "FWVRF_API.*unknown"):
             self.request("unknown", {})

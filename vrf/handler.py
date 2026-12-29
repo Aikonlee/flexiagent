@@ -282,7 +282,7 @@ def _effective_state_matches(actual, normalized):
             return False
         if any(not _strict_equal(comparable[key], value) for key, value in expected.items()):
             return False
-        if effective.get("linuxTableId") != vrf_id or type(effective.get("linuxTableId")) is not int:
+        if "linuxTableId" not in effective or effective["linuxTableId"] is not None:
             return False
         if effective.get("vppTableId") != vrf_id or type(effective.get("vppTableId")) is not int:
             return False

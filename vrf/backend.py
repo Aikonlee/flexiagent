@@ -4,7 +4,6 @@ import copy
 import ipaddress
 import json
 import os
-import subprocess
 import tempfile
 from collections import Counter
 from typing import Protocol
@@ -26,18 +25,12 @@ class NullBackend(Backend):
 
     def apply(self, vrfs):
         self._vrfs = [
-            {**vrf, "linuxTableId": vrf["vrfId"], "vppTableId": vrf["vrfId"]}
+            {**vrf, "linuxTableId": None, "vppTableId": vrf["vrfId"]}
             for vrf in vrfs
         ]
 
     def read_back(self):
         return self._vrfs
-
-
-def _run_ip(argv):
-    if os.path.isfile("/usr/bin/ip"):
-        argv = ["/usr/bin/ip", *argv[1:]]
-    return subprocess.run(argv, capture_output=True, text=True, timeout=10)
 
 
 def _field(obj, name, default=None):
@@ -76,49 +69,35 @@ def _matches_route(detail, table, route, index):
             and str(_ipv4(_field(_field(path, "nh"), "address"))) == route["gateway"])
 
 
-def _destination(row):
-    dst = row.get("dst")
-    if dst == "default":
-        return "0.0.0.0/0"
-    if dst and "/" not in dst:
-        return dst + "/32"
-    return dst
-
-
 class LinuxVppVrfBackend(Backend):
-    """Reconcile owned IPv4 tables and verify both data planes independently."""
+    """Reconcile owned IPv4 tables and verify live VPP state."""
 
     def __init__(self, vpp_client, ip_runner=None, state_path=None, resolver=None):
         if not callable(getattr(vpp_client, "call", None)):
             raise RuntimeError("VPP client unavailable")
         self._vpp = vpp_client
-        self._runner = ip_runner or _run_ip
         self._path = state_path
+        self._pending = None if state_path is None else f"{state_path}.pending"
         self._resolver = resolver
         self._vrfs = []
 
     def _call(self, api, **kwargs):
         rv = self._vpp.call(api, **kwargs)
-        if rv is None or getattr(rv, "retval", 0) != 0:
-            raise RuntimeError(f"{api} failed: {getattr(rv, 'retval', None)}")
+        if rv is None or _field(rv, "retval", 0) != 0:
+            raise RuntimeError(f"{api} failed: {_field(rv, 'retval', None)}")
         return rv
-
-    def _ip(self, *args, absent=()):
-        result = self._runner(["ip", *map(str, args)])
-        if result.returncode:
-            error = result.stderr or ""
-            if any(message in error for message in absent):
-                return None
-            raise RuntimeError(f"ip {args} failed: {error}")
-        return result.stdout or ""
 
     def _load(self):
         if self._path is None:
             return copy.deepcopy(self._vrfs)
+        return self._read_file(self._path)
+
+    @staticmethod
+    def _read_file(path):
         from .handler import _validate_vrfs
 
         try:
-            with open(self._path, encoding="utf-8") as stream:
+            with open(path, encoding="utf-8") as stream:
                 return _validate_vrfs(json.load(stream)["vrfs"])
         except FileNotFoundError:
             return []
@@ -127,21 +106,24 @@ class LinuxVppVrfBackend(Backend):
         if self._path is None:
             self._vrfs = copy.deepcopy(vrfs)
             return
-        directory = os.path.dirname(os.path.abspath(self._path))
+        self._write_file(self._path, vrfs)
+
+    @staticmethod
+    def _write_file(path, vrfs):
+        directory = os.path.dirname(os.path.abspath(path))
         tmp = tempfile.NamedTemporaryFile(mode="w", dir=directory, delete=False)
         try:
             with tmp:
                 json.dump({"vrfs": vrfs}, tmp)
                 tmp.flush()
                 os.fsync(tmp.fileno())
-            os.replace(tmp.name, self._path)
+            os.replace(tmp.name, path)
         except BaseException:
             os.unlink(tmp.name)
             raise
 
     def _resolve(self, vrfs):
         resolved = {}
-        interfaces = None
         for vrf in vrfs:
             for member in vrf["members"]:
                 dev = member["devId"]
@@ -151,19 +133,15 @@ class LinuxVppVrfBackend(Backend):
                     if self._resolver is None:
                         import fwutils
 
-                        if interfaces is None:
-                            interfaces = fwutils.get_linux_interfaces(cached=False)
-                        key = dev if dev in interfaces else fwutils.dev_id_to_full(dev)
-                        name = interfaces[key]["name"]
                         vpp_name = fwutils.dev_id_to_vpp_if_name(dev)
                         index = fwutils.vpp_if_name_to_sw_if_index(vpp_name) if vpp_name else None
                     else:
-                        name, index = getattr(self._resolver, "resolve", self._resolver)(dev)
-                    if not isinstance(name, str) or not name.strip() or type(index) is not int or index <= 0:
+                        _, index = getattr(self._resolver, "resolve", self._resolver)(dev)
+                    if type(index) is not int or index <= 0:
                         raise ValueError("invalid interface")
                 except Exception as exc:
                     raise RuntimeError("Cannot resolve VRF member") from exc
-                resolved[dev] = name, index
+                resolved[dev] = index
         return resolved
 
     def _table(self, table, add):
@@ -212,16 +190,9 @@ class LinuxVppVrfBackend(Backend):
             raise
 
     def _route(self, table, route, index, add):
-        if self._resolver is None:
-            from fwutils import ip_str_to_bytes
-
-            network, length = ip_str_to_bytes(route["destination"])
-            gateway, _ = ip_str_to_bytes(route["gateway"])
-        else:
-            # Injected environments can run without importing the agent.
-            prefix = ipaddress.IPv4Network(route["destination"])
-            network, length = prefix.network_address.packed, prefix.prefixlen
-            gateway = ipaddress.IPv4Address(route["gateway"]).packed
+        prefix = ipaddress.IPv4Network(route["destination"])
+        network, length = prefix.network_address.packed, prefix.prefixlen
+        gateway = ipaddress.IPv4Address(route["gateway"]).packed
         self._call("ip_route_add_del", is_add=add, route={
             "table_id": table,
             "prefix": {"address": {"af": 0, "un": {"ip4": network}}, "len": length},
@@ -231,143 +202,135 @@ class LinuxVppVrfBackend(Backend):
                        "nh": {"address": {"af": 0, "un": {"ip4": gateway}}}}],
         })
 
-    def _delete_route(self, prefix, table):
-        self._ip("route", "del", prefix, "table", table,
-                 absent=("No such process", "No such file", "FIB table does not exist"))
+    def _tables(self):
+        tables = (_field(row, "table", row) for row in self._call("ip_table_dump"))
+        return {_field(t, "table_id") for t in tables if not _field(t, "is_ip6", False)}
+
+    def _routes(self, table):
+        return list(self._call("ip_route_dump", table={"table_id": table, "is_ip6": False}))
+
+    def _unbind(self, index, table):
+        current = self._call("sw_interface_get_table", sw_if_index=index, is_ipv6=False)
+        if _field(current, "vrf_id") == table:
+            self._bind(index, 0)
+
+    def _reconcile(self, previous, vrfs, resolved, live, rollback=False):
+        def run(operation, *args):
+            try:
+                operation(*args)
+            except Exception:
+                if not rollback:
+                    raise
+                # Keep trying independent repairs without masking the apply error.
+
+        desired = {v["vrfId"]: v for v in vrfs}
+        for table, vrf in desired.items():
+            if live is None or table not in live:
+                run(self._table, table, True)
+            for member in vrf["members"]:
+                run(self._bind, resolved[member["devId"]], table)
+
+        for old in previous:
+            table = old["vrfId"]
+            if not rollback and table not in live:
+                continue
+            new = desired.get(table, {})
+            for member in old["members"]:
+                if member not in new.get("members", []):
+                    run(self._unbind, resolved[member["devId"]], table)
+            stale = [r for r in old["routes"] if r not in new.get("routes", [])]
+            # A crash can leave only some routes installed. During rollback
+            # the dump itself may have failed, so try each delete directly.
+            dump = self._routes(table) if stale and not rollback else []
+            for route in stale:
+                index = resolved[route["devId"]]
+                if rollback or any(_matches_route(row, table, route, index) for row in dump):
+                    run(self._route, table, route, index, False)
+            if table not in desired:
+                run(self._table, table, False)
+
+        for table, vrf in desired.items():
+            for route in vrf["routes"]:
+                run(self._route, table, route, resolved[route["devId"]], True)
+
+    def _recover_pending(self):
+        if self._pending is None or not os.path.exists(self._pending):
+            return
+        owned = {v["vrfId"] for v in self._load()}
+        orphans = [v for v in self._read_file(self._pending) if v["vrfId"] not in owned]
+        if orphans:
+            live = self._tables()
+            orphans = [v for v in orphans if v["vrfId"] in live]
+            self._reconcile(orphans, [], self._resolve(orphans), live)
+        os.unlink(self._pending)
 
     def apply(self, vrfs):
+        if any(v["exports"] for v in vrfs):
+            raise RuntimeError("VRF exports are unsupported by the VPP-only backend")
+        self._recover_pending()
         previous = self._load()
         resolved = self._resolve(vrfs + previous)
-        desired = {v["vrfId"]: v for v in vrfs}
-        active = set()
-        for table, vrf in desired.items():
-            master = f"vrf-{table}"
-            self._table(table, True)
-            if self._ip("link", "show", "dev", master,
-                        absent=("does not exist", "Cannot find device")) is None:
-                self._ip("link", "add", master, "type", "vrf", "table", table)
-            self._ip("link", "set", "dev", master, "up")
-            for member in vrf["members"]:
-                name, index = resolved[member["devId"]]
-                active.add((name, index))
-                self._bind(index, table)
-                self._ip("link", "set", "dev", name, "master", master)
+        live = self._tables()
+        if self._pending is not None:
+            self._write_file(self._pending, vrfs)
+        try:
+            self._reconcile(previous, vrfs, resolved, live)
+            if len(self._read_back(vrfs)) != len(vrfs):
+                raise RuntimeError("VPP VRF verification failed")
+            self._save(vrfs)
+        except Exception:
+            try:
+                live = self._tables()
+            except Exception:
+                live = None
+            try:
+                self._reconcile(vrfs, previous, resolved, live, rollback=True)
+            except Exception:
+                pass
+            if self._pending is not None:
+                try:
+                    os.unlink(self._pending)
+                except OSError:
+                    pass
+            raise
+        if self._pending is not None:
+            os.unlink(self._pending)
 
-        # Delete changed prefixes before replacement, including metric changes.
-        # Keep every source master alive until all old leaks are removed.
-        for old in previous:
-            table = old["vrfId"]
-            new = desired.get(table, {})
-            for route in old["routes"]:
-                if route not in new.get("routes", []):
-                    self._route(table, route, resolved[route["devId"]][1], False)
-                    self._delete_route(route["destination"], table)
-            for leak in old["exports"]:
-                if leak not in new.get("exports", []):
-                    self._delete_route(leak["prefix"], leak["to"])
-            for member in old["members"]:
-                name, index = resolved[member["devId"]]
-                if (name, index) not in active:
-                    self._bind(index, 0)
-                    self._ip("link", "set", "dev", name, "nomaster")
-
-        for table, vrf in desired.items():
-            for route in vrf["routes"]:
-                name, index = resolved[route["devId"]]
-                self._route(table, route, index, True)
-                self._ip("route", "replace", route["destination"], "via", route["gateway"],
-                         "dev", name, "metric", route["metric"], "table", table)
-            for leak in vrf["exports"]:
-                self._ip("route", "replace", leak["prefix"], "dev", f"vrf-{table}",
-                         "table", leak["to"])
-
-        for old in previous:
-            table = old["vrfId"]
-            if table not in desired:
-                self._table(table, False)
-                self._ip("link", "del", f"vrf-{table}", absent=("Cannot find device",))
-        self._save(vrfs)
-
-    def _rows(self, *args):
-        rows = json.loads(self._ip("-j", *args))
-        if isinstance(rows, dict):
-            rows = [rows]
-        if not isinstance(rows, list) or not all(isinstance(row, dict) for row in rows):
-            raise ValueError("Invalid ip JSON")
-        return rows
-
-    def _verified(self, vrf, tables, routes):
+    def _verified(self, vrf, tables):
         table = vrf["vrfId"]
-        master = f"vrf-{table}"
-        if table not in tables:
-            return False
-        link, = self._rows("link", "show", "dev", master)
-        if "type" not in link and "linkinfo" not in link:
-            link, = self._rows("-d", "link", "show", "dev", master)
-        info = link.get("linkinfo", {})
-        flags = link.get("flags")
-        up = link.get("operstate") == "UP" if flags is None else isinstance(flags, list) and "UP" in flags
-        if (info.get("info_kind", link.get("type")) != "vrf"
-                or int(info.get("info_data", {}).get("table", table)) != table
-                or not up):
+        if table not in tables or vrf["exports"]:
             return False
         resolved = self._resolve([vrf])
-        for name, index in resolved.values():
-            member, = self._rows("link", "show", "dev", name)
+        for index in resolved.values():
             reply = self._call("sw_interface_get_table", sw_if_index=index, is_ipv6=False)
             binding = _field(reply, "vrf_id")
-            if member.get("master") != master or type(binding) is not int or binding != table:
+            if type(binding) is not int or binding != table:
                 return False
-
         if vrf["routes"]:
-            try:
-                dump = self._call("ip_route_dump", table={"table_id": table, "is_ip6": False})
-            except TypeError:
-                dump = self._call("ip_route_dump")
-            dump = list(dump)
+            dump = self._routes(table)
             for route in vrf["routes"]:
-                name, index = resolved[route["devId"]]
-                if not any(_destination(row) == route["destination"]
-                           and row.get("gateway") == route["gateway"]
-                           and row.get("dev") == name
-                           and str(row.get("metric", 0)) == str(route["metric"])
-                           for row in routes(table)):
-                    return False
+                index = resolved[route["devId"]]
                 if not any(_matches_route(item, table, route, index) for item in dump):
                     return False
-        for leak in vrf["exports"]:
-            if not any(_destination(row) == leak["prefix"] and row.get("dev") == master
-                       for row in routes(leak["to"])):
-                return False
         return True
 
-    def read_back(self):
-        try:
-            vrfs = self._load()
-            if not vrfs:
-                return []
-            tables = set()
-            for detail in self._call("ip_table_dump"):
-                table = _field(detail, "table", detail)
-                if not _field(table, "is_ip6", False):
-                    tables.add(_field(table, "table_id"))
-        except Exception:
+    def _read_back(self, vrfs):
+        if not vrfs:
             return []
-
-        cache = {}
-
-        def routes(table):
-            if table not in cache:
-                cache[table] = self._rows("route", "show", "table", table)
-            return cache[table]
-
+        tables = self._tables()
         result = []
         for vrf in vrfs:
             try:
-                if self._verified(vrf, tables, routes):
-                    table = vrf["vrfId"]
-                    result.append({**vrf, "linuxTableId": table, "vppTableId": table})
+                if self._verified(vrf, tables):
+                    result.append({**vrf, "linuxTableId": None, "vppTableId": vrf["vrfId"]})
             except Exception:
                 # A failed probe cannot establish effective state for this VRF.
                 continue
         return result
+
+    def read_back(self):
+        try:
+            self._recover_pending()
+            return self._read_back(self._load())
+        except Exception:
+            return []
