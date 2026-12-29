@@ -50,7 +50,11 @@ def _ipv4(address):
 
 
 def _prefix_key(prefix):
-    return _ipv4(_field(prefix, "address")).packed, int(_field(prefix, "len"))
+    address = _field(prefix, "address")
+    if address is None:
+        iface = ipaddress.IPv4Interface(str(prefix))
+        return iface.ip.packed, iface.network.prefixlen
+    return _ipv4(address).packed, int(_field(prefix, "len"))
 
 
 def _matches_route(detail, table, route, index):

@@ -1,5 +1,6 @@
 """In-process Linux and VPP simulations for VRF enforcement."""
 
+import ipaddress
 import json
 from pathlib import Path
 import sys
@@ -11,7 +12,7 @@ from unittest.mock import Mock, patch
 from tests.test_vrf_contract import domain, replace
 from tests.test_vrf_contract_api import load_api
 from vrf import handler
-from vrf.backend import LinuxVppVrfBackend
+from vrf.backend import LinuxVppVrfBackend, _prefix_key
 from vrf.store import MemoryStore
 
 
@@ -139,6 +140,21 @@ class BackendTests(unittest.TestCase):
         self.assertEqual(self.vpp.bindings[7], 1001)
         self.assertCountEqual(self.vpp.addresses[7], original)
         self.assertEqual(self.backend.read_back(), [self.effective])
+
+    def test_bind_preserves_papi_prefix(self):
+        prefix = ipaddress.IPv4Interface("192.168.1.1/24")
+        expected = _prefix_key(self.seed_addresses()[0])
+        self.assertEqual(_prefix_key(prefix), expected)
+        self.assertEqual(_prefix_key(str(prefix)), expected)
+
+        self.vpp.addresses[7] = [prefix]
+        self.backend._bind(7, 1001)
+        self.assertEqual(self.vpp.bindings[7], 1001)
+        self.assertEqual(self.vpp.addresses[7], [prefix])
+        changes = [kw for api, kw in self.vpp.calls if api == "sw_interface_add_del_address"]
+        self.assertEqual([kw["is_add"] for kw in changes], [False, True])
+        for kw in changes:
+            self.assertIs(kw["prefix"], prefix)
 
     def test_bind_accepts_fresh_prefix_objects(self):
         class Prefix:
