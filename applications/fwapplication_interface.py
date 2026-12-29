@@ -119,6 +119,10 @@ class FwApplicationInterface(ABC, FwObject):
         """
         return []
 
+    def get_workload_pids(self) -> list:
+        """PIDs owning the application's traffic sockets. Default to none to fail closed."""
+        return []
+
     def is_app_running(self) -> bool:
         """A function that returns a boolean that indicates whether the application is currently running or not
 

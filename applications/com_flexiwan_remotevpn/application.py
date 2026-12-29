@@ -88,6 +88,10 @@ class Application(FwApplicationInterface):
     def _openvpn_pid(self):
         return fw_os_utils.pid_of('openvpn')
 
+    def get_workload_pids(self) -> list:
+        pid = self._openvpn_pid()
+        return [pid] if pid and pid > 0 else []
+
     def configure(self, params):
         """Configure Open VPN server on host.
 

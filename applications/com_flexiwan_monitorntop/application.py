@@ -386,6 +386,10 @@ class Application(FwApplicationInterface):
             self.log.debug("Starting NTOP-NG on watchdog")
             self.start()
 
+    def get_workload_pids(self) -> list:
+        pid = int(fw_os_utils.pid_of('ntopng-main') or 0)
+        return [pid] if pid > 0 else []
+
     def is_app_running(self):
         try:
             status = subprocess.check_output(['systemctl', 'is-active', 'ntopng']).decode().strip()

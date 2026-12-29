@@ -25,6 +25,7 @@ import glob
 import importlib
 import os
 import pathlib
+import re
 import json
 import threading
 
@@ -43,6 +44,47 @@ fwapplication_translators = {
 fwappliation_getters = {
     'exec-app-action':           '_exec_application_action',
 }
+
+
+def _normalize_cgroup_v2_path(raw):
+    """Validate a unified hierarchy path and return it relative to the root."""
+    if not isinstance(raw, str):
+        raise ValueError('Expected a cgroup path')
+    path = raw[1:] if raw.startswith('/') else raw
+    for part in path.split('/'):
+        if part in ('.', '..') or not re.fullmatch(r'[A-Za-z0-9_.@:-]+', part):
+            raise ValueError('Invalid cgroup path')
+    return path
+
+
+def _read_process_cgroup_v2(proc_root, pid):
+    with open(os.path.join(proc_root, str(pid), 'cgroup'), newline='\n') as stream:
+        for line in stream:
+            if line.startswith('0::'):
+                return _normalize_cgroup_v2_path(line[3:].rstrip('\n'))
+    raise ValueError('No unified cgroup entry')
+
+
+def _resolve_installed_app_cgroups(identifiers_pids, agent_cgroup, proc_root='/proc'):
+    """Select the first safe workload cgroup per installed identifier."""
+    resolved = {}
+    if not agent_cgroup:
+        return resolved
+    if isinstance(identifiers_pids, dict):
+        identifiers_pids = identifiers_pids.items()
+    for identifier, pid in identifiers_pids:
+        if identifier in resolved or not re.fullmatch(r'[1-9][0-9]*', str(pid)):
+            continue
+        try:
+            path = _read_process_cgroup_v2(proc_root, pid)
+        except (OSError, ValueError):
+            continue
+        # nft matches descendants too, including agent sockets under an ancestor.
+        if path == agent_cgroup or agent_cgroup.startswith(path + '/'):
+            continue
+        resolved[identifier] = path
+    return resolved
+
 
 class FWAPPLICATIONS_API(FwCfgRequestHandler):
     """Services class representation.
@@ -235,6 +277,30 @@ class FWAPPLICATIONS_API(FwCfgRequestHandler):
 
         application_params = {'params': params.get('applicationParams')}
         self._call_application_api(identifier, 'configure', application_params)
+
+    @property
+    def installed_app_cgroups(self):
+        """Return a fresh snapshot of installed workloads safe for socket matching."""
+        try:
+            agent = _read_process_cgroup_v2('/proc', 'self')
+            candidates = []
+            for app in self.cfg_db.get_applications():
+                try:
+                    identifier = app['identifier']
+                    instance = self.app_instances.get(identifier)
+                    if instance is None:
+                        self.log.debug(f'No application instance for {identifier}')
+                        continue
+                    candidates.extend([(identifier, pid) for pid in instance.get_workload_pids()])
+                except Exception as exc:
+                    self.log.debug(f'Failed to get application workload PIDs: {exc}')
+            resolved = _resolve_installed_app_cgroups(candidates, agent)
+            for identifier in {key for key, _ in candidates} - resolved.keys():
+                self.log.debug(f'No safe workload cgroup for {identifier}')
+            return resolved
+        except Exception as exc:
+            self.log.debug(f'Failed to build application cgroup inventory: {exc}')
+            return {}
 
     def get_stats(self):
         return copy.deepcopy(self.stats)
