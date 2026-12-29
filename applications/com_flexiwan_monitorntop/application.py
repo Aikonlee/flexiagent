@@ -47,6 +47,35 @@ from build.config import config
 
 COUNT_TO_APPLY_WATCHDOG = 10
 
+
+def _read_os_release(path):
+    fields = {}
+    try:
+        with open(path) as release:
+            for line in release:
+                key, sep, value = line.strip().partition('=')
+                if sep:
+                    fields[key] = value.strip('"\'')
+    except OSError:
+        pass
+    return fields
+
+
+def _ntop_repo_distro(os_release_path='/etc/os-release'):
+    release = _read_os_release(os_release_path)
+    distro = (release.get('VERSION_CODENAME') or
+              os.popen('lsb_release -cs').read().strip() or
+              os.popen('lsb_release -rs').read().strip() or
+              release.get('VERSION_ID'))
+    if not distro:
+        raise ValueError('Cannot determine ntop repository distribution')
+    return distro
+
+
+def _is_ubuntu(os_release_path='/etc/os-release'):
+    return _read_os_release(os_release_path).get('ID') == 'ubuntu'
+
+
 class Application(FwApplicationInterface):
 
     def __init__(self):
@@ -75,7 +104,7 @@ class Application(FwApplicationInterface):
         :returns: (True, None) tuple on success, (False, <error string>) on failure.
         """
         try:
-            installed = os.popen("dpkg -l | grep -E '^ii' | grep -E 'ii\s+ntopng\s'").read()
+            installed = os.popen(r"dpkg -l | grep -E '^ii' | grep -E 'ii\s+ntopng\s'").read()
             dir_is_empty = not exists('/etc/ntopng') or len(os.listdir('/etc/ntopng')) == 0
             if installed and not dir_is_empty:
                 self.log.info(f'NTOP-NG already installed, skipping')
@@ -83,26 +112,33 @@ class Application(FwApplicationInterface):
 
             # Install ntop repository
             self.log.info("Install NTOP-NG repository")
-            distro = os.popen('lsb_release -rs').read().strip()
+            distro = _ntop_repo_distro()
             base_url = 'https://packages.ntop.org/apt-stable'
-            key_url = f'{base_url}/ntop.key'
-            repo_url = f'{base_url}/{distro}'
+            keyring = '/etc/apt/keyrings/ntop.asc'
+            source = f'deb [signed-by={keyring}] {base_url}/{distro}/'
 
             commands = [
-                f'apt-key adv --fetch-keys {key_url}',
-                'apt-get update && apt-get install -y software-properties-common',
-                'add-apt-repository universe',
-                f'echo deb {repo_url}/ x64/ > /etc/apt/sources.list.d/ntop.list',
-                f'echo deb {repo_url}/ all/ >> /etc/apt/sources.list.d/ntop.list'
+                'mkdir -p /etc/apt/keyrings',
+                f'curl -fsSL {base_url}/ntop.key -o {keyring}',
+                f'chmod 644 {keyring}',
             ]
+            if _is_ubuntu():
+                commands.extend([
+                    'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y software-properties-common',
+                    'add-apt-repository universe',
+                ])
+            commands.extend([
+                f"echo '{source} x64/' > /etc/apt/sources.list.d/ntop.list",
+                f"echo '{source} all/' >> /etc/apt/sources.list.d/ntop.list",
+            ])
             fw_os_utils.run_linux_commands(commands)
 
             # Installing ntop packages
             self.log.info("Install NTOP-NG packages")
             commands = [
                 'apt-get clean all',
-                'apt-get update',
-                'apt-get install -y pfring-dkms nprobe ntopng n2disk cento',
+                'DEBIAN_FRONTEND=noninteractive apt-get update',
+                'DEBIAN_FRONTEND=noninteractive apt-get install -y pfring-dkms nprobe ntopng n2disk cento',
             ]
             fw_os_utils.run_linux_commands(commands)
 
@@ -219,6 +255,7 @@ class Application(FwApplicationInterface):
                 commands.append('sudo apt remove -y ntopng-data')
                 commands.append('sudo apt remove -y apt-ntop-stable')
                 commands.append('sudo rm -f /etc/apt/sources.list.d/ntop.list')
+                commands.append('sudo rm -f /etc/apt/keyrings/ntop.asc')
                 commands.append('sudo apt remove -y ntop-license')
                 commands.append('sudo dpkg -P ntopng')
 
