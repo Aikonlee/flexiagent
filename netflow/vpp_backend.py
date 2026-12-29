@@ -13,15 +13,15 @@ FLOWPROBE_DIRECTION_BOTH = 2
 FLOWPROBE_RECORD_L3_L4 = 6
 
 
-def _address(ip):
-    """Validate a canonical unicast IPv4 address and format it for VPP."""
+def _address(ip, *, allow_zero=False):
+    """Encode unicast IPv4 for VPP, allowing zero only for exporter shutdown."""
     if not isinstance(ip, str) or not re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", ip):
         raise ValueError("invalid IPv4 address")
     octets = ip.split(".")
     if any(str(int(octet)) != octet or int(octet) > 255 for octet in octets):
         raise ValueError("invalid IPv4 address")
     first_octet = int(octets[0])
-    if first_octet == 0 or first_octet >= 224:
+    if first_octet >= 224 or (first_octet == 0 and not (allow_zero and ip == "0.0.0.0")):
         raise ValueError("invalid IPv4 address")
     try:
         packed = socket.inet_pton(socket.AF_INET, ip)
@@ -43,7 +43,7 @@ class VppFlowprobeBackend:
         src_address,
         sw_if_index,
         template_interval=30,
-        path_mtu=1500,
+        path_mtu=1450,
         vrf_id=0,
         udp_checksum=True,
         active_timer=30,
@@ -57,8 +57,8 @@ class VppFlowprobeBackend:
             raise ValueError("sw_if_index must be a positive integer")
         if not _is_int(template_interval) or not 1 <= template_interval <= 600:
             raise ValueError("template_interval must be an integer from 1 to 600")
-        if not _is_int(path_mtu) or not 68 <= path_mtu <= 65535:
-            raise ValueError("path_mtu must be an integer from 68 to 65535")
+        if not _is_int(path_mtu) or not 68 <= path_mtu <= 1450:
+            raise ValueError("path_mtu must be an integer from 68 to 1450")
         if not _is_int(vrf_id) or vrf_id < 0:
             raise ValueError("vrf_id must be a non-negative integer")
         if not _is_int(active_timer) or not 1 <= active_timer <= 86400:
@@ -95,6 +95,11 @@ class VppFlowprobeBackend:
             "udp_checksum": self._udp_checksum,
         }
 
+    def _disabled_exporter_kwargs(self, port):
+        # VPP disables exporter 0 when its collector address is zero.
+        zero = _address("0.0.0.0", allow_zero=True)
+        return dict(self._exporter_kwargs(zero, port), src_address=zero)
+
     def _call(self, name, **kwargs):
         reply = self._client.call(name, **kwargs)
         if not isinstance(reply, dict):
@@ -127,14 +132,14 @@ class VppFlowprobeBackend:
             "direction": FLOWPROBE_DIRECTION_BOTH,
             "sw_if_index": self._sw_if_index,
         }
-        exporter_created = False
+        exporter_configured = False
         interface_attempted = False
-        name = "ipfix_exporter_create_delete"
+        name = "set_ipfix_exporter"
         try:
-            ok, reason = self._call(name, is_create=True, **exporter_kwargs)
+            ok, reason = self._call(name, **exporter_kwargs)
             if not ok:
                 raise RuntimeError(f"{name}: {reason}")
-            exporter_created = True
+            exporter_configured = True
 
             name = "flowprobe_set_params"
             ok, reason = self._call(
@@ -158,11 +163,10 @@ class VppFlowprobeBackend:
                     is_add=False,
                     **interface_kwargs,
                 )
-            if exporter_created:
+            if exporter_configured:
                 self._rollback_call(
-                    "ipfix_exporter_create_delete",
-                    is_create=False,
-                    **exporter_kwargs,
+                    "set_ipfix_exporter",
+                    **self._disabled_exporter_kwargs(collector_port),
                 )
             self._configured = False
             self._collector = None
@@ -177,8 +181,7 @@ class VppFlowprobeBackend:
     def stop(self):
         if not self._configured:
             return
-        collector_ip, collector_port = self._collector
-        exporter_kwargs = self._exporter_kwargs(_address(collector_ip), collector_port)
+        _, collector_port = self._collector
         try:
             ok, reason = self._call(
                 "flowprobe_interface_add_del",
@@ -195,15 +198,14 @@ class VppFlowprobeBackend:
             )
         try:
             ok, reason = self._call(
-                "ipfix_exporter_create_delete",
-                is_create=False,
-                **exporter_kwargs,
+                "set_ipfix_exporter",
+                **self._disabled_exporter_kwargs(collector_port),
             )
             if not ok:
-                _LOGGER.warning("VPP ipfix_exporter_create_delete failed: %s", reason)
+                _LOGGER.warning("VPP set_ipfix_exporter failed: %s", reason)
         except Exception as exc:
             _LOGGER.warning(
-                "VPP ipfix_exporter_create_delete failed: %s", type(exc).__name__
+                "VPP set_ipfix_exporter failed: %s", type(exc).__name__
             )
         self._configured = False
         self._collector = None

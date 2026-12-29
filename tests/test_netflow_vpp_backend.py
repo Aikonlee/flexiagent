@@ -34,6 +34,17 @@ class VppFlowprobeBackendTests(unittest.TestCase):
         defaults.update(kwargs)
         return VppFlowprobeBackend(**defaults), client
 
+    def assert_exporter_disabled(self, calls, index=-1):
+        zero = {"af": 0, "un": {"ip4": bytes(4)}}
+        expected = dict(calls[0][1], collector_address=zero, src_address=zero)
+        self.assertEqual(calls[index], ("set_ipfix_exporter", expected))
+
+    def test_path_mtu_boundaries(self):
+        for mtu in (68, 1450):
+            backend, client = self.make_backend(path_mtu=mtu)
+            backend.start("198.51.100.20", 4739, 10)
+            self.assertEqual(client.calls[0][1]["path_mtu"], mtu)
+
     def test_constructor_validation_makes_no_calls(self):
         invalid_configs = [
             {"src_address": "192.000.2.1"},
@@ -45,7 +56,7 @@ class VppFlowprobeBackendTests(unittest.TestCase):
             {"template_interval": 601},
             {"template_interval": True},
             {"path_mtu": 67},
-            {"path_mtu": 65536},
+            {"path_mtu": 1451},
             {"active_timer": 0},
             {"active_timer": 86401},
             {"passive_timer": 0},
@@ -67,14 +78,13 @@ class VppFlowprobeBackendTests(unittest.TestCase):
             client.calls,
             [
                 (
-                    "ipfix_exporter_create_delete",
+                    "set_ipfix_exporter",
                     {
-                        "is_create": True,
                         "collector_address": addr,
                         "collector_port": 4739,
                         "src_address": src,
                         "vrf_id": 0,
-                        "path_mtu": 1500,
+                        "path_mtu": 1450,
                         "template_interval": 30,
                         "udp_checksum": True,
                     },
@@ -103,7 +113,7 @@ class VppFlowprobeBackendTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "version 10"):
                 backend.start("198.51.100.20", 4739, version)
             self.assertEqual(client.calls, [])
-        for ip, port in (("224.0.0.1", 4739), ("198.51.100.20", 0),
+        for ip, port in (("0.0.0.0", 4739), ("224.0.0.1", 4739), ("198.51.100.20", 0),
                          ("198.51.100.20", 65536), ("198.51.100.20", True)):
             backend, client = self.make_backend()
             with self.subTest(ip=ip, port=port):
@@ -114,19 +124,22 @@ class VppFlowprobeBackendTests(unittest.TestCase):
     def test_failures_roll_back_and_leave_unconfigured(self):
         for replies, expected_names in (
             ([{"retval": 0}, {"retval": -1}], [
-                "ipfix_exporter_create_delete", "flowprobe_set_params",
-                "ipfix_exporter_create_delete",
+                "set_ipfix_exporter", "flowprobe_set_params",
+                "set_ipfix_exporter",
             ]),
             ([{"retval": 0}, {"retval": 0}, {"retval": -1}], [
-                "ipfix_exporter_create_delete", "flowprobe_set_params",
+                "set_ipfix_exporter", "flowprobe_set_params",
                 "flowprobe_interface_add_del", "flowprobe_interface_add_del",
-                "ipfix_exporter_create_delete",
+                "set_ipfix_exporter",
             ]),
         ):
             backend, client = self.make_backend(FakeClient(replies))
             with self.assertRaisesRegex(RuntimeError, "VPP flowprobe start failed"):
                 backend.start("198.51.100.20", 4739, 10)
             self.assertEqual([name for name, _ in client.calls], expected_names)
+            self.assert_exporter_disabled(client.calls)
+            if "flowprobe_interface_add_del" in expected_names:
+                self.assertEqual(client.calls[-2][1], dict(client.calls[2][1], is_add=False))
             self.assertFalse(backend.configured())
             self.assertIsNone(backend.collector())
 
@@ -152,10 +165,10 @@ class VppFlowprobeBackendTests(unittest.TestCase):
         backend.stop()
         self.assertEqual(
             [name for name, _ in client.calls[-2:]],
-            ["flowprobe_interface_add_del", "ipfix_exporter_create_delete"],
+            ["flowprobe_interface_add_del", "set_ipfix_exporter"],
         )
         self.assertFalse(client.calls[-2][1]["is_add"])
-        self.assertFalse(client.calls[-1][1]["is_create"])
+        self.assert_exporter_disabled(client.calls)
         self.assertFalse(backend.configured())
         self.assertIsNone(backend.collector())
         count = len(client.calls)
@@ -170,18 +183,18 @@ class VppFlowprobeBackendTests(unittest.TestCase):
         self.assertEqual(
             names,
             [
-                "ipfix_exporter_create_delete",
+                "set_ipfix_exporter",
                 "flowprobe_set_params",
                 "flowprobe_interface_add_del",
                 "flowprobe_interface_add_del",
-                "ipfix_exporter_create_delete",
-                "ipfix_exporter_create_delete",
+                "set_ipfix_exporter",
+                "set_ipfix_exporter",
                 "flowprobe_set_params",
                 "flowprobe_interface_add_del",
             ],
         )
         self.assertFalse(client.calls[3][1]["is_add"])
-        self.assertFalse(client.calls[4][1]["is_create"])
+        self.assert_exporter_disabled(client.calls, 4)
         self.assertEqual(backend.collector(), ("203.0.113.8", 4740))
 
 

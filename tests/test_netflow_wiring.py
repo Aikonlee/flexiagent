@@ -159,7 +159,7 @@ class NetflowWiringTests(unittest.TestCase):
         self.assertEqual(
             [call[0] for call in client.calls],
             [
-                "ipfix_exporter_create_delete",
+                "set_ipfix_exporter",
                 "flowprobe_set_params",
                 "flowprobe_interface_add_del",
             ],
