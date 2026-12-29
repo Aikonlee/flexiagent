@@ -243,18 +243,18 @@ class FWAPPLICATIONS_API(FwCfgRequestHandler):
 
     def uninstall(self, params):
         '''
-        {
-            "params": {
-                "name": "Remote Worker VPN",
-                "identifier": "com.flexiwan.remotevpn",
-                "applicationParams": {}
-            }
-        }
+        Uninstall an application by identifier. Reverting an install reuses
+        its applicationParams, so ignore all install-only keys and forward
+        only files_only when enabled.
         '''
+        params = params if isinstance(params, dict) else {}
         identifier = params.get('identifier')
 
         application_params = params.get('applicationParams')
-        self._call_application_api(identifier, 'uninstall', application_params)
+        if not isinstance(application_params, dict):
+            application_params = {}
+        files_only = bool(application_params.get('files_only', False))
+        self._call_application_api(identifier, 'uninstall', {'files_only': True} if files_only else None)
 
         # remove application stats
         app_stats = self.stats.get(identifier)
