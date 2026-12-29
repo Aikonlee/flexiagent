@@ -102,10 +102,11 @@ class VppFlowprobeBackend:
 
     def _call(self, name, **kwargs):
         reply = self._client.call(name, **kwargs)
-        if not isinstance(reply, dict):
-            return False, "invalid reply"
-        retval = reply.get("retval", 1)
-        if retval != 0:
+        if isinstance(reply, dict):
+            retval = reply.get("retval")
+        else:
+            retval = getattr(reply, "retval", None)
+        if retval is None or retval != 0:
             return False, f"retval {retval}"
         return True, None
 

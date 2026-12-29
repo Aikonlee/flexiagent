@@ -144,7 +144,7 @@ class VppFlowprobeBackendTests(unittest.TestCase):
             self.assertIsNone(backend.collector())
 
     def test_none_and_nonzero_replies_fail_but_zero_succeeds(self):
-        for reply in (None, {"retval": 1}):
+        for reply in (None, {}, {"retval": 1}):
             backend, client = self.make_backend(FakeClient([reply]))
             with self.assertRaises(RuntimeError):
                 backend.start("198.51.100.20", 4739, 10)
@@ -154,6 +154,23 @@ class VppFlowprobeBackendTests(unittest.TestCase):
         backend.start("198.51.100.20", 4739, 10)
         self.assertTrue(backend.configured())
         self.assertEqual(len(client.calls), 3)
+
+    def test_object_replies_for_start_stop_and_failed_restart(self):
+        class Reply:
+            def __init__(self, retval):
+                self.retval = retval
+
+        backend, client = self.make_backend(FakeClient([Reply(0)] * 5 + [Reply(-7)]))
+        backend.start("198.51.100.20", 4739, 10)
+        self.assertTrue(backend.configured())
+        backend.stop()
+        self.assertFalse(backend.configured())
+        self.assert_exporter_disabled(client.calls)
+
+        with self.assertRaisesRegex(RuntimeError, "retval -7"):
+            backend.start("198.51.100.20", 4739, 10)
+        self.assertFalse(backend.configured())
+        self.assertIsNone(backend.collector())
 
     def test_stop_is_idempotent_and_clears_state(self):
         backend, client = self.make_backend()
