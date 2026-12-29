@@ -251,18 +251,34 @@ class Application(FwApplicationInterface):
             self.log.info("Uninstalling NTOP-NG packages")
             commands = []
             if not files_only:
-                # The license prerm disables a unit supplied by ntopng.
-                has_unit = (exists('/etc/systemd/system/ntop-service.service') or
-                            exists('/lib/systemd/system/ntop-service.service'))
-                fw_os_utils.run_linux_commands(['sudo apt-get -y purge ntop-license'],
-                                               exception_on_error=has_unit)
-                if not has_unit:
-                    # A previous uninstall may already have removed the unit.
+                unit = '/etc/systemd/system/ntop-service.service'
+                created_dummy = False
+                reload_command = ['sudo systemctl daemon-reload']
+                try:
+                    # ntop-license.prerm disables this unit even on ntopng 7.x.
+                    if not exists(unit) and not exists('/lib/systemd/system/ntop-service.service'):
+                        with open(unit, 'x') as service:
+                            created_dummy = True
+                            service.write('[Unit]\nDescription=Temporary ntop license cleanup\n'
+                                          '[Service]\nExecStart=/bin/true\n'
+                                          '[Install]\nWantedBy=multi-user.target\n')
+                        # Reload is best-effort. Purges must raise so we can retry and log failures.
+                        fw_os_utils.run_linux_commands(reload_command, exception_on_error=False)
+
                     listing = os.popen('dpkg -l ntop-license 2>/dev/null').read()
-                    if re.search(r'^[uirph][icHUFWt]R?\s+ntop-license(?:\s|$)', listing, re.MULTILINE):
-                        fw_os_utils.run_linux_commands(
-                            ['sudo dpkg --purge --force-remove-reinstreq ntop-license'],
-                            exception_on_error=False)
+                    if re.search(r'^[uirph][iHUFWt]R?\s+ntop-license(?:\s|$)', listing, re.MULTILINE):
+                        # Use dpkg to avoid apt removing reverse dependencies first.
+                        for purge in ('sudo dpkg --purge ntop-license',
+                                      'sudo dpkg --purge --force-remove-reinstreq ntop-license'):
+                            try:
+                                fw_os_utils.run_linux_commands([purge], exception_on_error=True)
+                                break
+                            except Exception as e:
+                                self.log.error(f"uninstall(): {purge} failed: {e}")
+                finally:
+                    if created_dummy:
+                        os.remove(unit)
+                        fw_os_utils.run_linux_commands(reload_command, exception_on_error=False)
 
                 commands.append('sudo apt remove -y pfring-dkms nprobe ntopng-data n2disk cento ntopng')
                 commands.append('sudo apt remove -y apt-ntop-stable')
