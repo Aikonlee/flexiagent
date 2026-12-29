@@ -1,4 +1,5 @@
 import io
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -21,7 +22,7 @@ class NtopngInstall(unittest.TestCase):
         self.run = Mock()
         self.app = Mock()
         self.ns = load_functions(APP, ['_read_os_release', '_ntop_repo_distro', '_is_ubuntu'],
-                                 dict(os=self.os, exists=Mock(return_value=False),
+                                 dict(os=self.os, re=re, exists=Mock(return_value=False),
                                       fw_os_utils=Mock(run_linux_commands=self.run)))
         self.install = load_method(APP, 'Application', 'install', self.ns)
 
@@ -83,3 +84,44 @@ class NtopngInstall(unittest.TestCase):
         uninstall = load_method(APP, 'Application', 'uninstall', self.ns)
         uninstall(self.app)
         self.assertIn('sudo rm -f /etc/apt/keyrings/ntop.asc', self.run.call_args[0][0])
+
+    def uninstall_commands(self, files_only=False):
+        uninstall = load_method(APP, 'Application', 'uninstall', self.ns)
+        uninstall(self.app, files_only=files_only)
+        self.app.stop.assert_called_once_with()
+        return [cmd for (batch,), _ in self.run.call_args_list for cmd in batch]
+
+    def test_uninstall_order_and_cleanup(self):
+        self.ns['exists'].side_effect = lambda path: path == '/lib/systemd/system/ntop-service.service'
+        commands = self.uninstall_commands()
+        license_index = commands.index('sudo apt-get -y purge ntop-license')
+        for package in ('ntopng', 'ntopng-data'):
+            first = next(i for i, cmd in enumerate(commands) if package in cmd.split())
+            self.assertLess(license_index, first)
+        self.assertIn('sudo rm -rf /etc/ntopng/', commands)
+        self.assertIn('sudo rm -f /etc/apt/sources.list.d/ntop.list', commands)
+        self.assertIn('sudo rm -f /etc/apt/keyrings/ntop.asc', commands)
+        self.os.popen.assert_not_called()
+        self.assertTrue(self.run.call_args_list[0].kwargs['exception_on_error'])
+
+    def test_uninstall_files_only(self):
+        self.assertEqual(self.uninstall_commands(files_only=True), ['sudo rm -rf /etc/ntopng/'])
+        self.os.popen.assert_not_called()
+
+    def test_missing_unit_license_remains(self):
+        self.os.popen.return_value.read.return_value = 'pi  ntop-license  1.0  all\n'
+        commands = self.uninstall_commands()
+        self.os.popen.assert_called_once_with('dpkg -l ntop-license 2>/dev/null')
+        self.assertEqual(commands[:2], [
+            'sudo apt-get -y purge ntop-license',
+            'sudo dpkg --purge --force-remove-reinstreq ntop-license',
+        ])
+        for call in self.run.call_args_list[:2]:
+            self.assertFalse(call.kwargs['exception_on_error'])
+
+    def test_missing_unit_license_absent(self):
+        self.os.popen.return_value.read.return_value = 'un  ntop-license  <none>  <none>\n'
+        commands = self.uninstall_commands()
+        self.os.popen.assert_called_once_with('dpkg -l ntop-license 2>/dev/null')
+        self.assertEqual([cmd for cmd in commands if 'ntop-license' in cmd],
+                         ['sudo apt-get -y purge ntop-license'])

@@ -251,12 +251,23 @@ class Application(FwApplicationInterface):
             self.log.info("Uninstalling NTOP-NG packages")
             commands = []
             if not files_only:
-                commands.append('sudo apt remove -y pfring-dkms nprobe ntopng n2disk cento')
-                commands.append('sudo apt remove -y ntopng-data')
+                # The license prerm disables a unit supplied by ntopng.
+                has_unit = (exists('/etc/systemd/system/ntop-service.service') or
+                            exists('/lib/systemd/system/ntop-service.service'))
+                fw_os_utils.run_linux_commands(['sudo apt-get -y purge ntop-license'],
+                                               exception_on_error=has_unit)
+                if not has_unit:
+                    # A previous uninstall may already have removed the unit.
+                    listing = os.popen('dpkg -l ntop-license 2>/dev/null').read()
+                    if re.search(r'^[uirph][icHUFWt]R?\s+ntop-license(?:\s|$)', listing, re.MULTILINE):
+                        fw_os_utils.run_linux_commands(
+                            ['sudo dpkg --purge --force-remove-reinstreq ntop-license'],
+                            exception_on_error=False)
+
+                commands.append('sudo apt remove -y pfring-dkms nprobe ntopng-data n2disk cento ntopng')
                 commands.append('sudo apt remove -y apt-ntop-stable')
                 commands.append('sudo rm -f /etc/apt/sources.list.d/ntop.list')
                 commands.append('sudo rm -f /etc/apt/keyrings/ntop.asc')
-                commands.append('sudo apt remove -y ntop-license')
                 commands.append('sudo dpkg -P ntopng')
 
             # Remove ntopng folder when removing only files, this is called when removing router package
