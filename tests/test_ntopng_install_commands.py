@@ -12,7 +12,7 @@ APP = 'applications/com_flexiwan_monitorntop/application.py'
 UNIT = '/etc/systemd/system/ntop-service.service'
 RELOAD = 'sudo systemctl daemon-reload'
 PURGE = 'sudo dpkg --purge ntop-license'
-RETRY = 'sudo dpkg --purge --force-remove-reinstreq ntop-license'
+PACKAGES = 'sudo apt-get -y purge pfring-dkms nprobe ntopng-data n2disk cento ntopng'
 
 
 class NtopngInstall(unittest.TestCase):
@@ -106,27 +106,24 @@ class NtopngInstall(unittest.TestCase):
         return [cmd for (batch,), _ in self.run.call_args_list for cmd in batch]
 
     def test_uninstall_order_and_cleanup(self):
-        self.os.popen.return_value.read.return_value = 'ii  ntop-license  1.0  all'
         states = []
 
         def record(batch, **kwargs):
-            states.append((batch[0], self.unit.read_text() if self.unit.exists() else None))
+            states.extend(self.unit.read_text() if self.unit.exists() else None for cmd in batch)
 
         self.run.side_effect = record
         self.assertEqual(self.uninstall_commands(), [
-            RELOAD, PURGE, RELOAD,
-            'sudo apt remove -y pfring-dkms nprobe ntopng-data n2disk cento ntopng',
+            RELOAD, PACKAGES,
             'sudo apt remove -y apt-ntop-stable',
             'sudo rm -f /etc/apt/sources.list.d/ntop.list',
             'sudo rm -f /etc/apt/keyrings/ntop.asc',
-            'sudo dpkg -P ntopng',
-            'sudo rm -rf /etc/ntopng/',
+            PURGE, 'sudo dpkg -P ntopng', 'sudo rm -rf /etc/ntopng/', RELOAD,
         ])
-        contents = states[0][1]
-        self.assertIn('ExecStart=/bin/true', contents)
-        self.assertEqual(states[1:3], [(PURGE, contents), (RELOAD, None)])
-        for index in (0, 2):
-            self.assertFalse(self.run.call_args_list[index].kwargs['exception_on_error'])
+        self.assertIn('ExecStart=/bin/true', states[0])
+        self.assertEqual(states, [states[0]] * 8 + [None])
+        for (batch,), kwargs in self.run.call_args_list:
+            if batch[0] in (RELOAD, 'sudo apt remove -y apt-ntop-stable'):
+                self.assertFalse(kwargs['exception_on_error'])
 
     def test_existing_unit(self):
         for existing in (UNIT, '/lib/systemd/system/ntop-service.service'):
@@ -134,9 +131,9 @@ class NtopngInstall(unittest.TestCase):
                 self.run.reset_mock()
                 self.app.stop.reset_mock()
                 self.ns['exists'].side_effect = lambda path: path == existing
-                self.os.popen.return_value.read.return_value = 'ii  ntop-license  1.0  all'
                 commands = self.uninstall_commands()
-                self.assertEqual(commands[0], PURGE)
+                self.assertEqual(commands[0], PACKAGES)
+                self.assertIn(PURGE, commands)
                 self.assertNotIn(RELOAD, commands)
                 self.ns['open'].assert_not_called()
                 self.os.remove.assert_not_called()
@@ -147,23 +144,30 @@ class NtopngInstall(unittest.TestCase):
         self.ns['open'].assert_not_called()
         self.os.remove.assert_not_called()
 
-    def test_missing_unit_license_remains(self):
-        self.os.popen.return_value.read.return_value = 'pi  ntop-license  1.0  all\n'
-
-        def fail_purges(batch, exception_on_error=True):
-            if batch[0] in (PURGE, RETRY) and exception_on_error:
+    def test_license_failure_continues_cleanup(self):
+        def fail_license(batch, exception_on_error=True):
+            if PURGE in batch and exception_on_error:
+                self.assertTrue(self.unit.exists())
                 raise RuntimeError('purge failed')
 
-        self.run.side_effect = fail_purges
+        self.run.side_effect = fail_license
         commands = self.uninstall_commands()
-        self.assertEqual(commands[:4], [RELOAD, PURGE, RETRY, RELOAD])
-        self.assertEqual(commands[-1], 'sudo rm -rf /etc/ntopng/')
+        self.assertEqual(commands[-4:], [PURGE, 'sudo dpkg -P ntopng', 'sudo rm -rf /etc/ntopng/', RELOAD])
         self.assertFalse(self.unit.exists())
         self.app.log.error.assert_called()
 
-    def test_missing_unit_license_absent(self):
-        self.os.popen.return_value.read.return_value = 'un  ntop-license  <none>  <none>\n'
-        commands = self.uninstall_commands()
-        self.os.popen.assert_called_once_with('dpkg -l ntop-license 2>/dev/null')
-        self.assertEqual([cmd for cmd in commands if 'ntop-license' in cmd], [])
-        self.assertFalse(self.unit.exists())
+    def test_dummy_removed_on_error(self):
+        for failed in (PACKAGES, 'sudo dpkg -P ntopng'):
+            with self.subTest(failed=failed):
+                events = []
+
+                def fail_command(batch, exception_on_error=True):
+                    events.append((batch[0], self.unit.exists()))
+                    if failed in batch and exception_on_error:
+                        raise RuntimeError('command failed')
+
+                self.run.side_effect = fail_command
+                with self.assertRaisesRegex(RuntimeError, 'command failed'):
+                    self.uninstall_commands()
+                self.assertEqual(events[-2:], [(failed, True), (RELOAD, False)])
+                self.assertEqual((PURGE, True) in events, failed != PACKAGES)

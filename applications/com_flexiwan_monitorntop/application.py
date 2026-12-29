@@ -249,47 +249,53 @@ class Application(FwApplicationInterface):
             self.stop()
 
             self.log.info("Uninstalling NTOP-NG packages")
-            commands = []
-            if not files_only:
-                unit = '/etc/systemd/system/ntop-service.service'
-                created_dummy = False
-                reload_command = ['sudo systemctl daemon-reload']
+            remove_files = 'sudo rm -rf /etc/ntopng/'
+            if files_only:
+                # File removal is the only requested operation, so propagate failures.
+                fw_os_utils.run_linux_commands([remove_files], exception_on_error=True)
+                return
+
+            unit = '/etc/systemd/system/ntop-service.service'
+            created_dummy = False
+            reload_command = ['sudo systemctl daemon-reload']
+            try:
+                # ntop-license.prerm disables this unit even on ntopng 7.x.
+                if not exists(unit) and not exists('/lib/systemd/system/ntop-service.service'):
+                    with open(unit, 'x') as service:
+                        created_dummy = True
+                        service.write('[Unit]\nDescription=Temporary ntop license cleanup\n'
+                                      '[Service]\nExecStart=/bin/true\n'
+                                      '[Install]\nWantedBy=multi-user.target\n')
+                    # Both daemon reloads are best-effort.
+                    fw_os_utils.run_linux_commands(reload_command, exception_on_error=False)
+
+                # Stop on failure because ntopng depends on ntop-license.
+                fw_os_utils.run_linux_commands([
+                    'sudo apt-get -y purge pfring-dkms nprobe ntopng-data n2disk cento ntopng'
+                ], exception_on_error=True)
+                # The repository package may already be absent.
+                fw_os_utils.run_linux_commands(['sudo apt remove -y apt-ntop-stable'], exception_on_error=False)
+                # rm -f tolerates missing files, so surface other errors.
+                fw_os_utils.run_linux_commands([
+                    'sudo rm -f /etc/apt/sources.list.d/ntop.list',
+                    'sudo rm -f /etc/apt/keyrings/ntop.asc',
+                ], exception_on_error=True)
+
+                # Raise locally to log license failures and continue cleanup.
                 try:
-                    # ntop-license.prerm disables this unit even on ntopng 7.x.
-                    if not exists(unit) and not exists('/lib/systemd/system/ntop-service.service'):
-                        with open(unit, 'x') as service:
-                            created_dummy = True
-                            service.write('[Unit]\nDescription=Temporary ntop license cleanup\n'
-                                          '[Service]\nExecStart=/bin/true\n'
-                                          '[Install]\nWantedBy=multi-user.target\n')
-                        # Reload is best-effort. Purges must raise so we can retry and log failures.
-                        fw_os_utils.run_linux_commands(reload_command, exception_on_error=False)
+                    fw_os_utils.run_linux_commands(['sudo dpkg --purge ntop-license'], exception_on_error=True)
+                except Exception as e:
+                    self.log.error(f"uninstall(): ntop-license purge failed: {e}")
 
-                    listing = os.popen('dpkg -l ntop-license 2>/dev/null').read()
-                    if re.search(r'^[uirph][iHUFWt]R?\s+ntop-license(?:\s|$)', listing, re.MULTILINE):
-                        # Use dpkg to avoid apt removing reverse dependencies first.
-                        for purge in ('sudo dpkg --purge ntop-license',
-                                      'sudo dpkg --purge --force-remove-reinstreq ntop-license'):
-                            try:
-                                fw_os_utils.run_linux_commands([purge], exception_on_error=True)
-                                break
-                            except Exception as e:
-                                self.log.error(f"uninstall(): {purge} failed: {e}")
-                finally:
-                    if created_dummy:
+                # Both operations are idempotent, so propagate unexpected failures.
+                fw_os_utils.run_linux_commands(['sudo dpkg -P ntopng', remove_files], exception_on_error=True)
+            finally:
+                if created_dummy:
+                    try:
                         os.remove(unit)
-                        fw_os_utils.run_linux_commands(reload_command, exception_on_error=False)
-
-                commands.append('sudo apt remove -y pfring-dkms nprobe ntopng-data n2disk cento ntopng')
-                commands.append('sudo apt remove -y apt-ntop-stable')
-                commands.append('sudo rm -f /etc/apt/sources.list.d/ntop.list')
-                commands.append('sudo rm -f /etc/apt/keyrings/ntop.asc')
-                commands.append('sudo dpkg -P ntopng')
-
-            # Remove ntopng folder when removing only files, this is called when removing router package
-            commands.append('sudo rm -rf /etc/ntopng/')
-
-            fw_os_utils.run_linux_commands(commands)
+                    except OSError as e:
+                        self.log.error(f"uninstall(): failed to remove {unit}: {e}")
+                    fw_os_utils.run_linux_commands(reload_command, exception_on_error=False)
 
         except Exception as e:
             self.log.error(f"uninstall(): {str(e)}")
