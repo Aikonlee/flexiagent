@@ -46,8 +46,8 @@ class VppFlowprobeBackend:
         path_mtu=1450,
         vrf_id=0,
         udp_checksum=True,
-        active_timer=30,
-        passive_timer=15,
+        active_timer=15,
+        passive_timer=60,
         record_flags=FLOWPROBE_RECORD_L3_L4,
     ):
         if client is None or not callable(getattr(client, "call", None)):
@@ -65,6 +65,8 @@ class VppFlowprobeBackend:
             raise ValueError("active_timer must be an integer from 1 to 86400")
         if not _is_int(passive_timer) or not 1 <= passive_timer <= 86400:
             raise ValueError("passive_timer must be an integer from 1 to 86400")
+        if passive_timer > 0 and active_timer > passive_timer:
+            raise ValueError("active_timer must not exceed passive_timer")
         if not _is_int(record_flags) or not 1 <= record_flags <= 7:
             raise ValueError("record_flags must be an integer from 1 to 7")
         if not isinstance(udp_checksum, bool):

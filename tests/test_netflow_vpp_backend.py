@@ -61,6 +61,7 @@ class VppFlowprobeBackendTests(unittest.TestCase):
             {"active_timer": 86401},
             {"passive_timer": 0},
             {"passive_timer": 86401},
+            {"active_timer": 61, "passive_timer": 60},
         ]
         for config in invalid_configs:
             with self.subTest(config=config):
@@ -91,7 +92,7 @@ class VppFlowprobeBackendTests(unittest.TestCase):
                 ),
                 (
                     "flowprobe_set_params",
-                    {"record_flags": 6, "active_timer": 30, "passive_timer": 15},
+                    {"record_flags": 6, "active_timer": 15, "passive_timer": 60},
                 ),
                 (
                     "flowprobe_interface_add_del",
