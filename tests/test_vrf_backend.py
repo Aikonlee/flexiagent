@@ -197,13 +197,25 @@ class BackendTests(unittest.TestCase):
             ("ip_route_add_del", dict(is_add=True, route={
                 "table_id": 1001, "n_paths": 1,
                 "prefix": {"address": {"af": 0, "un": {"ip4": bytes([192, 0, 2, 0])}}, "len": 24},
-                "paths": [{"type": 0, "proto": 0, "label_stack": [0] * 16, "sw_if_index": 7,
-                           "nh": {"address": {"af": 0, "un": {"ip4": bytes([192, 0, 2, 1])}}}}],
+                "paths": [{"type": 0, "proto": 0, "sw_if_index": 7,
+                           "n_labels": 0, "label_stack": [0] * 16,
+                           "nh": {"address": {"ip4": bytes([192, 0, 2, 1])}}}],
             })),
         ])
         self.assertEqual(self.path.stat().st_mode & 0o777, 0o600)
         self.assertEqual(json.loads(self.path.read_text()), {"vrfs": [domain()]})
         self.assertEqual(self.fresh().read_back(), [self.effective])
+
+    def test_route_path_uses_bare_address_union_and_fixed_label_stack(self):
+        self.backend.apply([domain()])
+        route, = (kw["route"] for api, kw in self.vpp.calls if api == "ip_route_add_del")
+        path, = route["paths"]
+        address = path["nh"]["address"]
+        self.assertNotIn("af", address)
+        self.assertNotIn("un", address)
+        self.assertEqual(address["ip4"], bytes([192, 0, 2, 1]))
+        self.assertEqual(path["n_labels"], 0)
+        self.assertEqual(len(path["label_stack"]), 16)
 
     def test_read_back_without_interface_dump_table_fields(self):
         self.backend.apply([domain()])

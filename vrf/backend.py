@@ -197,9 +197,9 @@ class LinuxVppVrfBackend(Backend):
             "table_id": table,
             "prefix": {"address": {"af": 0, "un": {"ip4": network}}, "len": length},
             "n_paths": 1,
-            "paths": [{"type": 0, "proto": 0, "label_stack": [0] * 16,
-                       "sw_if_index": index,
-                       "nh": {"address": {"af": 0, "un": {"ip4": gateway}}}}],
+            "paths": [{"type": 0, "proto": 0, "sw_if_index": index,
+                       "n_labels": 0, "label_stack": [0] * 16,
+                       "nh": {"address": {"ip4": gateway}}}],
         })
 
     def _tables(self):
