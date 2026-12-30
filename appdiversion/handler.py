@@ -64,9 +64,14 @@ def apply_replace(params, store, backend: Backend):
         if generation < previous_generation:
             return _failure(generation, "INVALID_CONFIG")
         if generation == previous_generation:
-            if policies == previous_policies:
+            if policies != previous_policies:
+                return _failure(generation, "INVALID_CONFIG")
+            try:
+                actual = backend.read_back()
+            except Exception:
+                return _failure(generation, "MISMATCH")
+            if actual == policies:
                 return _success(generation)
-            return _failure(generation, "INVALID_CONFIG")
 
     try:
         backend.apply(policies)

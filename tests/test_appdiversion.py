@@ -4,6 +4,7 @@ import copy
 import os
 import sys
 import unittest
+from unittest.mock import patch
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 if ROOT not in sys.path:
@@ -119,6 +120,52 @@ class ReplaceTests(unittest.TestCase):
         self.assertEqual(self.call(replace(generation=0))["errorCode"], "INVALID_CONFIG")
         self.assertEqual(self.backend.applies, 1)
         self.assertEqual(self.store.load()["generation"], 1)
+
+    def test_replay_restores_lost_state(self):
+        self.assertTrue(self.call(replace())["ok"])
+        self.backend.policies = []
+        self.assertTrue(self.call(replace())["ok"])
+        self.assertEqual(self.backend.applies, 2)
+        self.assertEqual(self.backend.read_back(), [policy()])
+        self.assertEqual(self.store.load(), {"generation": 1, "policies": [policy()]})
+
+    def test_replay_corrects_drift(self):
+        self.assertTrue(self.call(replace())["ok"])
+        self.backend.policies = [policy("other")]
+        self.assertTrue(self.call(replace())["ok"])
+        self.assertEqual(self.backend.applies, 2)
+        self.assertEqual(self.backend.read_back(), [policy()])
+
+    def assert_replay_failure(self, code):
+        previous = self.store.load()
+        with patch.object(self.store, "save") as save:
+            result = self.call(replace())
+            self.assertFalse(result["ok"])
+            self.assertEqual(result["errorCode"], code)
+            save.assert_not_called()
+        self.assertEqual(self.store.load(), previous)
+
+    def test_replay_apply_failure_preserves_drift(self):
+        self.assertTrue(self.call(replace())["ok"])
+        self.backend.policies = [policy("other")]
+        self.backend.apply_error = True
+        self.assert_replay_failure("APPLY_FAILED")
+        self.assertEqual(self.backend.applies, 2)
+        self.assertEqual(self.backend.read_back(), [policy("other")])
+
+    def test_replay_read_error_skips_apply(self):
+        self.assertTrue(self.call(replace())["ok"])
+        self.backend.read_error = True
+        self.assert_replay_failure("MISMATCH")
+        self.assertEqual(self.backend.applies, 1)
+
+    def test_replay_mismatch_after_reapply(self):
+        self.assertTrue(self.call(replace())["ok"])
+        self.backend.policies = []
+        self.backend.mismatch = True
+        self.assert_replay_failure("MISMATCH")
+        self.assertEqual(self.backend.applies, 2)
+        self.assertEqual(self.backend.policies, [policy()])
 
     def test_validation_contract(self):
         invalid_inputs = []
