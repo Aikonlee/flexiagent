@@ -76,6 +76,17 @@ def _is_ubuntu(os_release_path='/etc/os-release'):
     return _read_os_release(os_release_path).get('ID') == 'ubuntu'
 
 
+def _ntopng_workload_pid():
+    for name in ('ntopng', 'ntopng-main'):
+        try:
+            pid = int(fw_os_utils.pid_of(name) or 0)
+        except (TypeError, ValueError, OverflowError):
+            continue
+        if pid > 0:
+            return pid
+    return None
+
+
 class Application(FwApplicationInterface):
 
     def __init__(self):
@@ -437,7 +448,7 @@ class Application(FwApplicationInterface):
             affinity = 0
         SET_AFFINITY_TRIALS = 30
         for t in range(SET_AFFINITY_TRIALS):
-            ntop_pid = fw_os_utils.pid_of('ntopng-main')
+            ntop_pid = _ntopng_workload_pid()
             if ntop_pid: break
             time.sleep(1)
         if ntop_pid:
@@ -457,8 +468,8 @@ class Application(FwApplicationInterface):
             self.start()
 
     def get_workload_pids(self) -> list:
-        pid = int(fw_os_utils.pid_of('ntopng-main') or 0)
-        return [pid] if pid > 0 else []
+        pid = _ntopng_workload_pid()
+        return [pid] if pid is not None else []
 
     def is_app_running(self):
         try:

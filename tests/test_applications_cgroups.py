@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import Mock
+from unittest.mock import Mock, call
 
 from tests.fw_ast_loader import load_functions, load_method
 
@@ -104,13 +104,27 @@ class WorkloadPids(unittest.TestCase):
         default = load_method('applications/fwapplication_interface.py',
                               'FwApplicationInterface', 'get_workload_pids', {})
         self.assertEqual(default(object()), [])
-        utils = Mock()
-        ntop = load_method('applications/com_flexiwan_monitorntop/application.py',
-                           'Application', 'get_workload_pids', dict(fw_os_utils=utils))
         vpn = load_method('applications/com_flexiwan_remotevpn/application.py',
                           'Application', 'get_workload_pids', {})
         for pid, expected in ((42, [42]), (0, []), (None, []), (-1, [])):
-            utils.pid_of.return_value = pid
-            self.assertEqual(ntop(object()), expected)
-            utils.pid_of.assert_called_with('ntopng-main')
             self.assertEqual(vpn(SimpleNamespace(_openvpn_pid=lambda: pid)), expected)
+
+    def test_ntopng_workload_pids(self):
+        app = 'applications/com_flexiwan_monitorntop/application.py'
+        utils = Mock()
+        ns = load_functions(app, ['_ntopng_workload_pid'], dict(fw_os_utils=utils))
+        ntop = load_method(app, 'Application', 'get_workload_pids', ns)
+        for results, expected in (
+            (['468813'], [468813]),
+            ([None, '42'], [42]),
+            ([None, None], []),
+            (['bad', '42'], [42]),
+            (['0', '-1'], []),
+            (['', '12\n34'], []),
+        ):
+            with self.subTest(results=results):
+                utils.pid_of.reset_mock()
+                utils.pid_of.side_effect = results
+                self.assertEqual(ntop(object()), expected)
+                calls = [call('ntopng'), call('ntopng-main')]
+                self.assertEqual(utils.pid_of.call_args_list, calls[:len(results)])
