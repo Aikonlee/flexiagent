@@ -152,11 +152,18 @@ class SteeringTests(unittest.TestCase):
         self.fresh().apply([])
         self.assertEqual((k.rules, k.routes, k.nft), before)
 
-    def test_empty_vrf_reserves_table(self):
+    def test_only_empty_vrf_rows(self):
+        self.kernel.vrfs = [{}, {}, {}]
+        self.backend.apply([policy()])
+        route, = self.kernel.routes
+        self.assertIn(int(route["table"]), range(7000, 8000))
+
+    def test_empty_vrf_reserves_table_among_empty_rows(self):
         self.backend.apply([policy()])
         table = int(self.kernel.routes[0]["table"])
+        self.assertIn(table, range(7000, 8000))
         self.backend.apply([])
-        self.kernel.vrfs.append(dict(linkinfo=dict(info_data=dict(table=table))))
+        self.kernel.vrfs = [{}, dict(linkinfo=dict(info_data=dict(table=table))), {}]
         self.backend.apply([policy()])
         self.assertNotEqual(int(self.kernel.routes[0]["table"]), table)
 

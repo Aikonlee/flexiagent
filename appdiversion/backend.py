@@ -269,8 +269,22 @@ class LinuxSteeringBackend(Backend):
     def _vrf_tables(self):
         # The diversion range is a subset of the VRF range. Even an empty
         # VRF without a route or explicit lookup rule reserves its table.
-        return {int(r["linkinfo"]["info_data"]["table"])
-                for r in self._rows("-d", "link", "show", "type", "vrf")}
+        tables = set()
+        # iproute2 6.15 can emit {} for each non-VRF link.
+        for row in self._rows("-d", "link", "show", "type", "vrf"):
+            if not isinstance(row, dict):
+                continue
+            linkinfo = row.get("linkinfo")
+            if not isinstance(linkinfo, dict):
+                continue
+            data = linkinfo.get("info_data")
+            if not isinstance(data, dict) or "table" not in data:
+                continue
+            try:
+                tables.add(int(data["table"]))
+            except (TypeError, ValueError):
+                continue
+        return tables
 
     def _rule(self, action, a):
         self._command("ip", "rule", action, "priority", a["priority"], "fwmark",
