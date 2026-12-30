@@ -25,14 +25,17 @@ def policy(key="a", revision=1, kind="interface"):
                            destination="192.0.2.0/24"), egress=egress)
 
 
-def expressions(argv):
+def expressions(argv, json_socket_level=True):
     result = []
 
     def match(left, right):
         result.append({"match": {"left": left, "op": "==", "right": right}})
 
     pos = argv.index("socket")
-    match({"socket": {"key": "cgroupv2", "level": int(argv[pos+3])}}, json.loads(argv[pos+4]))
+    socket = {"key": "cgroupv2"}
+    if json_socket_level:
+        socket["level"] = int(argv[pos+3])
+    match({"socket": socket}, json.loads(argv[pos+4]))
     pos += 5
     while argv[pos] == "ip":
         addr, length = argv[pos+2].split("/")
@@ -57,6 +60,7 @@ class Kernel:
         self.rules = []
         self.routes = []
         self.nft = []
+        self.json_socket_level = True
         self.fail = None
         self.vrfs = []
 
@@ -87,7 +91,8 @@ class Kernel:
                                  dict(chain=dict(family="ip", table=name, name="output",
                                                  type="route", hook="output", prio=-150, policy="accept"))])
             self.nft.append(dict(rule=dict(family="ip", table=name, chain="output",
-                                           expr=expressions(argv), handle=len(self.nft)+1, comment=json.loads(argv[-1]))))
+                                           expr=expressions(argv, self.json_socket_level),
+                                           handle=len(self.nft)+1, comment=json.loads(argv[-1]))))
         elif argv[:2] == ["nft", "delete"]:
             kind, name = argv[2], argv[4]
             self.nft.remove(next(item for item in self.nft if kind in item
@@ -127,6 +132,11 @@ class SteeringTests(unittest.TestCase):
         self.fresh().apply([policy()])
         self.assertTrue(all(c[1] == "-j" for c in self.kernel.calls))
         self.assertEqual(self.fresh().read_back(), [policy()])
+
+    def test_read_back_without_socket_level(self):
+        self.kernel.json_socket_level = False
+        self.backend.apply([policy()])
+        self.assertEqual(self.backend.read_back(), [policy()])
 
     def test_shrink_and_revision(self):
         self.backend.apply([policy(), policy("b")])

@@ -97,14 +97,15 @@ def _selector_matches(row, policy, a):
     """Compare nft JSON expressions in execution order, including the mark write."""
     expr = iter(row.get("expr", []))
 
-    def matches(left, right):
+    def matches(left, right, *alternatives):
         term = next(expr)["match"]
-        return (term["left"] == left and term["op"] == "=="
+        return (term["left"] in (left, *alternatives) and term["op"] == "=="
                 and term["right"] in right)
 
     path = a["cgroup"]
     socket = {"socket": {"key": "cgroupv2", "level": path.count("/") + 1}}
-    if not matches(socket, [path, "/" + path]):
+    # nftables 1.1.3 omits the cgroupv2 level in JSON output.
+    if not matches(socket, [path, "/" + path], {"socket": {"key": "cgroupv2"}}):
         return False
     match = policy["match"]
     for axis, field in (("source", "saddr"), ("destination", "daddr")):
