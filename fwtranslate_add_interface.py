@@ -787,6 +787,7 @@ modify_interface_ignored_params = {
 # In the modify-interface request, If the change is in one of the below params, then it is
 # considered as supported and the message shall be processed
 modify_interface_supported_params = {
+    'multilink': {'labels': None},
     'bandwidthMbps': {
         'tx' : None,
         'rx' : None
@@ -807,6 +808,25 @@ def modify_interface(new_params, old_params):
     cmd_list = []
     # Get Interface QoS update commands
     fwglobals.g.qos.get_add_interface_qos_commands(new_params, cmd_list)
+
+    old_labels = (old_params.get('multilink') or {}).get('labels') or []
+    new_labels = (new_params.get('multilink') or {}).get('labels') or []
+    if set(old_labels) != set(new_labels):
+        dev_id = new_params.get('dev_id') or old_params.get('dev_id')
+        gw = new_params.get('gateway') or old_params.get('gateway')
+
+        def label_command(labels):
+            params = {'dev_id': dev_id, 'remove': not labels}
+            if labels:
+                params.update(labels=labels, next_hop=gw)
+            return {
+                'func': 'vpp_update_labels',
+                'object': 'fwglobals.g.router_api.multilink',
+                'descr': 'set multilink labels on interface %s to %s' % (dev_id, labels),
+                'params': params,
+            }
+
+        cmd_list.append({'cmd': label_command(new_labels), 'revert': label_command(old_labels)})
     return cmd_list
 
 
