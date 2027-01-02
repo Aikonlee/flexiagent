@@ -361,10 +361,140 @@ class BackendTests(unittest.TestCase):
             self.path.write_text(data)
             self.assertEqual(self.backend.read_back(), [])
 
+    def exported(self):
+        return [domain(exports=[{"prefix": "192.0.2.0/24", "to": 2000}]),
+                domain("red", 2000, members=[], routes=[])]
+
+    def test_export_install_and_drift(self):
+        vrfs = self.exported()
+        self.backend.apply(vrfs)
+        self.assertEqual(json.loads(self.path.read_text())["vrfs"], vrfs)
+        expected = [dict(v, linuxTableId=None, vppTableId=v["vrfId"]) for v in vrfs]
+        self.assertEqual(self.fresh().read_back(), expected)
+        source, imported = self.vpp.routes.values()
+        self.assertEqual(imported, dict(source, table_id=2000))
+        path = imported["paths"][0]
+        self.assertEqual(path["preference"], 10)
+        for field, value in (("sw_if_index", 8), ("nh", {"address": {"ip4": bytes(4)}})):
+            old = path[field]
+            path[field] = value
+            self.assertEqual(self.fresh().read_back(), expected[1:])
+            path[field] = old
+
+    def test_export_withdrawal(self):
+        blue, red = self.exported()
+        self.backend.apply([blue, red])
+        self.fresh().apply([domain(), red])
+        self.assertEqual([t for t, _ in self.vpp.routes], [1001])
+
+    def test_export_source_removal(self):
+        blue, red = self.exported()
+        self.backend.apply([blue, red])
+        self.vpp.calls.clear()
+        with self.assertRaisesRegex(RuntimeError, "source route"):
+            self.backend.apply([dict(blue, routes=[]), red])
+        self.assertFalse(self.vpp.calls)
+        self.assertEqual(len(self.fresh().read_back()), 2)
+        self.fresh().apply([domain(routes=[]), red])
+        self.assertFalse(self.vpp.routes)
+
+    def test_export_route_change(self):
+        vrfs = self.exported()
+        self.backend.apply(vrfs)
+        vrfs[0]["routes"][0].update(gateway="192.0.2.2", metric=42)
+        self.fresh().apply(vrfs)
+        self.assertEqual(len(self.vpp.routes), 2)
+        for route in self.vpp.routes.values():
+            path = route["paths"][0]
+            self.assertEqual(path["nh"]["address"]["ip4"], bytes([192, 0, 2, 2]))
+            self.assertEqual(path["preference"], 42)
+
+    def test_export_missing_target(self):
+        with self.assertRaisesRegex(RuntimeError, "target"):
+            self.backend.apply(self.exported()[:1])
+        self.assertFalse(self.vpp.calls)
+
+    def test_export_target_owns_prefix(self):
+        blue, red = self.exported()
+        red.update(members=[{"devId": "wan-red"}],
+                   routes=[dict(blue["routes"][0], devId="wan-red")])
+        with self.assertRaisesRegex(RuntimeError, "ownership"):
+            self.backend.apply([blue, red])
+        self.assertFalse(self.vpp.calls)
+
+    def test_export_ambiguous_ownership(self):
+        blue, red = self.exported()
+        other = domain("green", 3000, members=[{"devId": "wan-red"}],
+                       routes=[dict(blue["routes"][0], devId="wan-red")], exports=blue["exports"])
+        for vrfs in ([blue, red, other], [dict(blue, exports=blue["exports"] * 2), red],
+                     [dict(blue, routes=blue["routes"] * 2), red]):
+            with self.assertRaisesRegex(RuntimeError, "duplicate|ownership"):
+                self.backend.apply(vrfs)
+        self.assertFalse(self.vpp.calls)
+
+    def test_export_self(self):
+        vrfs = self.exported()
+        vrfs[0]["exports"][0]["to"] = 1001
+        with self.assertRaisesRegex(RuntimeError, "target"):
+            self.backend.apply(vrfs)
+        self.assertFalse(self.vpp.calls)
+
+    def test_export_same_generation(self):
+        payload = replace(3, self.exported())
+        for attempt in range(3):
+            if attempt == 2:
+                self.vpp.routes.popitem()
+            self.assertTrue(handler.apply_replace(payload, self.store, self.fresh())["ok"])
+            self.assertEqual(len(self.vpp.routes), 2)
+
+    def test_export_metric_overflow(self):
+        vrfs = self.exported()
+        vrfs[0]["routes"][0]["metric"] = 256
+        with self.assertRaisesRegex(RuntimeError, "metric"):
+            self.backend.apply(vrfs)
+        self.assertFalse(self.vpp.calls)
+
+    def test_export_pending_verification_retry(self):
+        self.pending.write_text(json.dumps({"vrfs": self.exported()}))
+        self.vpp.fail = "ip_route_dump"
+        self.assertEqual(self.fresh().read_back(), [])
+        self.assertTrue(self.pending.exists())
+        self.assertFalse(self.path.exists())
+        self.assertFalse(self.vpp.routes)
+        self.vpp.fail = None
+        self.assertEqual(len(self.fresh().read_back()), 2)
+        self.assertFalse(self.pending.exists())
+
+    def test_export_pending_restart(self):
+        vrfs = self.exported()
+        self.pending.write_text(json.dumps({"vrfs": vrfs}))
+        self.assertEqual(len(self.fresh().read_back()), 2)
+        self.assertEqual(len(self.vpp.routes), 2)
+        self.assertEqual(json.loads(self.path.read_text())["vrfs"], vrfs)
+        self.assertFalse(self.pending.exists())
+
+    def test_export_rollback_after_install(self):
+        blue, red = self.exported()
+        self.backend.apply([domain(), red])
+        call = self.vpp.call
+
+        def fail_after_import(api, **kw):
+            result = call(api, **kw)
+            if api == "ip_route_add_del" and kw["is_add"] and kw["route"]["table_id"] == 2000:
+                raise RuntimeError("lost import reply")
+            return result
+
+        with patch.object(self.vpp, "call", fail_after_import), self.assertRaisesRegex(
+                RuntimeError, "lost import reply"):
+            self.backend.apply([blue, red])
+        self.assertEqual([t for t, _ in self.vpp.routes], [1001])
+        self.assertEqual(self.fresh().read_back()[0], self.effective)
+        self.assertFalse(self.pending.exists())
+
     def test_exports_fail_before_mutation(self):
         red = domain("red", 2000, members=[], routes=[])
-        blue = domain(exports=[{"prefix": "192.0.2.0/24", "to": 2000}])
-        with self.assertRaisesRegex(RuntimeError, "exports"):
+        blue = domain(routes=[], exports=[{"prefix": "192.0.2.0/24", "to": 2000}])
+        with self.assertRaisesRegex(RuntimeError, "source route"):
             self.backend.apply([red, blue])
         self.assertEqual(self.vpp.calls, [])
         self.assertFalse(self.pending.exists())

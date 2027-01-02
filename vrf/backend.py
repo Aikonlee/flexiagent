@@ -65,8 +65,38 @@ def _matches_route(detail, table, route, index):
         return False
     path = paths[0]
     return (_field(path, "sw_if_index") == index
+            and ("preference" not in route or _field(path, "preference") == route["preference"])
             and _field(path, "type", 0) == 0 and _field(path, "proto", 0) == 0
             and str(_ipv4(_field(_field(path, "nh"), "address"))) == route["gateway"])
+
+
+def _route_plan(vrfs):
+    """Derive imports from the persisted snapshot, never from other imports."""
+    if not any(v["exports"] for v in vrfs):
+        return {v["vrfId"]: {r["destination"]: r for r in v["routes"]} for v in vrfs}
+    from .handler import _validate_vrfs
+
+    try:
+        _validate_vrfs(vrfs)
+    except (ValueError, TypeError, KeyError) as exc:
+        raise RuntimeError(f"Invalid VRF exports: {exc}") from exc
+
+    owned = {v["vrfId"]: {r["destination"]: r for r in v["routes"]} for v in vrfs}
+    plan = {table: routes.copy() for table, routes in owned.items()}
+    for vrf in vrfs:
+        source = vrf["vrfId"]
+        for export in vrf["exports"]:
+            target, prefix = export["to"], export["prefix"]
+            route = owned[source].get(prefix)
+            if route is None:
+                raise RuntimeError(f"Missing source route {prefix} in VRF {source}")
+            if prefix in plan[target]:
+                raise RuntimeError(f"Route ownership conflict for {prefix} in VRF {target}")
+            # VPP fib_path.preference is an unsigned byte.
+            if route["metric"] > 255:
+                raise RuntimeError(f"Export metric exceeds VPP preference range for {prefix}")
+            plan[source][prefix] = plan[target][prefix] = dict(route, preference=route["metric"])
+    return plan
 
 
 class LinuxVppVrfBackend(Backend):
@@ -198,6 +228,7 @@ class LinuxVppVrfBackend(Backend):
             "prefix": {"address": {"af": 0, "un": {"ip4": network}}, "len": length},
             "n_paths": 1,
             "paths": [{"type": 0, "proto": 0, "sw_if_index": index,
+                       **({"preference": route["preference"]} if "preference" in route else {}),
                        "n_labels": 0, "label_stack": [0] * 16,
                        "nh": {"address": {"ip4": gateway}}}],
         })
@@ -214,7 +245,7 @@ class LinuxVppVrfBackend(Backend):
         if _field(current, "vrf_id") == table:
             self._bind(index, 0)
 
-    def _reconcile(self, previous, vrfs, resolved, live, rollback=False):
+    def _reconcile(self, previous, vrfs, resolved, live, old_routes, routes, rollback=False):
         def run(operation, *args):
             try:
                 operation(*args)
@@ -238,7 +269,8 @@ class LinuxVppVrfBackend(Backend):
             for member in old["members"]:
                 if member not in new.get("members", []):
                     run(self._unbind, resolved[member["devId"]], table)
-            stale = [r for r in old["routes"] if r not in new.get("routes", [])]
+            stale = [r for prefix, r in old_routes[table].items()
+                     if routes.get(table, {}).get(prefix) != r]
             # A crash can leave only some routes installed. During rollback
             # the dump itself may have failed, so try each delete directly.
             dump = self._routes(table) if stale and not rollback else []
@@ -249,45 +281,59 @@ class LinuxVppVrfBackend(Backend):
             if table not in desired:
                 run(self._table, table, False)
 
-        for table, vrf in desired.items():
-            for route in vrf["routes"]:
+        for table, planned in routes.items():
+            for route in planned.values():
                 run(self._route, table, route, resolved[route["devId"]], True)
 
     def _recover_pending(self):
         if self._pending is None or not os.path.exists(self._pending):
             return
-        owned = {v["vrfId"] for v in self._load()}
-        orphans = [v for v in self._read_file(self._pending) if v["vrfId"] not in owned]
+        previous = self._load()
+        pending = self._read_file(self._pending)
+        if any(v["exports"] for v in pending + previous):
+            self._apply(pending, previous, _route_plan(pending), recovering=True)
+            return
+        owned = {v["vrfId"] for v in previous}
+        orphans = [v for v in pending if v["vrfId"] not in owned]
         if orphans:
             live = self._tables()
             orphans = [v for v in orphans if v["vrfId"] in live]
-            self._reconcile(orphans, [], self._resolve(orphans), live)
+            self._reconcile(orphans, [], self._resolve(orphans), live, _route_plan(orphans), {})
         os.unlink(self._pending)
 
     def apply(self, vrfs):
-        if any(v["exports"] for v in vrfs):
-            raise RuntimeError("VRF exports are unsupported by the VPP-only backend")
+        plan = _route_plan(vrfs)  # Validate before even recovering an interrupted transaction.
         self._recover_pending()
-        previous = self._load()
+        self._apply(vrfs, self._load(), plan)
+
+    def _apply(self, vrfs, previous, plan, recovering=False):
+        old_plan = _route_plan(previous)
         resolved = self._resolve(vrfs + previous)
         live = self._tables()
-        if self._pending is not None:
+        if self._pending is not None and not recovering:
             self._write_file(self._pending, vrfs)
         try:
-            self._reconcile(previous, vrfs, resolved, live)
+            self._reconcile(previous, vrfs, resolved, live, old_plan, plan)
             if len(self._read_back(vrfs)) != len(vrfs):
                 raise RuntimeError("VPP VRF verification failed")
+            self._check_withdrawals(previous, plan, resolved)
             self._save(vrfs)
         except Exception:
             try:
                 live = self._tables()
             except Exception:
                 live = None
+            restored = False
             try:
-                self._reconcile(vrfs, previous, resolved, live, rollback=True)
+                self._reconcile(vrfs, previous, resolved, live, plan, old_plan, rollback=True)
+                if any(v["exports"] for v in previous + vrfs):
+                    self._check_withdrawals(vrfs, old_plan, resolved)
+                    restored = len(self._read_back(previous)) == len(previous)
+                else:
+                    restored = True
             except Exception:
                 pass
-            if self._pending is not None:
+            if self._pending is not None and restored and not recovering:
                 try:
                     os.unlink(self._pending)
                 except OSError:
@@ -296,9 +342,24 @@ class LinuxVppVrfBackend(Backend):
         if self._pending is not None:
             os.unlink(self._pending)
 
-    def _verified(self, vrf, tables):
+    def _check_withdrawals(self, previous, desired, resolved):
+        if not any(v["exports"] for v in previous):
+            return
+        live = self._tables()
+        for vrf in previous:
+            owned = {r["destination"]: r for r in vrf["routes"]}
+            for export in vrf["exports"]:
+                table, prefix = export["to"], export["prefix"]
+                if table not in live or prefix in desired.get(table, {}):
+                    continue
+                route = owned[prefix]
+                index = resolved[route["devId"]]
+                if any(_matches_route(row, table, route, index) for row in self._routes(table)):
+                    raise RuntimeError(f"Export withdrawal failed for {prefix} in VRF {table}")
+
+    def _verified(self, vrf, tables, plan):
         table = vrf["vrfId"]
-        if table not in tables or vrf["exports"]:
+        if table not in tables:
             return False
         resolved = self._resolve([vrf])
         for index in resolved.values():
@@ -306,22 +367,30 @@ class LinuxVppVrfBackend(Backend):
             binding = _field(reply, "vrf_id")
             if type(binding) is not int or binding != table:
                 return False
-        if vrf["routes"]:
-            dump = self._routes(table)
-            for route in vrf["routes"]:
-                index = resolved[route["devId"]]
-                if not any(_matches_route(item, table, route, index) for item in dump):
-                    return False
+        checks = [(table, plan[table][r["destination"]]) for r in vrf["routes"]]
+        for export in vrf["exports"]:
+            target = export["to"]
+            if target not in tables:
+                return False
+            checks.append((target, plan[target][export["prefix"]]))
+        dumps = {}
+        for target, route in checks:
+            if target not in dumps:
+                dumps[target] = self._routes(target)
+            index = resolved[route["devId"]]
+            if not any(_matches_route(item, target, route, index) for item in dumps[target]):
+                return False
         return True
 
     def _read_back(self, vrfs):
         if not vrfs:
             return []
         tables = self._tables()
+        plan = _route_plan(vrfs)
         result = []
         for vrf in vrfs:
             try:
-                if self._verified(vrf, tables):
+                if self._verified(vrf, tables, plan):
                     result.append({**vrf, "linuxTableId": None, "vppTableId": vrf["vrfId"]})
             except Exception:
                 # A failed probe cannot establish effective state for this VRF.
